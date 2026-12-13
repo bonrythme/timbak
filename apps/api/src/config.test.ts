@@ -37,4 +37,10 @@ describe("configuration", () => {
       expect(String(e)).not.toContain("secret-court");
     }
   });
+  it("annuaire : simulé en développement seulement, coupé sans clé, réel avec clé", () => {
+    expect(loadConfig({ ...base, SIRENE_MODE: "fake" }).sirene).toEqual({ mode: "fake" });
+    expect(() => loadConfig({ ...prod, BREVO_API_KEY: "k", SIRENE_MODE: "fake" })).toThrow();
+    expect(loadConfig(base).sirene).toEqual({ mode: "off" });
+    expect(loadConfig({ ...base, SIRENE_API_KEY: " k " }).sirene).toEqual({ mode: "live", apiKey: "k" });
+  });
 });

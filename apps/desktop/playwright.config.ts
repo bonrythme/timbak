@@ -24,6 +24,7 @@ export default defineConfig({
         AUTH_SECRET: "dev-uniquement-changer-en-production-32c",
         APP_ORIGINS: "http://localhost:1420,http://localhost:5174",
         EMAIL_MODE: "console",
+        SIRENE_MODE: "fake",
         DEV_EMAIL_OUTBOX: OUTBOX,
         PORT: "3000",
       },

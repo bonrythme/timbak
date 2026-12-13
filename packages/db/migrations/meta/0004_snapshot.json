@@ -1,0 +1,1051 @@
+{
+  "id": "e400fd9d-ba98-48e4-810c-4ad3d7c89e52",
+  "prevId": "caf910d5-0d15-453f-944e-e56e9b6a5a31",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.company_memory": {
+      "name": "company_memory",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "schema_version": {
+          "name": "schema_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "data": {
+          "name": "data",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "company_memory_organization_id_organizations_id_fk": {
+          "name": "company_memory_organization_id_organizations_id_fk",
+          "tableFrom": "company_memory",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "company_memory_user_same_org_fk": {
+          "name": "company_memory_user_same_org_fk",
+          "tableFrom": "company_memory",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "updated_by"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "company_memory_pk": {
+          "name": "company_memory_pk",
+          "columns": [
+            "organization_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "company_memory_object": {
+          "name": "company_memory_object",
+          "value": "jsonb_typeof(\"company_memory\".\"data\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.login_codes": {
+      "name": "login_codes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code_hash": {
+          "name": "code_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "consumed_at": {
+          "name": "consumed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "login_codes_organization_id_organizations_id_fk": {
+          "name": "login_codes_organization_id_organizations_id_fk",
+          "tableFrom": "login_codes",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "login_codes_user_same_org_fk": {
+          "name": "login_codes_user_same_org_fk",
+          "tableFrom": "login_codes",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.organization_tax_settings": {
+      "name": "organization_tax_settings",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "territory": {
+          "name": "territory",
+          "type": "territory",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_micro": {
+          "name": "is_micro",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "micro_activity": {
+          "name": "micro_activity",
+          "type": "tax_activity_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cfp_category": {
+          "name": "cfp_category",
+          "type": "tax_activity_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "vl_option": {
+          "name": "vl_option",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "activity_start": {
+          "name": "activity_start",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "charges_vat": {
+          "name": "charges_vat",
+          "type": "charges_vat",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "confirmed_rates": {
+          "name": "confirmed_rates",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "confirmed_by": {
+          "name": "confirmed_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "tax_settings_org_latest_idx": {
+          "name": "tax_settings_org_latest_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "confirmed_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "organization_tax_settings_organization_id_organizations_id_fk": {
+          "name": "organization_tax_settings_organization_id_organizations_id_fk",
+          "tableFrom": "organization_tax_settings",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "tax_settings_user_same_org_fk": {
+          "name": "tax_settings_user_same_org_fk",
+          "tableFrom": "organization_tax_settings",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "confirmed_by"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "tax_settings_micro_consistent": {
+          "name": "tax_settings_micro_consistent",
+          "value": "CASE WHEN \"organization_tax_settings\".\"is_micro\" THEN \"organization_tax_settings\".\"micro_activity\" IN ('VENTE', 'SERVICES_BIC', 'LIBERAL_BNC', 'LIBERAL_CIPAV') AND \"organization_tax_settings\".\"cfp_category\" IN ('ARTISAN', 'COMMERCANT', 'LIBERAL') AND \"organization_tax_settings\".\"vl_option\" IS NOT NULL\n          ELSE \"organization_tax_settings\".\"micro_activity\" IS NULL AND \"organization_tax_settings\".\"cfp_category\" IS NULL AND \"organization_tax_settings\".\"vl_option\" IS NULL END"
+        },
+        "tax_settings_rates_array": {
+          "name": "tax_settings_rates_array",
+          "value": "jsonb_typeof(\"organization_tax_settings\".\"confirmed_rates\") = 'array'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.organizations": {
+      "name": "organizations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "siret": {
+          "name": "siret",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "legal_name": {
+          "name": "legal_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "address_line1": {
+          "name": "address_line1",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "address_line2": {
+          "name": "address_line2",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "postal_code": {
+          "name": "postal_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "city": {
+          "name": "city",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "legal_form_code": {
+          "name": "legal_form_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "naf_code": {
+          "name": "naf_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "naf_nomenclature": {
+          "name": "naf_nomenclature",
+          "type": "naf_nomenclature",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "identity_source": {
+          "name": "identity_source",
+          "type": "identity_source",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "identity_confirmed_at": {
+          "name": "identity_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "trade_pack": {
+          "name": "trade_pack",
+          "type": "trade_pack",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "has_accountant": {
+          "name": "has_accountant",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "taxes_deferred_at": {
+          "name": "taxes_deferred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "memory_deferred_at": {
+          "name": "memory_deferred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "onboarding_completed_at": {
+          "name": "onboarding_completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "organizations_siret_format": {
+          "name": "organizations_siret_format",
+          "value": "\"organizations\".\"siret\" ~ '^[0-9]{14}$'"
+        },
+        "organizations_postal_code_format": {
+          "name": "organizations_postal_code_format",
+          "value": "\"organizations\".\"postal_code\" ~ '^[0-9]{5}$'"
+        },
+        "organizations_legal_form_format": {
+          "name": "organizations_legal_form_format",
+          "value": "\"organizations\".\"legal_form_code\" ~ '^[0-9]{4}$'"
+        },
+        "organizations_naf_format": {
+          "name": "organizations_naf_format",
+          "value": "\"organizations\".\"naf_code\" ~ '^[0-9]{2}\\.?[0-9]{2}[A-Z]$'"
+        },
+        "organizations_text_lengths": {
+          "name": "organizations_text_lengths",
+          "value": "char_length(\"organizations\".\"legal_name\") <= 200 AND char_length(\"organizations\".\"address_line1\") <= 200 AND char_length(\"organizations\".\"address_line2\") <= 200 AND char_length(\"organizations\".\"city\") <= 100"
+        },
+        "organizations_naf_pair": {
+          "name": "organizations_naf_pair",
+          "value": "(\"organizations\".\"naf_code\" IS NULL) = (\"organizations\".\"naf_nomenclature\" IS NULL)"
+        },
+        "organizations_identity_complete": {
+          "name": "organizations_identity_complete",
+          "value": "\"organizations\".\"identity_confirmed_at\" IS NULL OR (\"organizations\".\"legal_name\" IS NOT NULL AND \"organizations\".\"address_line1\" IS NOT NULL AND \"organizations\".\"postal_code\" IS NOT NULL AND \"organizations\".\"city\" IS NOT NULL AND \"organizations\".\"legal_form_code\" IS NOT NULL AND \"organizations\".\"identity_source\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pairing_codes": {
+      "name": "pairing_codes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code_hash": {
+          "name": "code_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "consumed_at": {
+          "name": "consumed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "pairing_codes_organization_id_organizations_id_fk": {
+          "name": "pairing_codes_organization_id_organizations_id_fk",
+          "tableFrom": "pairing_codes",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pairing_codes_user_same_org_fk": {
+          "name": "pairing_codes_user_same_org_fk",
+          "tableFrom": "pairing_codes",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pairing_codes_creator_same_org_fk": {
+          "name": "pairing_codes_creator_same_org_fk",
+          "tableFrom": "pairing_codes",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "created_by"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pairing_codes_code_hash_unique": {
+          "name": "pairing_codes_code_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "code_hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.sessions": {
+      "name": "sessions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_used_at": {
+          "name": "last_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "sessions_organization_id_organizations_id_fk": {
+          "name": "sessions_organization_id_organizations_id_fk",
+          "tableFrom": "sessions",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "sessions_user_same_org_fk": {
+          "name": "sessions_user_same_org_fk",
+          "tableFrom": "sessions",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sessions_token_hash_unique": {
+          "name": "sessions_token_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.tax_rates": {
+      "name": "tax_rates",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "tax": {
+          "name": "tax",
+          "type": "tax_kind",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "territory": {
+          "name": "territory",
+          "type": "territory",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "activity_type": {
+          "name": "activity_type",
+          "type": "tax_activity_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "period": {
+          "name": "period",
+          "type": "tax_period",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "effective_from": {
+          "name": "effective_from",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rate_bp": {
+          "name": "rate_bp",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_url": {
+          "name": "source_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified_on": {
+          "name": "verified_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "tax_rates_version_unique": {
+          "name": "tax_rates_version_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tax",
+            "territory",
+            "activity_type",
+            "period",
+            "effective_from"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "tax_rates_bp_range": {
+          "name": "tax_rates_bp_range",
+          "value": "\"tax_rates\".\"rate_bp\" IS NULL OR \"tax_rates\".\"rate_bp\" BETWEEN 0 AND 10000"
+        },
+        "tax_rates_activity_matches_tax": {
+          "name": "tax_rates_activity_matches_tax",
+          "value": "(tax = 'TVA' AND activity_type IN ('NORMAL', 'INTERMEDIAIRE', 'REDUIT', 'PARTICULIER', 'DOM_1_75', 'DOM_1_05')) OR (tax = 'URSSAF_MICRO' AND activity_type IN ('VENTE', 'SERVICES_BIC', 'LIBERAL_BNC', 'LIBERAL_CIPAV')) OR (tax = 'VL_MICRO' AND activity_type IN ('VENTE', 'SERVICES_BIC', 'LIBERAL_BNC', 'LIBERAL_CIPAV')) OR (tax = 'CFP_MICRO' AND activity_type IN ('ARTISAN', 'COMMERCANT', 'LIBERAL'))"
+        },
+        "tax_rates_source_https": {
+          "name": "tax_rates_source_https",
+          "value": "\"tax_rates\".\"source_url\" ~ '^https://[^/[:space:]]+\\.[^/[:space:]]+'"
+        },
+        "tax_rates_label_not_blank": {
+          "name": "tax_rates_label_not_blank",
+          "value": "btrim(\"tax_rates\".\"label\") <> ''"
+        },
+        "tax_rates_period_matches": {
+          "name": "tax_rates_period_matches",
+          "value": "(\"tax_rates\".\"period\" <> 'ALL') = (\"tax_rates\".\"tax\" = 'URSSAF_MICRO' AND \"tax_rates\".\"territory\" IN ('REUNION', 'GUADELOUPE', 'MARTINIQUE', 'GUYANE'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.users": {
+      "name": "users",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "display_name": {
+          "name": "display_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "user_role",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "user_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'ACTIVE'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "disabled_at": {
+          "name": "disabled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "users_organization_id_organizations_id_fk": {
+          "name": "users_organization_id_organizations_id_fk",
+          "tableFrom": "users",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "users_email_unique": {
+          "name": "users_email_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "email"
+          ]
+        },
+        "users_org_id_unique": {
+          "name": "users_org_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "users_admin_has_email": {
+          "name": "users_admin_has_email",
+          "value": "\"users\".\"role\" <> 'ADMIN' OR \"users\".\"email\" IS NOT NULL"
+        },
+        "users_email_normalized": {
+          "name": "users_email_normalized",
+          "value": "\"users\".\"email\" = lower(btrim(\"users\".\"email\"))"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {
+    "public.charges_vat": {
+      "name": "charges_vat",
+      "schema": "public",
+      "values": [
+        "YES",
+        "NO"
+      ]
+    },
+    "public.identity_source": {
+      "name": "identity_source",
+      "schema": "public",
+      "values": [
+        "SIRENE",
+        "MANUAL"
+      ]
+    },
+    "public.naf_nomenclature": {
+      "name": "naf_nomenclature",
+      "schema": "public",
+      "values": [
+        "NAFRev2",
+        "NAF2025"
+      ]
+    },
+    "public.tax_activity_type": {
+      "name": "tax_activity_type",
+      "schema": "public",
+      "values": [
+        "NORMAL",
+        "INTERMEDIAIRE",
+        "REDUIT",
+        "PARTICULIER",
+        "DOM_1_75",
+        "DOM_1_05",
+        "VENTE",
+        "SERVICES_BIC",
+        "LIBERAL_BNC",
+        "LIBERAL_CIPAV",
+        "ARTISAN",
+        "COMMERCANT",
+        "LIBERAL"
+      ]
+    },
+    "public.tax_kind": {
+      "name": "tax_kind",
+      "schema": "public",
+      "values": [
+        "TVA",
+        "URSSAF_MICRO",
+        "CFP_MICRO",
+        "VL_MICRO"
+      ]
+    },
+    "public.tax_period": {
+      "name": "tax_period",
+      "schema": "public",
+      "values": [
+        "ALL",
+        "DOM_P1",
+        "DOM_P2",
+        "DOM_P3"
+      ]
+    },
+    "public.territory": {
+      "name": "territory",
+      "schema": "public",
+      "values": [
+        "FR_METRO",
+        "REUNION",
+        "GUADELOUPE",
+        "MARTINIQUE",
+        "GUYANE",
+        "MAYOTTE"
+      ]
+    },
+    "public.trade_pack": {
+      "name": "trade_pack",
+      "schema": "public",
+      "values": [
+        "CHANTIER",
+        "INTERVENTION",
+        "COMMANDE",
+        "DOSSIER"
+      ]
+    },
+    "public.user_role": {
+      "name": "user_role",
+      "schema": "public",
+      "values": [
+        "ADMIN",
+        "FIELD"
+      ]
+    },
+    "public.user_status": {
+      "name": "user_status",
+      "schema": "public",
+      "values": [
+        "ACTIVE",
+        "DISABLED"
+      ]
+    }
+  },
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

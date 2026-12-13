@@ -1,4 +1,17 @@
-import type { Me, PairingCodeResponse, SessionResponse, TeamMember } from "@timbak/shared";
+import type {
+  CompanyIdentity,
+  CompanyMemory,
+  ConfirmedRate,
+  LookupResponse,
+  Me,
+  OnboardingState,
+  PairingCodeResponse,
+  SessionResponse,
+  TaxAnswers,
+  TaxPreviewResponse,
+  TeamMember,
+  TradePack,
+} from "@timbak/shared";
 
 export const TOKEN_KEY = "timbak.session";
 
@@ -18,7 +31,7 @@ export type TokenStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
  * en T0.2), l'envoie dans `Authorization` et l'oublie dès que le serveur répond 401.
  */
 export function createApiClient(baseUrl: string, storage: TokenStorage) {
-  async function call<T>(method: "GET" | "POST", path: string, body?: object): Promise<T> {
+  async function call<T>(method: "GET" | "POST" | "PUT", path: string, body?: object): Promise<T> {
     const token = storage.getItem(TOKEN_KEY);
     const headers: Record<string, string> = {};
     if (body) headers["content-type"] = "application/json";
@@ -62,6 +75,17 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     addFieldUser: (displayName: string) => call<PairingCodeResponse>("POST", "/team/field-users", { displayName }),
     newPairingCode: (userId: string) => call<PairingCodeResponse>("POST", `/team/${userId}/pairing-code`, {}),
     disable: (userId: string) => call<void>("POST", `/team/${userId}/disable`, {}),
+    // Parcours d'inscription du dirigeant (T1.1).
+    onboarding: () => call<OnboardingState>("GET", "/onboarding"),
+    lookup: (siret: string) => call<LookupResponse>("GET", `/company/lookup?siret=${encodeURIComponent(siret)}`),
+    saveIdentity: (identity: CompanyIdentity) => call<void>("PUT", "/company/identity", identity),
+    saveTradePack: (tradePack: TradePack) => call<void>("PUT", "/company/trade-pack", { tradePack }),
+    previewTaxes: (answers: TaxAnswers) => call<TaxPreviewResponse>("POST", "/company/tax-settings/preview", answers),
+    confirmTaxes: (answers: TaxAnswers, rates: ConfirmedRate[]) => call<{ ok: true }>("POST", "/company/tax-settings", { answers, rates }),
+    deferTaxes: () => call<void>("POST", "/onboarding/taxes/later", {}),
+    saveAccountant: (hasAccountant: boolean) => call<void>("PUT", "/company/accountant", { hasAccountant }),
+    saveMemory: (memory: CompanyMemory) => call<void>("PUT", "/company/memory", memory),
+    deferMemory: () => call<void>("POST", "/onboarding/memory/later", {}),
   };
 }
 
@@ -76,5 +100,6 @@ export function errorMessage(error: unknown, context: "connexion" | "acces" | "g
   if (error.status === 401 && context === "acces")
     return "Ce code d'accès n'est pas bon ou a expiré. Demandez-en un nouveau à votre responsable.";
   if (error.status === 400) return "Vérifiez les informations saisies.";
+  if (error.status === 409) return "Les taux viennent de changer. Vérifiez la nouvelle liste avant de confirmer.";
   return "Une erreur est survenue. Réessayez.";
 }

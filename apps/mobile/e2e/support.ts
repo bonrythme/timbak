@@ -56,3 +56,37 @@ export async function createFieldUserViaApi(request: APIRequestContext, displayN
   });
   return ((await res.json()) as { code: string }).code;
 }
+
+/** SIRET fictifs de l'annuaire simulé (apps/api/src/providers/sirene-fake.ts). */
+export const FAKE_SIRETS = { plombierReunion: "99900000100019", boutiqueMetropole: "99900000200017", masque: "99900000300015" } as const;
+
+/** Mots qui ne doivent jamais apparaître à l'écran (CLAUDE.md §7). */
+export const FORBIDDEN_WORDS = /\b(SIRENE|Sirene|NAF|API|RLS|OCR|Factur-X|DSP2|BIC)\b/;
+
+/** Crée un compte dirigeant et connecte la page ; s'arrête au premier écran du parcours d'inscription. */
+export async function signupAndLogin(page: Page, name: string, email = uniqueEmail(name.toLowerCase())): Promise<string> {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Créer mon compte" }).click();
+  await page.getByLabel("Nom de votre entreprise").fill(`Entreprise de ${name}`);
+  await page.getByLabel("Votre prénom").fill(name);
+  await page.getByLabel("Votre email").fill(email);
+  await page.getByRole("button", { name: "Créer mon compte" }).click();
+  await page.getByLabel("Code reçu par email").fill(await lastCodeFor(email));
+  await page.getByRole("button", { name: "Me connecter" }).click();
+  return email;
+}
+
+/** Termine le parcours d'inscription par l'API (pour les tests qui portent sur autre chose), puis recharge. */
+export async function finishOnboardingViaApi(page: Page, request: APIRequestContext): Promise<void> {
+  const token = await page.evaluate(() => window.localStorage.getItem("timbak.session"));
+  const headers = { authorization: `Bearer ${token}` };
+  await request.put(`${API}/company/identity`, {
+    headers,
+    data: { siret: null, legalName: "Menuiserie Paul", addressLine1: "1 rue du Bois", addressLine2: null, postalCode: "69001", city: "Lyon", legalFormCode: "1000", nafCode: null, nafNomenclature: null, source: "MANUAL" },
+  });
+  await request.put(`${API}/company/trade-pack`, { headers, data: { tradePack: "COMMANDE" } });
+  await request.post(`${API}/onboarding/taxes/later`, { headers, data: {} });
+  await request.put(`${API}/company/accountant`, { headers, data: { hasAccountant: false } });
+  await request.post(`${API}/onboarding/memory/later`, { headers, data: {} });
+  await page.reload();
+}
