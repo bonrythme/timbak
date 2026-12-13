@@ -1,0 +1,190 @@
+import { z } from "zod";
+import { VAT_CATEGORIES } from "../catalog/schemas.js";
+import { STOCK_UNITS, isWholeForUnit } from "../stock/units.js";
+import { QUOTE_LIMITS } from "./limits.js";
+import { QUOTE_DISPLAY_STATES, QUOTE_STATUSES } from "./status.js";
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+// eslint-disable-next-line no-control-regex
+const CONTROL_ONE_LINE = /[\u0000-\u001f\u007f]/;
+const text = (min: number, max: number, multiline = false) =>
+  z
+    .string()
+    .trim()
+    .min(min)
+    .max(max)
+    .refine((v) => !(multiline ? CONTROL : CONTROL_ONE_LINE).test(v), "caractère interdit");
+/** Texte facultatif : vide → null. */
+const optText = (max: number, multiline = false) =>
+  text(0, max, multiline)
+    .nullable()
+    .transform((v) => (v ? v : null));
+
+export const clientInputSchema = z
+  .object({
+    name: text(1, 120),
+    email: z
+      .union([z.literal(""), z.email().max(254)])
+      .nullable()
+      .transform((v) => (v ? v : null)),
+    phone: optText(20),
+    addressLine1: optText(120),
+    addressLine2: optText(120),
+    postalCode: optText(10),
+    city: optText(80),
+  })
+  .strict();
+export type ClientInput = z.infer<typeof clientInputSchema>;
+
+export const clientDtoSchema = z
+  .object({
+    id: z.uuid(),
+    name: z.string(),
+    email: z.string().nullable(),
+    phone: z.string().nullable(),
+    addressLine1: z.string().nullable(),
+    addressLine2: z.string().nullable(),
+    postalCode: z.string().nullable(),
+    city: z.string().nullable(),
+    archived: z.boolean(),
+  })
+  .strict();
+export type ClientDto = z.infer<typeof clientDtoSchema>;
+
+const validityDays = z.number().int().min(QUOTE_LIMITS.minValidityDays).max(QUOTE_LIMITS.maxValidityDays);
+const depositBp = z.number().int().min(1).max(QUOTE_LIMITS.maxDepositBp).nullable();
+
+export const quoteSettingsSchema = z
+  .object({
+    validityDays,
+    paymentTerms: text(0, 300),
+    depositBp,
+    freeQuote: z.boolean(),
+    insurerName: optText(120),
+    insurancePolicy: optText(120),
+    insuranceArea: optText(120),
+  })
+  .strict();
+export type QuoteSettings = z.infer<typeof quoteSettingsSchema>;
+export const DEFAULT_QUOTE_SETTINGS: QuoteSettings = Object.freeze({
+  validityDays: 30,
+  paymentTerms: "Paiement à réception de facture.",
+  depositBp: null,
+  freeQuote: true,
+  insurerName: null,
+  insurancePolicy: null,
+  insuranceArea: null,
+});
+
+export const quoteLineInputSchema = z
+  .object({
+    catalogItemId: z.uuid().nullable(),
+    label: text(1, 200),
+    unit: z.enum(STOCK_UNITS),
+    qtyMilli: z.number().int().min(QUOTE_LIMITS.minQtyMilli).max(QUOTE_LIMITS.maxQtyMilli),
+    unitPriceCents: z.number().int().min(0).max(QUOTE_LIMITS.maxUnitPriceCents),
+    vatCategory: z.enum(VAT_CATEGORIES),
+  })
+  .strict()
+  .refine((l) => isWholeForUnit(l.qtyMilli, l.unit), { message: "nombre entier attendu pour cette unité", path: ["qtyMilli"] });
+export type QuoteLineInput = z.infer<typeof quoteLineInputSchema>;
+
+export const quoteDraftInputSchema = z
+  .object({
+    clientId: z.uuid().nullable(),
+    site: optText(300, true),
+    note: optText(1_000, true),
+    validityDays,
+    depositBp,
+    lines: z.array(quoteLineInputSchema).max(QUOTE_LIMITS.maxLines),
+  })
+  .strict();
+export type QuoteDraftInput = z.infer<typeof quoteDraftInputSchema>;
+
+export const SIGN_BLOCKERS = ["SIGNATURE_MANQUANTE", "TAUX_A_CONFIRMER", "SANS_CLIENT", "SANS_LIGNE", "IDENTITE_MANQUANTE"] as const;
+export type SignBlocker = (typeof SIGN_BLOCKERS)[number];
+
+const cents = z.number().int().min(0);
+export const rateTotalSchema = z.object({ vatBp: z.number().int(), baseCents: cents, vatCents: cents }).strict();
+
+export const quoteLineDtoSchema = z
+  .object({
+    catalogItemId: z.uuid().nullable(),
+    label: z.string(),
+    unit: z.enum(STOCK_UNITS),
+    qtyMilli: z.number().int(),
+    unitPriceCents: cents,
+    vatCategory: z.enum(VAT_CATEGORIES),
+    /** Taux en vigueur (brouillon) ou figé (signé) ; null si les taux ne sont pas confirmés. */
+    vatBp: z.number().int().nullable(),
+    lineTotalCents: cents,
+  })
+  .strict();
+
+export const quoteListItemDtoSchema = z
+  .object({
+    id: z.uuid(),
+    number: z.string().nullable(),
+    status: z.enum(QUOTE_STATUSES),
+    displayState: z.enum(QUOTE_DISPLAY_STATES),
+    clientName: z.string().nullable(),
+    totalTtcCents: cents,
+    updatedAt: z.string(),
+    signedAt: z.string().nullable(),
+    validUntil: z.string().nullable(),
+  })
+  .strict();
+export type QuoteListItemDto = z.infer<typeof quoteListItemDtoSchema>;
+export const quoteListDtoSchema = z.object({ quotes: z.array(quoteListItemDtoSchema) }).strict();
+
+export const quoteDetailDtoSchema = z
+  .object({
+    id: z.uuid(),
+    number: z.string().nullable(),
+    status: z.enum(QUOTE_STATUSES),
+    displayState: z.enum(QUOTE_DISPLAY_STATES),
+    client: clientDtoSchema.nullable(),
+    site: z.string().nullable(),
+    note: z.string().nullable(),
+    validityDays,
+    depositBp,
+    lines: z.array(quoteLineDtoSchema),
+    /** false : entreprise sans TVA (mention 293 B). */
+    chargesVat: z.boolean(),
+    /** false : taux pas encore confirmés, la TVA ne peut pas être calculée. */
+    vatKnown: z.boolean(),
+    byRate: z.array(rateTotalSchema),
+    totalHtCents: cents,
+    totalVatCents: cents,
+    totalTtcCents: cents,
+    depositCents: cents.nullable(),
+    signedAt: z.string().nullable(),
+    validUntil: z.string().nullable(),
+    signBlockers: z.array(z.enum(SIGN_BLOCKERS)),
+    hasPdf: z.boolean(),
+    replacedByQuoteId: z.uuid().nullable(),
+    updatedAt: z.string(),
+  })
+  .strict();
+export type QuoteDetailDto = z.infer<typeof quoteDetailDtoSchema>;
+
+export const acceptResultDtoSchema = z
+  .object({
+    alreadyAccepted: z.boolean(),
+    reserved: z.array(z.object({ label: z.string(), unit: z.enum(STOCK_UNITS), qtyMilli: z.number().int() }).strict()),
+    toOrder: z.array(z.object({ label: z.string(), unit: z.enum(STOCK_UNITS), missingMilli: z.number().int() }).strict()),
+  })
+  .strict();
+export type AcceptResultDto = z.infer<typeof acceptResultDtoSchema>;
+
+export const QUOTE_ERRORS = [
+  "INTROUVABLE",
+  "CLIENT_INTROUVABLE",
+  "ARTICLE_INTROUVABLE",
+  "PAS_UN_BROUILLON",
+  "STATUT_INCOMPATIBLE",
+  "TOTAL_TROP_GRAND",
+  ...SIGN_BLOCKERS,
+] as const;
+export type QuoteError = (typeof QUOTE_ERRORS)[number];
