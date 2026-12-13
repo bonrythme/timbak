@@ -6,6 +6,7 @@ import type {
   ConfirmedRate,
   LookupResponse,
   Me,
+  MemoryProposalResponse,
   OnboardingState,
   PairingCodeResponse,
   PendingActionDto,
@@ -72,6 +73,21 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     return res.blob();
   }
 
+  /** Envoie un PDF brut (import de factures, ADR-024). */
+  async function postPdf<T>(path: string, pdf: Blob): Promise<T> {
+    const token = storage.getItem(TOKEN_KEY);
+    let res: Response;
+    try {
+      res = await fetch(`${baseUrl}${path}`, { method: "POST", headers: { "content-type": "application/pdf", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: pdf });
+    } catch {
+      throw new ApiError(0, "RESEAU");
+    }
+    if (res.status === 401 && token) storage.removeItem(TOKEN_KEY);
+    const data: unknown = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ApiError(res.status, typeof data === "object" && data !== null && "error" in data ? String(data.error) : "ERREUR");
+    return data as T;
+  }
+
   const keep = (s: SessionResponse) => {
     storage.setItem(TOKEN_KEY, s.token);
   };
@@ -106,6 +122,8 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     saveAccountant: (hasAccountant: boolean) => call<void>("PUT", "/company/accountant", { hasAccountant }),
     saveMemory: (memory: CompanyMemory) => call<void>("PUT", "/company/memory", memory),
     deferMemory: () => call<void>("POST", "/onboarding/memory/later", {}),
+    /** Proposition lue dans une ancienne facture : rien n'est enregistré (ADR-024). */
+    proposeMemory: (pdf: Blob) => postPdf<MemoryProposalResponse>("/company/memory/proposal", pdf),
     saveSignature: (body: SaveSignatureRequest) => call<SignatureInfo>("PUT", "/company/signature", body),
     deferSignature: () => call<void>("POST", "/onboarding/signature/later", {}),
     signatureBlob: () => blob("/company/signature"),

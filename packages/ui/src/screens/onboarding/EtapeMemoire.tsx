@@ -1,4 +1,4 @@
-import { parseEuros, WEEK_DAYS, type CompanyMemory } from "@timbak/shared";
+import { buildMemoryProposal, EMPTY_COMPANY_MEMORY, parseEuros, WEEK_DAYS, type CompanyMemory, type InvoiceExtraction } from "@timbak/shared";
 import { useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
@@ -7,12 +7,16 @@ import { Input } from "../../components/shadcn/input.js";
 import { Label } from "../../components/shadcn/label.js";
 import { RadioGroup, RadioOption } from "../../components/shadcn/radio-group.js";
 import { BottomActions, Message, Question, StepScreen } from "./common.js";
+import { ImportFactures } from "./ImportFactures.js";
 
 const DAY_LABELS: Record<(typeof WEEK_DAYS)[number], string> = { MON: "Lundi", TUE: "Mardi", WED: "Mercredi", THU: "Jeudi", FRI: "Vendredi", SAT: "Samedi", SUN: "Dimanche" };
 const MAX_OFFERS = 5;
 
+/** Centimes → saisie en euros : « 40 », « 42,50 ». */
+const euroInput = (cents: number | null) => (cents === null ? "" : cents % 100 === 0 ? String(cents / 100) : `${Math.floor(cents / 100)},${String(cents % 100).padStart(2, "0")}`);
+
 /** Étape 5 : Mémoire d'entreprise, 3 questions facultatives. */
-export function EtapeMemoire(props: { api: ApiClient; onDone: () => void }) {
+export function EtapeMemoire(props: { api: ApiClient; onDone: () => void; memoryImport?: boolean }) {
   const [offers, setOffers] = useState([{ label: "", price: "" }]);
   const [days, setDays] = useState<(typeof WEEK_DAYS)[number][]>([]);
   const [start, setStart] = useState("");
@@ -21,6 +25,8 @@ export function EtapeMemoire(props: { api: ApiClient; onDone: () => void }) {
   const [tone, setTone] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [proposed, setProposed] = useState(false);
+  const [importMessages, setImportMessages] = useState<string[]>([]);
 
   function build(): CompanyMemory | string {
     const list: CompanyMemory["offers"] = [];
@@ -60,11 +66,31 @@ export function EtapeMemoire(props: { api: ApiClient; onDone: () => void }) {
     void run(() => props.api.saveMemory(m));
   }
 
+  /** Proposition faite par le code à partir de ce que le serveur a lu ; le formulaire reste entièrement modifiable. */
+  function applyProposal(extractions: InvoiceExtraction[], messages: string[]) {
+    setImportMessages(messages);
+    if (extractions.length === 0) return;
+    const current = build();
+    const base = typeof current === "string" ? EMPTY_COMPANY_MEMORY : current;
+    const m = buildMemoryProposal(extractions, base);
+    setOffers(m.offers.length > 0 ? m.offers.map((o) => ({ label: o.label, price: euroInput(o.usualPriceCents) })) : [{ label: "", price: "" }]);
+    setClientAddress(m.clientAddress ?? "");
+    setProposed(true);
+    setError(null);
+  }
+
   const setOffer = (i: number, field: "label" | "price", value: string) => setOffers(offers.map((o, j) => (j === i ? { ...o, [field]: value } : o)));
 
   return (
     <StepScreen step={5} title="Votre façon de travailler">
       <p className="text-base text-text-body">Trois questions pour que Timbak prépare des devis et des messages qui vous ressemblent. Tout est facultatif.</p>
+      {props.memoryImport && <ImportFactures api={props.api} disabled={busy} onRead={applyProposal} />}
+      {importMessages.map((m) => (
+        <Message key={m} tone="warning">
+          {m}
+        </Message>
+      ))}
+      {proposed && <Message tone="pending">Proposé d'après vos factures. Vérifiez et corrigez avant de terminer.</Message>}
 
       <Question>Que vendez-vous le plus souvent ?</Question>
       {offers.map((o, i) => (

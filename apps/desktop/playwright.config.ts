@@ -26,6 +26,8 @@ export default defineConfig({
         APP_ORIGINS: "http://localhost:1420,http://localhost:5174",
         EMAIL_MODE: "console",
         SIRENE_MODE: "fake",
+        // Assistant simulé (développement) : lecteur de documents de l'import de factures (ADR-024).
+        MISTRAL_MODE: "fake",
         REDIS_URL: process.env["REDIS_URL"] ?? "redis://localhost:6379",
         DEV_EMAIL_OUTBOX: OUTBOX,
         PORT: "3000",

@@ -43,7 +43,7 @@ export function createFakeDocumentReader(script: unknown[] | "from-pdf", model =
     async read(req) {
       calls.push(req);
       if (script === "from-pdf") {
-        const text = new TextDecoder("latin1").decode(req.pdf);
+        const text = new TextDecoder("utf-8").decode(req.pdf);
         const at = text.indexOf(FAKE_DOCUMENT_MARKER);
         if (at < 0) return { ok: true, json: structuredClone(DEMO_INVOICE), pages: 1 };
         const line = text.slice(at + FAKE_DOCUMENT_MARKER.length).split(/\r?\n/)[0] ?? "";
