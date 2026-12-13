@@ -3,6 +3,7 @@ import type { Db } from "@timbak/db";
 import type { Server } from "node:http";
 import Fastify, { type FastifyError, type FastifyHttpOptions, type FastifyInstance, type FastifyServerOptions } from "fastify";
 import type { ActionScheduler } from "./actions/scheduler.js";
+import { aiBudgetRoutes } from "./routes/ai-budget.js";
 import { registerAuth } from "./auth/plugin.js";
 import type { Config } from "./config.js";
 import type { EmailSender } from "./providers/email.js";
@@ -62,6 +63,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   onboardingRoutes(app, { db: deps.db, directory: deps.directory, now });
   signatureRoutes(app, { db: deps.db, now });
   actionRoutes(app, { db: deps.db, scheduler: deps.scheduler, now });
+  aiBudgetRoutes(app, { db: deps.db, now });
 
   return app;
 }

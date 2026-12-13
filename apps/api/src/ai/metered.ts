@@ -1,4 +1,4 @@
-import { countActiveFieldUsers, listAiUsageSince, recordAiUsage, withOrgContext, type Db } from "@timbak/db";
+import { countActiveFieldUsers, listAiUsageSince, recordAiUsage, withOrgContext, type Db, type Tx } from "@timbak/db";
 import { budgetStatus, CURRENT_PRICE_VERSION, mayRun, monthlyCapCentimes, monthStart, usageCostMillicentimes, type BudgetStatus } from "@timbak/shared";
 import type { Llm, LlmRequest, LlmResult } from "../providers/llm.js";
 import type { TranscribeRequest, TranscribeResult, Transcriber } from "../providers/transcriber.js";
@@ -16,12 +16,15 @@ export interface MeteredRun {
   task: { name: string; essential: boolean };
 }
 
+/** Budget du mois de l'entreprise déclarée dans la transaction (dirigeant ou tâche de fond : la base refuse les autres). */
+export async function computeBudget(tx: Tx, now: Date): Promise<BudgetStatus> {
+  const rows = await listAiUsageSince(tx, monthStart(now));
+  const used = rows.reduce((sum, r) => sum + usageCostMillicentimes(r), 0);
+  return budgetStatus({ usedMillicentimes: used, capCentimes: monthlyCapCentimes(await countActiveFieldUsers(tx)) });
+}
+
 export async function getBudget(db: Db, orgId: string, now: Date): Promise<BudgetStatus> {
-  return withOrgContext(db, { orgId, role: "SYSTEM" }, async (tx) => {
-    const rows = await listAiUsageSince(tx, monthStart(now));
-    const used = rows.reduce((sum, r) => sum + usageCostMillicentimes(r), 0);
-    return budgetStatus({ usedMillicentimes: used, capCentimes: monthlyCapCentimes(await countActiveFieldUsers(tx)) });
-  });
+  return withOrgContext(db, { orgId, role: "SYSTEM" }, (tx) => computeBudget(tx, now));
 }
 
 async function allowed(deps: MeteredDeps, run: MeteredRun): Promise<boolean> {

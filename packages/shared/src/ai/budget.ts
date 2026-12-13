@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { centimesSchema } from "../money.js";
+
 /** Budget mensuel de l'assistant par entreprise (T1.3, ADR-011). Calculs entiers uniquement. */
 export const BASE_CAP_CENTIMES = 300;
 export const PER_FIELD_USER_CENTIMES = 100;
@@ -52,3 +55,15 @@ export function monthStart(now: Date): Date {
   }
   throw new Error("monthStart : fuseau de Paris inattendu.");
 }
+
+/** Ce que voit le dirigeant (jamais un salarié : route réservée au dirigeant). */
+export const aiBudgetDtoSchema = z
+  .object({
+    state: z.enum(BUDGET_STATES),
+    percentBp: z.number().int().min(0),
+    usedCentimes: centimesSchema.min(0),
+    capCentimes: centimesSchema.min(0),
+    month: z.string().regex(/^\d{4}-\d{2}$/),
+  })
+  .strict();
+export type AiBudgetDto = z.infer<typeof aiBudgetDtoSchema>;
