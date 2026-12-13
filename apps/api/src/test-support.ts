@@ -15,6 +15,7 @@ export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: nu
           await new Promise((r) => setTimeout(r, opts.emailDelayMs));
           await email.sendLoginCode(to, code);
         },
+        sendEmail: (msg) => email.sendEmail(msg),
       }
     : email;
   const clock = { now: start };

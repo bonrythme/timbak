@@ -34,3 +34,31 @@ describe("module Brevo (aucun appel réel)", () => {
     expect(err.message).not.toContain("654321");
   });
 });
+
+describe("module Brevo : email d'une action validée (aucun appel réel)", () => {
+  const msg = { to: "client@exemple.fr", toName: "Garage Hoarau", subject: "Votre devis", text: "Bonjour,\n<script>alert(1)</script> & co", fromName: "Menuiserie Payet", replyTo: "paul@exemple.fr" };
+
+  it("envoie exactement le destinataire, l'objet et le texte ; version HTML échappée", async () => {
+    const fetchFn = vi.fn(async () => new Response("{}", { status: 201 }));
+    const res = await createBrevoSender({ apiKey: KEY, from: "no-reply@timbak.fr", fetchFn }).sendEmail(msg);
+    expect(res).toEqual({ ok: true });
+    const [, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    const body = JSON.parse(String(init.body));
+    expect(body.to).toEqual([{ email: "client@exemple.fr", name: "Garage Hoarau" }]);
+    expect(body.sender).toEqual({ email: "no-reply@timbak.fr", name: "Menuiserie Payet" });
+    expect(body.replyTo).toEqual({ email: "paul@exemple.fr" });
+    expect(body.subject).toBe("Votre devis");
+    expect(body.textContent).toBe(msg.text);
+    expect(body.htmlContent).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &amp; co");
+    expect(body.htmlContent).toContain("Bonjour,<br>");
+    expect(body.htmlContent).not.toContain("<script>");
+  });
+
+  it("400 → REFUSE ; 500 → ERREUR ; panne réseau → ERREUR ; rien du fournisseur n'est renvoyé", async () => {
+    const reply = (status: number) => vi.fn(async () => new Response(JSON.stringify({ message: `secret ${KEY}` }), { status }));
+    const send = (fetchFn: typeof fetch) => createBrevoSender({ apiKey: KEY, from: "a@b.fr", fetchFn }).sendEmail(msg);
+    expect(await send(reply(400))).toEqual({ ok: false, outcome: "REFUSE" });
+    expect(await send(reply(500))).toEqual({ ok: false, outcome: "ERREUR" });
+    expect(await send(vi.fn(async () => Promise.reject(new Error(`réseau ${KEY}`))))).toEqual({ ok: false, outcome: "ERREUR" });
+  });
+});

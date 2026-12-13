@@ -1,9 +1,10 @@
-import { loginCodeText, type EmailSender } from "./email.js";
+import { loginCodeText, textToHtml, type EmailSender } from "./email.js";
 
 /**
  * Seul point d'entrée vers Brevo (CLAUDE.md §8, ADR-015).
  * API « send a transactional email » : POST https://api.brevo.com/v3/smtp/email, en-tête `api-key`,
- * réponse 201 en cas de succès (documentation officielle consultée le 2026-12-13).
+ * réponse 201 en cas de succès, 400 si la demande est refusée (documentation officielle consultée le 2026-12-13 ;
+ * champs `sender`, `to[].name`, `replyTo`, `textContent`, `htmlContent` revérifiés le 2026-12-13 sur le SDK officiel getbrevo/brevo-node).
  */
 const BREVO_URL = "https://api.brevo.com/v3/smtp/email";
 
@@ -26,6 +27,27 @@ export function createBrevoSender(o: { apiKey: string; from: string; fetchFn?: t
       if (res.status !== 201) {
         // Le corps de la réponse n'est pas repris : il pourrait contenir la clé ou le contenu.
         throw new Error(`Envoi d'email refusé par le fournisseur (statut ${res.status}).`);
+      }
+    },
+    async sendEmail(msg) {
+      try {
+        const res = await fetchFn(BREVO_URL, {
+          method: "POST",
+          headers: { "api-key": o.apiKey, "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({
+            sender: { email: o.from, name: msg.fromName ?? "Timbak" },
+            to: [msg.toName ? { email: msg.to, name: msg.toName } : { email: msg.to }],
+            ...(msg.replyTo ? { replyTo: { email: msg.replyTo } } : {}),
+            subject: msg.subject,
+            textContent: msg.text,
+            htmlContent: textToHtml(msg.text),
+          }),
+        });
+        // Le corps de la réponse n'est jamais lu ni repris (il pourrait contenir la clé ou le contenu).
+        if (res.status === 201) return { ok: true };
+        return { ok: false, outcome: res.status === 400 ? "REFUSE" : "ERREUR" };
+      } catch {
+        return { ok: false, outcome: "ERREUR" };
       }
     },
   };
