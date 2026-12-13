@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createFakeSender } from "../providers/email.js";
 import { executeAction } from "./executors.js";
 
-const payload = { to: "client@exemple.fr", subject: "Votre devis", text: "Bonjour" };
+const payload = { to: "client@exemple.invalid", subject: "Votre devis", text: "Bonjour" };
 const context = { fromName: "Menuiserie Payet", replyTo: "paul@exemple.fr" };
 
 describe("registre d'exécuteurs", () => {

@@ -14,3 +14,4 @@ src-tauri/target/
 src-tauri/gen/
 playwright-report/
 test-results/
+dump.rdb

@@ -3,17 +3,12 @@ import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Card } from "../../components/shadcn/card.js";
 import { Notice, Screen, SecondaryButton } from "../../components/ui.js";
+import { failedMessage } from "./failed-message.js";
 
 /** Libellé d'une action, tel que le dirigeant le lit (aucun terme technique). */
 export function actionLabel(a: PendingActionDto): string {
   return `Email à ${a.payload.toName ?? a.payload.to} — ${a.payload.subject}`;
 }
-
-const NOT_SENT: Record<NonNullable<PendingActionDto["outcome"]>, string> = {
-  REFUSE: "adresse ou contenu refusé par le service d'envoi",
-  ERREUR: "le service d'envoi n'a pas répondu",
-  INCERTAIN: "envoi non confirmé, vérifiez avant de renvoyer",
-};
 
 /** Liste « À valider » : les actions en délai d'annulation sont dans le bandeau, pas ici. */
 export function ActionsListe(props: { api: ApiClient; refreshKey: number; onOpen: (id: string) => void; onBack: () => void }) {
@@ -51,7 +46,7 @@ export function ActionsListe(props: { api: ApiClient; refreshKey: number; onOpen
       {list?.failed.map((a) => (
         <Card key={a.id} className="border-[var(--border-card)]">
           <p className="text-base text-text-primary">{actionLabel(a)}</p>
-          <p className="text-base text-text-body">Pas parti : {a.outcome ? NOT_SENT[a.outcome] : NOT_SENT.ERREUR}.</p>
+          <p className="text-base text-text-body">{failedMessage(a.outcome)}</p>
           <SecondaryButton
             onClick={() =>
               void props.api.prepareAgain(a.id).then(

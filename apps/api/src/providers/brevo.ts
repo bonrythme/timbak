@@ -45,9 +45,12 @@ export function createBrevoSender(o: { apiKey: string; from: string; fetchFn?: t
         });
         // Le corps de la réponse n'est jamais lu ni repris (il pourrait contenir la clé ou le contenu).
         if (res.status === 201) return { ok: true };
-        return { ok: false, outcome: res.status === 400 ? "REFUSE" : "ERREUR" };
+        if (res.status === 400) return { ok: false, outcome: "REFUSE" };
+        // Autre refus explicite (clé, compte…) : rien n'est parti. Erreur du service (5xx) : le message a pu partir.
+        return { ok: false, outcome: res.status >= 400 && res.status < 500 ? "ERREUR" : "INCERTAIN" };
       } catch {
-        return { ok: false, outcome: "ERREUR" };
+        // Panne réseau ou délai dépassé : la demande a pu arriver chez Brevo, l'envoi n'est pas confirmé.
+        return { ok: false, outcome: "INCERTAIN" };
       }
     },
   };

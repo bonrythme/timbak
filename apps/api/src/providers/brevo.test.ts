@@ -54,11 +54,13 @@ describe("module Brevo : email d'une action validée (aucun appel réel)", () =>
     expect(body.htmlContent).not.toContain("<script>");
   });
 
-  it("400 → REFUSE ; 500 → ERREUR ; panne réseau → ERREUR ; rien du fournisseur n'est renvoyé", async () => {
+  it("400 → REFUSE ; 401 → ERREUR ; 500 ou panne réseau → INCERTAIN (le message a pu partir) ; rien du fournisseur n'est renvoyé", async () => {
     const reply = (status: number) => vi.fn(async () => new Response(JSON.stringify({ message: `secret ${KEY}` }), { status }));
     const send = (fetchFn: typeof fetch) => createBrevoSender({ apiKey: KEY, from: "a@b.fr", fetchFn }).sendEmail(msg);
     expect(await send(reply(400))).toEqual({ ok: false, outcome: "REFUSE" });
-    expect(await send(reply(500))).toEqual({ ok: false, outcome: "ERREUR" });
-    expect(await send(vi.fn(async () => Promise.reject(new Error(`réseau ${KEY}`))))).toEqual({ ok: false, outcome: "ERREUR" });
+    expect(await send(reply(401))).toEqual({ ok: false, outcome: "ERREUR" });
+    expect(await send(reply(500))).toEqual({ ok: false, outcome: "INCERTAIN" });
+    expect(await send(reply(503))).toEqual({ ok: false, outcome: "INCERTAIN" });
+    expect(await send(vi.fn(async () => Promise.reject(new Error(`réseau ${KEY}`))))).toEqual({ ok: false, outcome: "INCERTAIN" });
   });
 });

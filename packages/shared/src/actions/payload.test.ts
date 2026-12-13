@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { canonicalJson, parseActionPayload, payloadHashInput } from "./payload.js";
 import { emailPayloadSchema } from "./schemas.js";
 
-const email = { to: "client@exemple.fr", subject: "Votre devis", text: "Bonjour,\nVoici le devis." };
+const email = { to: "client@exemple.invalid", subject: "Votre devis", text: "Bonjour,\nVoici le devis." };
 
 describe("canonicalJson", () => {
   it("trie les clés récursivement", () => {

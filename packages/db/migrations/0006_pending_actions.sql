@@ -62,6 +62,13 @@ CREATE POLICY org_admin_or_system ON pending_action_events FOR ALL TO timbak_app
 -- Même pour le propriétaire : seules les transitions prévues ; contenu figé hors PENDING_APPROVAL ; aucune suppression.
 CREATE FUNCTION pending_actions_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  -- Une action naît toujours « à valider » : seule une validation du dirigeant la fait avancer.
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.status <> 'PENDING_APPROVAL' THEN
+      RAISE EXCEPTION 'Une action naît « à valider ».';
+    END IF;
+    RETURN NEW;
+  END IF;
   IF TG_OP <> 'UPDATE' THEN
     RAISE EXCEPTION 'Une action à valider ne se supprime pas.';
   END IF;
@@ -72,6 +79,20 @@ BEGIN
   IF NEW.payload IS DISTINCT FROM OLD.payload OR NEW.payload_sha256 <> OLD.payload_sha256 THEN
     IF OLD.status <> 'PENDING_APPROVAL' OR NEW.status <> OLD.status THEN
       RAISE EXCEPTION 'Le contenu d''une action ne change qu''avant sa validation.';
+    END IF;
+    IF NEW.payload IS DISTINCT FROM OLD.payload AND NEW.payload_sha256 = OLD.payload_sha256 THEN
+      RAISE EXCEPTION 'Le contenu d''une action change avec son empreinte.';
+    END IF;
+  END IF;
+  -- Valider et annuler une validation : le dirigeant seul, en son propre nom (ADR-022).
+  IF NEW.status <> OLD.status AND (NEW.status = 'APPROVED'
+       OR (OLD.status = 'APPROVED' AND NEW.status = 'PENDING_APPROVAL')) THEN
+    IF coalesce(current_setting('app.role', true), '') <> 'ADMIN' THEN
+      RAISE EXCEPTION 'Seul le dirigeant valide ou annule une action.';
+    END IF;
+    IF NEW.status = 'APPROVED'
+       AND NEW.approved_by::text IS DISTINCT FROM nullif(current_setting('app.user_id', true), '') THEN
+      RAISE EXCEPTION 'Le dirigeant valide en son propre nom.';
     END IF;
   END IF;
   IF NEW.status <> OLD.status AND NOT (
@@ -93,7 +114,7 @@ BEGIN
   RETURN NEW;
 END
 $$;--> statement-breakpoint
-CREATE TRIGGER pending_actions_guarded BEFORE UPDATE OR DELETE ON pending_actions
+CREATE TRIGGER pending_actions_guarded BEFORE INSERT OR UPDATE OR DELETE ON pending_actions
   FOR EACH ROW EXECUTE FUNCTION pending_actions_guard();--> statement-breakpoint
 CREATE TRIGGER pending_actions_no_truncate BEFORE TRUNCATE ON pending_actions
   FOR EACH STATEMENT EXECUTE FUNCTION pending_actions_guard();--> statement-breakpoint

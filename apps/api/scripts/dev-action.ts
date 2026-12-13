@@ -1,6 +1,7 @@
 // DÉVELOPPEMENT UNIQUEMENT (T1.2) : ajoute une action « email » à valider pour l'entreprise d'un dirigeant.
 // Aucune route ne crée d'action ; ce script écrit directement en base. Usage :
 //   pnpm --filter @timbak/api dev:action -- --email dirigeant@exemple.fr [--text "Texte de l'email"]
+// Destinataire par défaut en « .invalid » (jamais livrable) ; --to pour un essai réel.
 import { parseArgs } from "node:util";
 import { createDb, createPendingAction, users, withOrgContext } from "@timbak/db";
 import { and, eq } from "drizzle-orm";
@@ -16,7 +17,7 @@ try {
   const [admin] = await db.select({ orgId: users.organizationId }).from(users).where(and(eq(users.email, values.email.toLowerCase()), eq(users.role, "ADMIN")));
   if (!admin) throw new Error("Aucun dirigeant avec cet email.");
   const payload = {
-    to: values.to ?? "client@exemple.fr",
+    to: values.to ?? "client@exemple.invalid",
     toName: "Garage Hoarau",
     subject: "Votre devis du 12 décembre",
     text: values.text ?? "Bonjour,\n\nVous trouverez ci-joint notre devis pour les travaux discutés.\nN'hésitez pas à revenir vers nous pour toute question.\n\nBonne journée.",

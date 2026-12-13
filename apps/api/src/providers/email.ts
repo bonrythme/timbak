@@ -19,7 +19,11 @@ export interface OutgoingEmail {
   replyTo?: string | undefined;
 }
 
-export type SendResult = { ok: true } | { ok: false; outcome: "REFUSE" | "ERREUR" };
+/**
+ * REFUSE : le service a refusé le message (rien n'est parti). ERREUR : l'envoi n'a pas pu se faire (rien n'est parti).
+ * INCERTAIN : pas de réponse claire (panne réseau, erreur du service) : le message a pu partir, on ne renvoie jamais.
+ */
+export type SendResult = { ok: true } | { ok: false; outcome: "REFUSE" | "ERREUR" | "INCERTAIN" };
 
 /** Version HTML d'un texte brut : tout est échappé, les sauts de ligne deviennent des `<br>`. */
 export function textToHtml(text: string): string {

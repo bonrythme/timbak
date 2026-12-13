@@ -23,7 +23,7 @@ const app = appDb();
 let A: SeededOrg;
 let B: SeededOrg;
 
-const email = { to: "client@exemple.fr", subject: "Votre devis", text: "Bonjour,\nVoici le devis." };
+const email = { to: "client@exemple.invalid", subject: "Votre devis", text: "Bonjour,\nVoici le devis." };
 const asAdmin = (o: SeededOrg): OrgContext => ({ orgId: o.orgId, userId: o.adminId, role: "ADMIN" });
 const asSystem = (o: SeededOrg): OrgContext => ({ orgId: o.orgId, role: "SYSTEM" });
 const T0 = new Date("2026-12-13T10:00:00.000Z");

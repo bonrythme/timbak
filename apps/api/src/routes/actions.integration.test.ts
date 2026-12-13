@@ -30,7 +30,7 @@ async function newField(t: T, admin: string) {
   return (await t.server.inject({ method: "POST", url: "/auth/pair", payload: { code } })).json().token as string;
 }
 
-const email = { to: "garage-hoarau@exemple.re", toName: "Garage Hoarau", subject: "Votre devis du 12 décembre", text: "Bonjour,\nVoici votre devis." };
+const email = { to: "garage-hoarau@exemple.invalid", toName: "Garage Hoarau", subject: "Votre devis du 12 décembre", text: "Bonjour,\nVoici votre devis." };
 async function seedAction(orgId: string): Promise<string> {
   const { id } = await withOrgContext(app.db, { orgId, role: "SYSTEM" }, (tx) => createPendingAction(tx, { orgId, kind: "EMAIL", payload: email, source: "test" }));
   return id;

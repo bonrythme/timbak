@@ -10,7 +10,7 @@ import { createMemoryScheduler, type ActionJob } from "./scheduler.js";
 const owner = ownerDb();
 const app = appDb();
 let A: SeededOrg;
-const email = { to: "client@exemple.fr", subject: "Votre devis", text: "Bonjour" };
+const email = { to: "client@exemple.invalid", subject: "Votre devis", text: "Bonjour" };
 const T0 = new Date("2026-12-13T10:00:00.000Z");
 const plus = (ms: number) => new Date(T0.getTime() + ms);
 
@@ -92,6 +92,15 @@ describe("worker : traitement d'un réveil", () => {
     expect(await processActionJob(deps(sender, plus(5000)), job)).toBe("FAILED");
     const row = await rowOf(job.actionId);
     expect([row.status, row.outcome]).toEqual(["FAILED", "REFUSE"]);
+    expect(await processActionJob(deps(createFakeSender(), plus(9000)), job)).toBe("SKIPPED");
+  });
+
+  it("réponse incertaine du service d'envoi → FAILED/INCERTAIN, jamais renvoyé", async () => {
+    const job = await createApproved();
+    const sender = { ...createFakeSender(), sendEmail: async () => ({ ok: false as const, outcome: "INCERTAIN" as const }) };
+    expect(await processActionJob(deps(sender, plus(5000)), job)).toBe("FAILED");
+    const row = await rowOf(job.actionId);
+    expect([row.status, row.outcome]).toEqual(["FAILED", "INCERTAIN"]);
     expect(await processActionJob(deps(createFakeSender(), plus(9000)), job)).toBe("SKIPPED");
   });
 

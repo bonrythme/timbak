@@ -19,7 +19,7 @@ test("valider puis annuler : l'action revient dans « À valider », rien ne par
   await page.getByRole("button", { name: "Voir" }).click();
   await page.getByRole("button", { name: /Email à Garage Hoarau/ }).click();
   await expect(page.getByRole("heading", { name: "Vérifier avant envoi" })).toBeVisible();
-  await expect(page.getByText("client@exemple.fr")).toBeVisible();
+  await expect(page.getByText("client@exemple.invalid")).toBeVisible();
   await expect(page.getByText(text)).toBeVisible();
   await page.screenshot({ path: "test-results/actions-verifier.png" });
   await page.getByRole("button", { name: "Valider et envoyer" }).click();

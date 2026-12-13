@@ -143,7 +143,7 @@ export async function claimPendingAction(tx: Tx, input: { id: string; approvalId
   return early?.executeAt ? { claimed: null, executeAt: early.executeAt } : { claimed: null };
 }
 
-export async function finishPendingAction(tx: Tx, input: { id: string; outcome: Exclude<ActionOutcome, "INCERTAIN"> | null }): Promise<void> {
+export async function finishPendingAction(tx: Tx, input: { id: string; outcome: ActionOutcome | null }): Promise<void> {
   const status = input.outcome === null ? "DONE" : "FAILED";
   const [row] = await tx
     .update(pendingActions)
