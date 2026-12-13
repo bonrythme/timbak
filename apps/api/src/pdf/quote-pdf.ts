@@ -82,7 +82,7 @@ class Writer {
     this.y = M;
   }
   /** Texte dont `y` est la ligne de base depuis le haut. */
-  text(s: string, x: number, y: number, o: { size?: number; bold?: boolean; color?: ReturnType<typeof rgb>; align?: "left" | "right" | "center" } = {}): void {
+  text(s: string, x: number, y: number, o: { size?: number; bold?: boolean | undefined; color?: ReturnType<typeof rgb>; align?: "left" | "right" | "center" } = {}): void {
     const size = o.size ?? 10;
     const font = o.bold ? this.f.bold : this.f.regular;
     const t = pdfSafeText(s);
