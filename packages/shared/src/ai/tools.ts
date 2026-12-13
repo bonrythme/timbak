@@ -112,3 +112,11 @@ export function parseStep(raw: unknown, allowed: readonly ToolName[], finalZod: 
   const args = toolArgsSchemas[tool].safeParse(step["args"]);
   return args.success ? { kind: "tool", tool, args: args.data } : { kind: "invalide" };
 }
+
+/** Garde-fous d'exécution (CLAUDE.md §6) : au plus 4 étapes et 1 brouillon « à valider » par exécution. */
+export const MAX_STEPS = 4;
+export const MAX_DRAFTS_PER_RUN = 1;
+
+export function toolLevel(name: ToolName): 1 | 2 {
+  return AI_TOOLS.find((t) => t.name === name)!.level;
+}
