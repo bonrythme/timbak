@@ -10,6 +10,8 @@ services:
       - "5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      # Rôle applicatif `timbak_app` (mot de passe factice de dev), créé au premier démarrage.
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U timbak -d timbak"]
       interval: 2s
