@@ -42,6 +42,11 @@ async function newField(t: T, admin: string) {
 }
 const client = { name: "Mme Payet", email: "payet@exemple.fr", phone: null, addressLine1: "1 chemin des Roses", addressLine2: null, postalCode: "97410", city: "Saint-Pierre" };
 const article = { kind: "ARTICLE", label: "Radiateur 1500 W", reference: null, unit: "PIECE", unitPriceCents: 18_900, vatCategory: "NORMAL", purchasePriceCents: null };
+/** Signer comme l'écran : avec la version et le total vus à l'aperçu. */
+async function signAsSeen(t: T, id: string, token: string) {
+  const seen = (await req(t, "GET", `/quotes/${id}`, token)).json();
+  return req(t, "POST", `/quotes/${id}/sign`, token, { updatedAt: seen.updatedAt, totalTtcCents: seen.totalTtcCents });
+}
 const pose = { catalogItemId: null, label: "Pose", unit: "HEURE", qtyMilli: 1_000, unitPriceCents: 4_500, vatCategory: "NORMAL" };
 
 describe("devis : routes du dirigeant", () => {
@@ -67,7 +72,7 @@ describe("devis : routes du dirigeant", () => {
     const id = created.json().id as string;
     expect(created.json()).toMatchObject({ status: "BROUILLON", totalHtCents: 51_300, totalVatCents: 10_260, totalTtcCents: 61_560, signBlockers: [] });
 
-    const signed = await req(t, "POST", `/quotes/${id}/sign`, token);
+    const signed = await signAsSeen(t, id, token);
     expect(signed.statusCode).toBe(200);
     expect(signed.json()).toMatchObject({ status: "SIGNE", number: "D-2026-0001", validUntil: "2027-01-12", hasPdf: true });
 
@@ -94,13 +99,31 @@ describe("devis : routes du dirigeant", () => {
     await t.server.close();
   });
 
+  it("le devis a changé depuis l'aperçu → 409 DEVIS_CHANGE, rien n'est signé ; corps manquant → 400", async () => {
+    const t = testServer(app.db);
+    const { token } = await newAdmin(t);
+    const clientId = (await req(t, "POST", "/clients", token, client)).json().id as string;
+    const draft = { clientId, site: null, note: null, validityDays: 30, depositBp: null, lines: [pose] };
+    const seen = (await req(t, "POST", "/quotes", token, draft)).json();
+    expect((await req(t, "POST", `/quotes/${seen.id}/sign`, token)).statusCode).toBe(400);
+    expect((await req(t, "POST", `/quotes/${seen.id}/sign`, token, { updatedAt: seen.updatedAt, totalTtcCents: seen.totalTtcCents + 1 })).json()).toEqual({ error: "DEVIS_CHANGE" });
+    await new Promise((r) => setTimeout(r, 5));
+    await req(t, "PUT", `/quotes/${seen.id}`, token, { ...draft, lines: [{ ...pose, qtyMilli: 2_000 }] });
+    const stale = await req(t, "POST", `/quotes/${seen.id}/sign`, token, { updatedAt: seen.updatedAt, totalTtcCents: seen.totalTtcCents });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toEqual({ error: "DEVIS_CHANGE" });
+    expect((await req(t, "GET", `/quotes/${seen.id}`, token)).json()).toMatchObject({ status: "BROUILLON", number: null });
+    expect((await signAsSeen(t, seen.id, token)).json()).toMatchObject({ status: "SIGNE", number: "D-2026-0001" });
+    await t.server.close();
+  });
+
   it("blocages : signature manquante, taux à confirmer, identité → 409 avec le code", async () => {
     const t = testServer(app.db);
     const { token } = await newAdmin(t, { ready: false });
     const clientId = (await req(t, "POST", "/clients", token, client)).json().id as string;
     const q = (await req(t, "POST", "/quotes", token, { clientId, site: null, note: null, validityDays: 30, depositBp: null, lines: [pose] })).json();
     expect(q.signBlockers).toEqual(["SIGNATURE_MANQUANTE", "TAUX_A_CONFIRMER", "IDENTITE_MANQUANTE"]);
-    const r = await req(t, "POST", `/quotes/${q.id}/sign`, token);
+    const r = await signAsSeen(t, q.id, token);
     expect(r.statusCode).toBe(409);
     expect(r.json()).toEqual({ error: "SIGNATURE_MANQUANTE" });
     await t.server.close();
@@ -112,7 +135,7 @@ describe("devis : routes du dirigeant", () => {
     const clientId = (await req(t, "POST", "/clients", token, client)).json().id as string;
     const draft = { clientId, site: null, note: null, validityDays: 30, depositBp: null, lines: [pose] };
     const a = (await req(t, "POST", "/quotes", token, draft)).json().id as string;
-    await req(t, "POST", `/quotes/${a}/sign`, token);
+    await signAsSeen(t, a, token);
     const copy = await req(t, "POST", `/quotes/${a}/correct`, token);
     expect(copy.statusCode).toBe(201);
     expect(copy.json()).toMatchObject({ status: "BROUILLON", number: null });
@@ -122,7 +145,7 @@ describe("devis : routes du dirigeant", () => {
     const c = (await req(t, "POST", "/quotes", token, draft)).json().id as string;
     expect((await req(t, "POST", `/quotes/${c}/discard`, token)).statusCode).toBe(204);
     const b = (await req(t, "POST", "/quotes", token, draft)).json().id as string;
-    await req(t, "POST", `/quotes/${b}/sign`, token);
+    await signAsSeen(t, b, token);
     expect((await req(t, "POST", `/quotes/${b}/refuse`, token)).json().status).toBe("REFUSE");
     expect((await req(t, "POST", `/quotes/${b}/discard`, token)).statusCode).toBe(409);
 
@@ -140,14 +163,14 @@ describe("devis : routes du dirigeant", () => {
     expect((await req(t, "POST", "/clients", a.token, { ...client, name: "" })).statusCode).toBe(400);
     expect((await req(t, "POST", "/quotes", a.token, { clientId: null, site: null, note: null, validityDays: 0, depositBp: null, lines: [] })).statusCode).toBe(400);
     const id = (await req(t, "POST", "/quotes", a.token, { clientId: null, site: null, note: null, validityDays: 30, depositBp: null, lines: [] })).json().id as string;
-    const calls: [Method, string][] = [
+    const calls: [Method, string, object?][] = [
       ["GET", `/quotes/${id}`],
-      ["POST", `/quotes/${id}/sign`],
+      ["POST", `/quotes/${id}/sign`, { updatedAt: new Date().toISOString(), totalTtcCents: 0 }],
       ["POST", `/quotes/${id}/accept`],
       ["GET", `/quotes/${id}/pdf`],
       ["GET", "/quotes/pas-un-id"],
     ];
-    for (const [m, u] of calls) expect({ u, s: (await req(t, m, u, b.token)).statusCode }).toEqual({ u, s: 404 });
+    for (const [m, u, p] of calls) expect({ u, s: (await req(t, m, u, b.token, p)).statusCode }).toEqual({ u, s: 404 });
     await t.server.close();
   });
 

@@ -4,17 +4,26 @@ import { STOCK_UNITS, isWholeForUnit } from "../stock/units.js";
 import { QUOTE_LIMITS } from "./limits.js";
 import { QUOTE_DISPLAY_STATES, QUOTE_STATUSES } from "./status.js";
 
+/**
+ * Caractères refusés, alignés sur les contrôles de la base (`[[:cntrl:]]` en une ligne, retour à la ligne permis en
+ * multi-ligne) : codes 0–31, 127 et 128–159. La tabulation (copier-coller d'un tableur) devient une espace.
+ */
 // eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+export const QUOTE_TEXT_FORBIDDEN_MULTILINE = /[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 // eslint-disable-next-line no-control-regex
-const CONTROL_ONE_LINE = /[\u0000-\u001f\u007f]/;
+export const QUOTE_TEXT_FORBIDDEN_ONE_LINE = /[\u0000-\u001f\u007f-\u009f]/;
 const text = (min: number, max: number, multiline = false) =>
   z
     .string()
-    .trim()
-    .min(min)
-    .max(max)
-    .refine((v) => !(multiline ? CONTROL : CONTROL_ONE_LINE).test(v), "caractère interdit");
+    .transform((v) => v.replace(/\t/g, " ").replace(/\r\n?/g, "\n"))
+    .pipe(
+      z
+        .string()
+        .trim()
+        .min(min)
+        .max(max)
+        .refine((v) => !(multiline ? QUOTE_TEXT_FORBIDDEN_MULTILINE : QUOTE_TEXT_FORBIDDEN_ONE_LINE).test(v), "caractère interdit"),
+    );
 /** Texte facultatif : vide → null. */
 const optText = (max: number, multiline = false) =>
   text(0, max, multiline)
@@ -178,6 +187,10 @@ export const acceptResultDtoSchema = z
   .strict();
 export type AcceptResultDto = z.infer<typeof acceptResultDtoSchema>;
 
+/** Signature : ce que le dirigeant a vu à l'aperçu (garde-fou contre une signature d'un devis modifié entre-temps). */
+export const signRequestSchema = z.object({ updatedAt: z.iso.datetime(), totalTtcCents: z.number().int().min(0) }).strict();
+export type SignRequest = z.infer<typeof signRequestSchema>;
+
 export const QUOTE_ERRORS = [
   "INTROUVABLE",
   "CLIENT_INTROUVABLE",
@@ -186,6 +199,8 @@ export const QUOTE_ERRORS = [
   "CORRECTION",
   "STATUT_INCOMPATIBLE",
   "TOTAL_TROP_GRAND",
+  "DEVIS_CHANGE",
+  "STOCK_HORS_BORNES",
   ...SIGN_BLOCKERS,
 ] as const;
 export type QuoteError = (typeof QUOTE_ERRORS)[number];

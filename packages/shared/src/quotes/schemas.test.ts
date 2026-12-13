@@ -34,3 +34,15 @@ describe("quoteSettingsSchema", () => {
   it("accepte les réglages par défaut", () =>
     expect(quoteSettingsSchema.safeParse({ validityDays: 30, paymentTerms: "Paiement à réception de facture", depositBp: null, freeQuote: true, insurerName: null, insurancePolicy: null, insuranceArea: null }).success).toBe(true));
 });
+
+describe("textes copiés-collés", () => {
+  it("tabulation → espace ; retour à la ligne gardé dans la note, refusé dans le nom", () => {
+    const d = quoteDraftInputSchema.parse({ ...draft, note: "col1\tcol2\r\nsuite" });
+    expect(d.note).toBe("col1 col2\nsuite");
+    expect(clientInputSchema.safeParse({ name: "a\nb", email: null, phone: null, addressLine1: null, addressLine2: null, postalCode: null, city: null }).success).toBe(false);
+  });
+  it("refuse les caractères de contrôle 128–159 comme la base", () => {
+    expect(quoteDraftInputSchema.safeParse({ ...draft, note: "a\u0085b" }).success).toBe(false);
+    expect(quoteDraftInputSchema.safeParse({ ...draft, lines: [{ ...line, label: "a\u009fb" }] }).success).toBe(false);
+  });
+});

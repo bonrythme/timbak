@@ -132,10 +132,11 @@ CREATE TABLE "quotes" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "quotes_validity" CHECK ("quotes"."validity_days" BETWEEN 1 AND 365),
 	CONSTRAINT "quotes_deposit" CHECK ("quotes"."deposit_bp" IS NULL OR "quotes"."deposit_bp" BETWEEN 1 AND 10000),
-	CONSTRAINT "quotes_site" CHECK ("quotes"."site" IS NULL OR (char_length("quotes"."site") BETWEEN 1 AND 300 AND "quotes"."site" !~ '[\x01-\x09\x0b\x0c\x0e-\x1f\x7f]')),
-	CONSTRAINT "quotes_note" CHECK ("quotes"."note" IS NULL OR (char_length("quotes"."note") BETWEEN 1 AND 1000 AND "quotes"."note" !~ '[\x01-\x09\x0b\x0c\x0e-\x1f\x7f]')),
+	CONSTRAINT "quotes_site" CHECK ("quotes"."site" IS NULL OR (char_length("quotes"."site") BETWEEN 1 AND 300 AND "quotes"."site" !~ '[\x01-\x09\x0b\x0c\x0e-\x1f\x7f-\x9f]')),
+	CONSTRAINT "quotes_note" CHECK ("quotes"."note" IS NULL OR (char_length("quotes"."note") BETWEEN 1 AND 1000 AND "quotes"."note" !~ '[\x01-\x09\x0b\x0c\x0e-\x1f\x7f-\x9f]')),
 	CONSTRAINT "quotes_signed_fields" CHECK (CASE WHEN "quotes"."status" = 'BROUILLON' THEN
             "quotes"."number" IS NULL AND "quotes"."signed_at" IS NULL AND "quotes"."total_ttc_cents" IS NULL AND "quotes"."company_snapshot" IS NULL
+            AND "quotes"."year" IS NULL AND "quotes"."seq" IS NULL AND "quotes"."valid_until" IS NULL AND "quotes"."signed_by" IS NULL AND "quotes"."signature_id" IS NULL
           ELSE
             "quotes"."number" IS NOT NULL AND "quotes"."year" IS NOT NULL AND "quotes"."seq" >= 1 AND "quotes"."signed_at" IS NOT NULL AND "quotes"."signed_by" IS NOT NULL
             AND "quotes"."signature_id" IS NOT NULL AND "quotes"."valid_until" IS NOT NULL AND "quotes"."charges_vat" IS NOT NULL AND "quotes"."client_id" IS NOT NULL
@@ -256,6 +257,11 @@ BEGIN
   IF OLD.status = 'BROUILLON' THEN
     IF NEW.status NOT IN ('BROUILLON', 'SIGNE') THEN
       RAISE EXCEPTION 'Devis : passage % → % interdit.', OLD.status, NEW.status;
+    END IF;
+    -- Signature (niveau 3) : seulement le dirigeant connecté, en son nom ; jamais une tâche de fond (SYSTEM).
+    IF NEW.status = 'SIGNE' AND (current_setting('app.role', true) IS DISTINCT FROM 'ADMIN'
+        OR NEW.signed_by IS DISTINCT FROM nullif(current_setting('app.user_id', true), '')::uuid) THEN
+      RAISE EXCEPTION 'Devis : seul le dirigeant connecté signe, en son nom.';
     END IF;
     RETURN NEW;
   END IF;

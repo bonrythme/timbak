@@ -2,6 +2,7 @@ import {
   formatBasisPoints,
   formatCents,
   formatQtyNumber,
+  lineTotalCents,
   parseEuros,
   parseQuantity,
   quoteTotals,
@@ -301,7 +302,7 @@ export function DevisBrouillon(props: { api: ApiClient; quote: QuoteDetailDto; o
                   )}
                 </div>
                 <div className="flex items-baseline justify-between gap-3">
-                  {p.ok ? <span className="amount text-base text-text-body">Total HT {formatCents(totals?.lines[i] ?? 0)}</span> : <span className="text-base text-status-pending">{p.error}</span>}
+                  {p.ok ? <span className="amount text-base text-text-body">Total HT {formatCents(lineTotalCents(p.qtyMilli, p.unitPriceCents))}</span> : <span className="text-base text-status-pending">{p.error}</span>}
                   <Button variant="link" className="w-auto" onClick={() => touch(setLines)(lines.filter((x) => x.key !== l.key))}>
                     Retirer
                   </Button>

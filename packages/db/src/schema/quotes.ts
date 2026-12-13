@@ -118,13 +118,14 @@ export const quotes = pgTable(
     foreignKey({ name: "quotes_signer_same_org_fk", columns: [t.organizationId, t.signedBy], foreignColumns: [users.organizationId, users.id] }),
     check("quotes_validity", sql`${t.validityDays} BETWEEN 1 AND 365`),
     check("quotes_deposit", sql`${t.depositBp} IS NULL OR ${t.depositBp} BETWEEN 1 AND 10000`),
-    check("quotes_site", sql`${t.site} IS NULL OR (char_length(${t.site}) BETWEEN 1 AND 300 AND ${t.site} !~ '[\\x01-\\x09\\x0b\\x0c\\x0e-\\x1f\\x7f]')`),
-    check("quotes_note", sql`${t.note} IS NULL OR (char_length(${t.note}) BETWEEN 1 AND 1000 AND ${t.note} !~ '[\\x01-\\x09\\x0b\\x0c\\x0e-\\x1f\\x7f]')`),
+    check("quotes_site", sql`${t.site} IS NULL OR (char_length(${t.site}) BETWEEN 1 AND 300 AND ${t.site} !~ '[\\x01-\\x09\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f]')`),
+    check("quotes_note", sql`${t.note} IS NULL OR (char_length(${t.note}) BETWEEN 1 AND 1000 AND ${t.note} !~ '[\\x01-\\x09\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f]')`),
     // Un devis signé porte tout ce qui a été figé ; un brouillon n'en porte rien.
     check(
       "quotes_signed_fields",
       sql`CASE WHEN ${t.status} = 'BROUILLON' THEN
             ${t.number} IS NULL AND ${t.signedAt} IS NULL AND ${t.totalTtcCents} IS NULL AND ${t.companySnapshot} IS NULL
+            AND ${t.year} IS NULL AND ${t.seq} IS NULL AND ${t.validUntil} IS NULL AND ${t.signedBy} IS NULL AND ${t.signatureId} IS NULL
           ELSE
             ${t.number} IS NOT NULL AND ${t.year} IS NOT NULL AND ${t.seq} >= 1 AND ${t.signedAt} IS NOT NULL AND ${t.signedBy} IS NOT NULL
             AND ${t.signatureId} IS NOT NULL AND ${t.validUntil} IS NOT NULL AND ${t.chargesVat} IS NOT NULL AND ${t.clientId} IS NOT NULL

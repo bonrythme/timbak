@@ -11,6 +11,7 @@ import {
   listClients,
   listQuotes,
   putQuoteSettings,
+  QuoteStockError,
   refuseQuote,
   saveDraft,
   setClientArchived,
@@ -32,6 +33,7 @@ import {
   quoteDraftInputSchema,
   quoteListDtoSchema,
   quoteSettingsSchema,
+  signRequestSchema,
 } from "@timbak/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
@@ -61,6 +63,7 @@ const STATUS: Record<string, number> = {
   PAS_UN_BROUILLON: 409,
   CORRECTION: 409,
   STATUT_INCOMPATIBLE: 409,
+  DEVIS_CHANGE: 409,
   SIGNATURE_MANQUANTE: 409,
   TAUX_A_CONFIRMER: 409,
   TVA_INDISPONIBLE: 409,
@@ -177,8 +180,10 @@ export function quoteRoutes(app: FastifyInstance, deps: QuoteDeps): void {
   app.post("/quotes/:id/sign", { config: ADMIN_ONLY }, async (request, reply) => {
     const id = idOf(request.params, reply);
     if (!id) return reply;
+    const seen = signRequestSchema.safeParse(request.body);
+    if (!seen.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
     const auth = authOf(request);
-    const r = await run(auth, (tx) => signQuote(tx, id, { now: deps.now(), buildPdf: deps.buildPdf }));
+    const r = await run(auth, (tx) => signQuote(tx, id, { now: deps.now(), buildPdf: deps.buildPdf, seen: seen.data }));
     if ("error" in r) return fail(reply, r.error);
     request.log.info({ quoteId: id }, "devis signé");
     return await detail(auth, id);
@@ -187,7 +192,13 @@ export function quoteRoutes(app: FastifyInstance, deps: QuoteDeps): void {
   app.post("/quotes/:id/accept", { config: ADMIN_ONLY }, async (request, reply) => {
     const id = idOf(request.params, reply);
     if (!id) return reply;
-    const r = await run(authOf(request), (tx) => acceptQuote(tx, id));
+    let r: Awaited<ReturnType<typeof acceptQuote>>;
+    try {
+      r = await run(authOf(request), (tx) => acceptQuote(tx, id));
+    } catch (e) {
+      if (e instanceof QuoteStockError) return reply.code(409).send({ error: "STOCK_HORS_BORNES" });
+      throw e;
+    }
     return "error" in r ? fail(reply, r.error) : acceptResultDtoSchema.parse(r);
   });
 

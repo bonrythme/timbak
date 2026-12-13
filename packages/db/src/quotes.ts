@@ -309,7 +309,10 @@ export async function getQuote(tx: Tx, id: string, today: string): Promise<Quote
   const lines = await loadLines(tx, id);
   const vat = await vatContext(tx, today);
   const t = totalsOf(q, lines, vat);
-  const client = q.clientId ? await getClient(tx, q.clientId) : null;
+  // Devis signé : le client tel qu'il a été figé à la signature (comme le PDF), jamais la fiche actuelle.
+  const live = q.clientId ? await getClient(tx, q.clientId) : null;
+  const snap = q.status === "BROUILLON" ? null : (q.clientSnapshot as ClientSnapshot | null);
+  const client = snap && live ? { ...snap, id: live.id, archived: live.archived } : live;
   const byRate =
     q.status === "BROUILLON"
       ? t.totals!.byRate
@@ -382,12 +385,17 @@ export async function listQuotes(tx: Tx, today: string): Promise<QuoteListItemDt
 
 // ---------------------------------------------------------------- Signature (niveau 3 : clic du dirigeant uniquement)
 
-export type SignError = "INTROUVABLE" | "PAS_UN_BROUILLON" | "TOTAL_TROP_GRAND" | SignBlocker;
+export type SignError = "INTROUVABLE" | "PAS_UN_BROUILLON" | "TOTAL_TROP_GRAND" | "DEVIS_CHANGE" | SignBlocker;
 
 export interface SignDeps {
   now: Date;
   /** Fabrique le PDF à partir des données figées et de l'image de la signature (module unique `apps/api/src/pdf`). */
   buildPdf: (frozen: FrozenQuote, signaturePng: Uint8Array) => Promise<Uint8Array>;
+  /**
+   * Ce que le dirigeant a vu à l'aperçu : la signature est refusée (« DEVIS_CHANGE ») si le brouillon a été
+   * modifié depuis, ou si le total à figer n'est plus celui affiché (taux changé entre-temps, par exemple).
+   */
+  seen: { updatedAt: string; totalTtcCents: number };
 }
 
 /**
@@ -399,6 +407,7 @@ export async function signQuote(tx: Tx, id: string, deps: SignDeps): Promise<{ n
   const [q] = await tx.select().from(quotes).where(eq(quotes.id, id)).for("update");
   if (!q) return { error: "INTROUVABLE" };
   if (q.status !== "BROUILLON") return { error: "PAS_UN_BROUILLON" };
+  if (q.updatedAt.toISOString() !== deps.seen.updatedAt) return { error: "DEVIS_CHANGE" };
   const today = parisDate(deps.now);
   const lines = await loadLines(tx, id);
   const vat = await vatContext(tx, today);
@@ -422,6 +431,7 @@ export async function signQuote(tx: Tx, id: string, deps: SignDeps): Promise<{ n
   } catch {
     return { error: "TOTAL_TROP_GRAND" };
   }
+  if (totals.totalTtcCents !== deps.seen.totalTtcCents) return { error: "DEVIS_CHANGE" };
   const deposit = q.depositBp ? computeDeposit(totals.totalTtcCents, q.depositBp) : null;
 
   const year = Number(today.slice(0, 4));
@@ -544,6 +554,13 @@ export function lockOrder(ids: Iterable<string>): string[] {
 }
 
 /** Accord du client, enregistré par le dirigeant (choix de Nicolas) : réserve le stock des articles. Idempotent. */
+/** Accord impossible à enregistrer dans le stock (quantité hors bornes) : la transaction entière est annulée. */
+export class QuoteStockError extends Error {
+  constructor(readonly code: string) {
+    super(`acceptQuote : réservation refusée (${code})`);
+  }
+}
+
 export async function acceptQuote(tx: Tx, id: string): Promise<AcceptResultDto | { error: FollowUpError }> {
   const q = await lockQuote(tx, id);
   if (!q) return { error: "INTROUVABLE" };
@@ -569,7 +586,8 @@ export async function acceptQuote(tx: Tx, id: string): Promise<AcceptResultDto |
     if ("error" in r) {
       // L'unité ou le type ont pu changer depuis la signature : la ligne n'est pas réservable, on n'invente rien.
       if (r.error === "PAS_UN_ARTICLE" || r.error === "UNITE_ENTIERE") continue;
-      throw new Error(`acceptQuote : réservation refusée (${r.error})`);
+      // Quantité cumulée hors des bornes du stock : on annule toute la transaction (aucune réservation partielle).
+      throw new QuoteStockError(r.error);
     }
     result.reserved.push({ label: want.label, unit: want.unit, qtyMilli: want.qty });
     const st = stockStatus(r.level);

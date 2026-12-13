@@ -39,7 +39,7 @@ export function QuoteBody({ q, settings, children }: { q: QuoteDetailDto; settin
               <span>{formatCents(r.vatCents)}</span>
             </p>
           ))}
-        {showVat && (
+        {(showVat || !q.chargesVat) && (
           <p className="amount flex justify-between text-base font-semibold text-text-primary">
             <span>Total TTC</span>
             <span>{formatCents(q.totalTtcCents)}</span>

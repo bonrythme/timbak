@@ -1,9 +1,9 @@
 import { crc32, deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { PDFDocument } from "@cantoo/pdf-lib";
+import { PDFDocument, StandardFonts } from "@cantoo/pdf-lib";
 import type { FrozenQuote } from "@timbak/shared";
 import { buildQuotePdf } from "./quote-pdf.js";
-import { pdfTexts } from "./pdf-text.test-helper.js";
+import { pdfTextRuns, pdfTexts } from "./pdf-text.test-helper.js";
 
 /** Petit PNG RGBA valide (signature factice), construit sans bibliothèque. */
 function makePng(w: number, h: number): Buffer {
@@ -101,5 +101,33 @@ describe("buildQuotePdf", () => {
   it("caractères impossibles dans la police : remplacés, jamais d'erreur", async () => {
     const pdf = await buildQuotePdf({ ...base, client: { ...base.client, name: "Mme Ŝ 🔧" } }, PNG);
     expect(pdfTexts(pdf).join("\n")).toContain("Mme ? ?");
+  });
+
+  it("textes à la longueur maximale : tout est écrit, rien ne sort de la page ni ne chevauche le bloc « DEVIS »", async () => {
+    const long = (n: number, word = "Abcdefgh") => Array.from({ length: Math.ceil(n / (word.length + 1)) }, () => word).join(" ").slice(0, n);
+    const q: FrozenQuote = {
+      ...base,
+      company: { ...base.company, addressLine1: long(120), addressLine2: long(120) },
+      client: { ...base.client, name: long(120), email: `${"x".repeat(60)}@${"y".repeat(50)}.fr`, addressLine1: long(120), city: long(80) },
+      site: `${long(150)}\n${long(149)}`,
+      note: `Première ligne\n${long(900)}`,
+    };
+    const pdf = await buildQuotePdf(q, PNG);
+    const doc = await PDFDocument.create();
+    const fonts = { regular: await doc.embedFont(StandardFonts.Helvetica), bold: await doc.embedFont(StandardFonts.HelveticaBold) };
+    const runs = pdfTextRuns(pdf);
+    const width = (r: (typeof runs)[number]) => (r.bold ? fonts.bold : fonts.regular).widthOfTextAtSize(r.text, r.size);
+    for (const r of runs) {
+      expect({ t: r.text, x: r.x, right: r.x + width(r) <= 595.28 - 39.9 ? "ok" : r.x + width(r), left: r.x >= 39.9 }).toEqual({ t: r.text, x: r.x, right: "ok", left: true });
+    }
+    // Colonne de gauche de l'en-tête (entreprise) : s'arrête avant le bloc « DEVIS / n° / dates » aligné à droite.
+    const devis = runs.filter((r) => /^(DEVIS|Devis n°|Date :|Valable jusqu)/.test(r.text));
+    const devisLeft = Math.min(...devis.map((r) => r.x));
+    for (const r of runs.filter((r) => r.x === 40 && r.y > 700)) expect(r.x + width(r)).toBeLessThan(devisLeft);
+    // Rien de tronqué : tous les mots du lieu et de la note sont présents, la note garde son retour à la ligne.
+    const all = runs.map((r) => r.text).join(" ");
+    expect(all.split("Abcdefgh").length).toBeGreaterThan(20);
+    expect(runs.some((r) => r.text === "Première ligne")).toBe(true);
+    expect(all).toContain("@");
   });
 });

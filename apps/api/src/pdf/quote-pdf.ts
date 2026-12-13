@@ -111,7 +111,8 @@ function header(w: Writer, q: FrozenQuote): void {
     y += 17;
   }
   const lines = [c.addressLine1, c.addressLine2, `${c.postalCode} ${c.city}`, c.siret ? `SIRET ${groupSiret(c.siret)}` : null, c.legalFormLabel].filter((l): l is string => !!l);
-  for (const l of lines) {
+  // Chaque ligne est coupée : un texte long ne déborde jamais sur le bloc « DEVIS » ni hors de la page.
+  for (const l of lines.flatMap((t) => wrap(t, w.f.regular, 9.5, 300))) {
     w.text(l, M, y, { size: 9.5, color: MUTED });
     y += 12.5;
   }
@@ -133,7 +134,7 @@ function header(w: Writer, q: FrozenQuote): void {
     w.text(l, bx, cy, { size: 11, bold: true });
     cy += 14;
   }
-  for (const l of clientLines) {
+  for (const l of clientLines.flatMap((t) => wrap(t, w.f.regular, 9.5, A4.w - M - bx))) {
     w.text(l, bx, cy, { size: 9.5 });
     cy += 12.5;
   }
@@ -141,7 +142,8 @@ function header(w: Writer, q: FrozenQuote): void {
   if (q.site) {
     w.text("Lieu d'intervention", M, sy, { size: 9, color: MUTED });
     sy += 14;
-    for (const l of wrap(q.site, w.f.regular, 9.5, bx - M - 20).slice(0, 4)) {
+    // Rien n'est tronqué : un PDF signé est figé, il doit tout montrer (300 caractères au plus à la saisie).
+    for (const l of q.site.split("\n").flatMap((t) => wrap(t, w.f.regular, 9.5, bx - M - 20))) {
       w.text(l, M, sy, { size: 9.5 });
       sy += 12.5;
     }
@@ -241,7 +243,8 @@ function conditions(w: Writer, q: FrozenQuote): void {
       `Assurance professionnelle : ${[c.insurerName, c.insurancePolicy ? `contrat n° ${c.insurancePolicy}` : null, c.insuranceArea ? `zone couverte : ${c.insuranceArea}` : null].filter(Boolean).join(", ")}.`,
     );
   }
-  if (q.note) paragraphs.push(q.note);
+  // Les retours à la ligne de la note sont gardés, comme à l'écran.
+  if (q.note) paragraphs.push(...q.note.split("\n").filter((t) => t.trim()));
   for (const p of paragraphs) {
     for (const l of wrap(p, w.f.regular, 9.5, A4.w - 2 * M)) {
       w.ensure(13);

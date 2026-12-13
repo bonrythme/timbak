@@ -170,7 +170,7 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     saveQuote: (id: string, input: QuoteDraftInput) => call<QuoteDetailDto>("PUT", `/quotes/${id}`, input),
     discardQuote: (id: string) => call<void>("POST", `/quotes/${id}/discard`, {}),
     /** Signature et tampon apposés par le serveur, à la demande du dirigeant connecté (niveau 3 : jamais l'assistant). */
-    signAndStamp: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/sign`, {}),
+    signAndStamp: (id: string, seen: { updatedAt: string; totalTtcCents: number }) => call<QuoteDetailDto>("POST", `/quotes/${id}/sign`, seen),
     acceptQuote: (id: string) => call<AcceptResultDto>("POST", `/quotes/${id}/accept`, {}),
     refuseQuote: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/refuse`, {}),
     cancelQuote: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/cancel`, {}),
@@ -189,6 +189,8 @@ const QUOTE_MESSAGES: Record<string, string> = {
   PAS_UN_BROUILLON: "Ce devis est déjà signé : il ne se modifie plus.",
   CORRECTION: "Ce brouillon corrige un devis signé : il ne peut pas être supprimé.",
   STATUT_INCOMPATIBLE: "Ce n'est plus possible pour ce devis. Rechargez la liste.",
+  STOCK_HORS_BORNES: "Quantité trop grande pour votre stock : l'accord n'a pas été enregistré.",
+  DEVIS_CHANGE: "Le devis a changé depuis cet aperçu (modification ou nouveau taux). Relisez-le avant de signer : rien n'a été signé.",
   SIGNATURE_MANQUANTE: "Enregistrez d'abord votre signature.",
   TAUX_A_CONFIRMER: "Confirmez d'abord vos taux.",
   TVA_INDISPONIBLE: "Un taux de TVA de ce devis n'existe pas dans votre territoire.",

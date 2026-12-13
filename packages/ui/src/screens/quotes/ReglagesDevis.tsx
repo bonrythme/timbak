@@ -9,7 +9,6 @@ import { BottomActions, Message, Question, StepScreen } from "../onboarding/comm
 import { DEPOSIT_CHOICES } from "./quote-label.js";
 
 const selectClass = "min-h-12 w-full rounded-[16px] border border-[var(--border-card)] bg-chrome-surface px-4 text-base text-text-primary";
-const areaClass = "min-h-24 w-full rounded-[16px] border border-[var(--border-card)] bg-chrome-surface p-4 text-base text-text-primary outline-none focus:border-accent-primary";
 
 /** Réglages des devis (T2.2) : valeurs par défaut des nouveaux devis et mentions. Un seul bouton principal. */
 export function ReglagesDevis(props: { api: ApiClient; onSaved: () => void; onBack: () => void }) {
@@ -72,7 +71,7 @@ export function ReglagesDevis(props: { api: ApiClient; onSaved: () => void; onBa
             </Label>
             <Label className="flex flex-col gap-2">
               Conditions de paiement
-              <textarea className={areaClass} value={s.paymentTerms} maxLength={300} onChange={(e) => setS({ ...s, paymentTerms: e.target.value })} />
+              <Input value={s.paymentTerms} maxLength={300} onChange={(e) => setS({ ...s, paymentTerms: e.target.value })} />
             </Label>
             <CheckboxOption label="Écrire « Devis gratuit » sur mes devis" checked={s.freeQuote} onCheckedChange={(v) => setS({ ...s, freeQuote: v === true })} />
             <Question>Assurance professionnelle (facultatif)</Question>

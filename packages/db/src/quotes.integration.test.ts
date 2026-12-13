@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { CatalogItemInput, FrozenQuote, QuoteDraftInput } from "@timbak/shared";
+import { clientInputSchema, quoteDraftInputSchema, type CatalogItemInput, type FrozenQuote, type QuoteDraftInput } from "@timbak/shared";
 import { createCatalogItem, recordStockMovement } from "./catalog.js";
 import { withOrgContext, type OrgContext } from "./org-context.js";
 import {
@@ -15,6 +15,7 @@ import {
   getQuotePdf,
   listQuotes,
   lockOrder,
+  QuoteStockError,
   refuseQuote,
   saveDraft,
   signQuote,
@@ -48,7 +49,12 @@ const TODAY = "2026-12-13";
 
 /** PDF factice et reproductible : contient le numéro, pour vérifier qu'il reçoit bien les données figées. */
 const fakePdf = async (f: FrozenQuote, png: Uint8Array) => new TextEncoder().encode(`%PDF-1.7 ${f.number} ${f.totalTtcCents} ${png.length} `.padEnd(200, "x"));
-const sign = (o: SeededOrg, id: string, now = NOW) => as(o, (tx) => signQuote(tx, id, { now, buildPdf: fakePdf }));
+/** Signe comme le dirigeant devant l'aperçu : version et total lus juste avant. */
+const sign = (o: SeededOrg, id: string, now = NOW) =>
+  as(o, async (tx) => {
+    const seen = await getQuote(tx, id, TODAY);
+    return signQuote(tx, id, { now, buildPdf: fakePdf, seen: { updatedAt: seen?.updatedAt ?? "", totalTtcCents: seen?.totalTtcCents ?? 0 } });
+  });
 
 async function prepareOrg(label: string, o: { signature?: boolean; taxes?: "YES" | "NO" | null; identity?: boolean } = {}): Promise<SeededOrg> {
   const org = await seedOrg(owner, label);
@@ -158,6 +164,25 @@ describe("devis : cloisonnement et rôles", () => {
   });
 });
 
+describe("textes : l'écran et la base refusent les mêmes caractères", () => {
+  it("codes 0 à 159 : accepté par le schéma partagé ⇔ accepté par la base (nom de client sur une ligne, note sur plusieurs)", async () => {
+    const draftId = await newDraft(A, draftOf(null, []));
+    const ok = (p: Promise<unknown>) => p.then(() => true, () => false);
+    const mismatches: string[] = [];
+    for (let cp = 0; cp <= 0x9f; cp++) {
+      const v = `a${String.fromCharCode(cp)}b`;
+      const zName = clientInputSchema.safeParse({ name: v, email: null, phone: null, addressLine1: null, addressLine2: null, postalCode: null, city: null });
+      // Ce que la base reçoit, c'est la valeur après le schéma (tabulation → espace).
+      const dbName = cp === 0 ? false : await ok(as(A, (tx) => tx.insert(clients).values({ organizationId: A.orgId, name: zName.success ? zName.data.name : v, createdBy: A.adminId })));
+      if (zName.success !== dbName) mismatches.push(`nom ${cp}`);
+      const zNote = quoteDraftInputSchema.safeParse(draftOf(null, [], { note: v }));
+      const dbNote = cp === 0 ? false : await ok(as(A, (tx) => tx.update(quotes).set({ note: zNote.success ? zNote.data.note : v }).where(eq(quotes.id, draftId))));
+      if (zNote.success !== dbNote) mismatches.push(`note ${cp}`);
+    }
+    expect(mismatches).toEqual([]);
+  });
+});
+
 describe("brouillon", () => {
   it("totaux calculés avec les taux du jour (TVA par taux)", async () => {
     const id = await newDraft(A, draftOf(null, [line(null, 2_000), line(null, 3_000, { label: "Pose", unit: "HEURE", unitPriceCents: 4_500, vatCategory: "INTERMEDIAIRE" })]));
@@ -224,6 +249,7 @@ describe("signature et tampon (niveau 3)", () => {
     await sign(o, id);
     await as(o, (tx) => tx.update(clients).set({ name: "Nouveau nom" }).where(eq(clients.id, clientId)));
     expect((await as(o, (tx) => listQuotes(tx, TODAY))).find((x) => x.id === id)?.clientName).toBe("Ancien nom");
+    expect((await as(o, (tx) => getQuote(tx, id, TODAY)))?.client).toMatchObject({ id: clientId, name: "Ancien nom", city: "Saint-Pierre" });
   });
 
   it("entreprise sans TVA : aucune TVA, TTC = HT", async () => {
@@ -296,6 +322,18 @@ describe("devis signé figé, même pour le propriétaire de la base", () => {
     await expect(owner.db.update(quoteVatTotals).set({ vatCents: 0 }).where(eq(quoteVatTotals.quoteId, id))).rejects.toThrow();
     for (const t of ["audit_logs", "quote_documents", "quotes", "quote_lines"]) await expect(owner.db.execute(sql.raw(`truncate ${t} cascade`))).rejects.toThrow();
   });
+  it("un brouillon ne porte ni année, ni rang, ni validité, ni signataire", async () => {
+    const d = await newDraft(A, draftOf(null, []));
+    await expect(owner.db.update(quotes).set({ year: 2026, seq: 99 }).where(eq(quotes.id, d))).rejects.toThrow();
+    await expect(owner.db.update(quotes).set({ validUntil: "2027-01-01" }).where(eq(quotes.id, d))).rejects.toThrow();
+  });
+  it("signer par SQL hors du dirigeant connecté (tâche de fond, propriétaire) : refusé par la base", async () => {
+    const d = await newDraft(A, draftOf(null, []));
+    const asSystem: OrgContext = { orgId: A.orgId, role: "SYSTEM" };
+    const err = (p: Promise<unknown>) => p.then(() => "ok", (e: unknown) => String((e as { cause?: unknown }).cause ?? e));
+    expect(await err(withOrgContext(app.db, asSystem, (tx) => tx.update(quotes).set({ status: "SIGNE" }).where(eq(quotes.id, d))))).toMatch(/seul le dirigeant/);
+    expect(await err(owner.db.update(quotes).set({ status: "SIGNE" }).where(eq(quotes.id, d)))).toMatch(/seul le dirigeant/);
+  });
   it("compteur jamais en arrière", async () => {
     await expect(owner.db.update(quoteCounters).set({ lastSeq: 0 }).where(eq(quoteCounters.organizationId, A.orgId))).rejects.toThrow();
     await expect(owner.db.delete(quoteCounters).where(eq(quoteCounters.organizationId, A.orgId))).rejects.toThrow();
@@ -339,6 +377,15 @@ describe("accord du client et stock", () => {
     expect([await level(o, a), await level(o, b)]).toEqual(before);
     const actions = (await as(o, (tx) => tx.select({ a: auditLogs.action }).from(auditLogs).where(eq(auditLogs.entityId, id)))).map((x) => x.a).sort();
     expect(actions).toEqual(["QUOTE_ACCEPTED", "QUOTE_CANCELLED", "QUOTE_SIGNED"]);
+  });
+
+  it("quantité cumulée hors des bornes du stock : accord refusé en entier, rien de réservé", async () => {
+    const o = await prepareOrg("Bornes");
+    const itemId = await newItem(o, item("Vis"));
+    const id = await signedQuote(o, [line(itemId, 1_000_000_000, { label: "Vis", unitPriceCents: 0 }), line(itemId, 1_000_000_000, { label: "Vis", unitPriceCents: 0 }), line(null, 1_000)]);
+    await expect(as(o, (tx) => acceptQuote(tx, id))).rejects.toBeInstanceOf(QuoteStockError);
+    expect(await level(o, itemId)).toEqual({ physical: 0, reserved: 0 });
+    expect((await as(o, (tx) => getQuote(tx, id, TODAY)))?.status).toBe("SIGNE");
   });
 
   it("article archivé entre-temps : réservé quand même", async () => {
