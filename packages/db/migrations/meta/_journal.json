@@ -43,6 +43,13 @@
       "when": 1797147340494,
       "tag": "0005_signature",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797149218100,
+      "tag": "0006_pending_actions",
+      "breakpoints": true
     }
   ]
 }
