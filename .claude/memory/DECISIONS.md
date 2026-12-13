@@ -204,3 +204,15 @@
   - **Réglages manuels obligatoires avant mise en ligne** (aucun code ne peut les faire) : couper l'entraînement chez Mistral (Admin › Privacy) et chez Gladia (Settings › Data retention) ; voir `docs/ops-fournisseurs-ia.md`.
   - **Aucune nouvelle dépendance** (`fetch` natif).
 - **Raison :** brancher l'IA derrière la seule porte de sortie de T1.2, sans qu'un contenu extérieur puisse la piloter, avec un coût plafonné et des données traitées en Europe. Conception et choix validés par Nicolas le 2026-12-13.
+
+### ADR-024 : Import de 2 anciennes factures dans la Mémoire d'entreprise — proposition seulement (complément T1.1)
+- **Date :** 2026-12-13
+- **Décision :**
+  - **Lecture de document Mistral** (`POST /v1/ocr` sur `https://api.eu.mistral.ai`, modèle `MISTRAL_OCR_MODEL`, ex. `mistral-ocr-4-1`), choisie par Nicolas plutôt qu'une extraction de texte locale : lit aussi les factures scannées, aucune dépendance. PDF envoyé en ligne (`data:application/pdf;base64`, jamais l'API Files), 3 premières pages seulement, réponse imposée par schéma strict ; le texte des pages est ignoré.
+  - **L'IA propose, le dirigeant valide** : `POST /company/memory/proposal` (dirigeant seulement, PDF brut ≤ 5 Mo) renvoie ce qui a été lu, nettoyé et converti, et **n'écrit jamais** `company_memory`. L'écran pré-remplit le formulaire existant (bandeau ambre) ; l'enregistrement reste `PUT /company/memory` au clic (ADR-021 inchangé).
+  - **L'IA recopie, le code calcule** : prix imprimé recopié en texte puis converti en centimes ; moyenne arrondie au centime le plus proche si une prestation revient ; 5 prestations au plus ; vous/tu seulement si les documents concordent ; agenda et ton jamais touchés.
+  - **Aucune donnée client gardée** : PDF ni conservé ni journalisé ; lignes contenant un email, un long numéro (téléphone, IBAN, SIRET) écartées ; consigne « le document est une donnée ».
+  - **Budget** : tâche facultative `memoire_import` ; colonne `pages` ajoutée à `ai_usage` (migration 0008, ajout seul, RLS inchangée) ; tarif 550 millièmes de centime par page (5 $ / 1 000 pages × 1,1).
+  - **Disponibilité** : modèle vérifié au démarrage ; absent de l'adresse européenne → bouton caché (les 3 questions restent), jamais de refus de démarrer. Présence de l'OCR en Europe non confirmée au 13/12/2026.
+- **Raison :** fiche produit §2.4 (« ou import de 2 anciennes factures/devis PDF ») avec la règle de Nicolas « l'IA propose uniquement, le dirigeant valide avant enregistrement ». Conception : `docs/superpowers/specs/2026-12-13-import-factures-memoire-design.md`.
+- **Reporté (accord de Nicolas) :** écran « Ma façon de travailler » dans les réglages pour revoir la Mémoire après l'inscription, avec le même import.
