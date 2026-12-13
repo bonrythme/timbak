@@ -1,3 +1,4 @@
+import type { DocumentReader, DocumentReadResult } from "./document-reader.js";
 import type { Llm, LlmResult } from "./llm.js";
 
 /**
@@ -6,6 +7,9 @@ import type { Llm, LlmResult } from "./llm.js";
  *  - inférence régionale : `https://api.eu.mistral.ai` (l'adresse par défaut ne garantit aucun lieu ; prix × 1,1) ;
  *  - sorties structurées : `response_format: { type: "json_schema", json_schema: { name, schema, strict: true } }`,
  *    résultat dans `choices[0].message.content`, consommation dans `usage.prompt_tokens` / `usage.completion_tokens`.
+ *  - lecture de document (ADR-024) : `POST /v1/ocr`, PDF en ligne `document_url: "data:application/pdf;base64,…"`
+ *    (sans l'API Files, absente de l'adresse UE), `pages` (base 0), `document_annotation_format` (json_schema strict),
+ *    réponse imposée dans `document_annotation` (chaîne JSON), pages lues dans `usage_info.pages_processed`.
  * Aucun nouvel essai automatique, aucun corps d'erreur lu, aucun contenu journalisé.
  */
 const MISTRAL_BASE_URL = "https://api.eu.mistral.ai/v1";
@@ -56,6 +60,53 @@ export function createMistralLlm(o: { apiKey: string; model: string; fetchFn?: t
         return { ok: true, json: JSON.parse(choice.message.content), usage };
       } catch {
         return { ok: false, reason: "REPONSE_INVALIDE", usage };
+      }
+    },
+  };
+}
+
+/**
+ * Lecture de document. Le texte des pages (`pages[].markdown`) est ignoré : il contient les données du client.
+ * Toute erreur HTTP → INDISPONIBLE (rien à corriger côté dirigeant ; les 3 questions restent disponibles).
+ */
+export function createMistralDocumentReader(o: { apiKey: string; model: string; fetchFn?: typeof fetch; timeoutMs?: number }): DocumentReader {
+  const fetchFn = o.fetchFn ?? fetch;
+  return {
+    model: o.model,
+    async read(req): Promise<DocumentReadResult> {
+      let res: Response;
+      try {
+        res = await fetchFn(`${MISTRAL_BASE_URL}/ocr`, {
+          method: "POST",
+          headers: headers(o.apiKey),
+          signal: AbortSignal.timeout(o.timeoutMs ?? 60_000),
+          body: JSON.stringify({
+            model: o.model,
+            document: { type: "document_url", document_url: `data:application/pdf;base64,${Buffer.from(req.pdf).toString("base64")}` },
+            pages: req.pages,
+            include_image_base64: false,
+            document_annotation_format: { type: "json_schema", json_schema: { name: req.schemaName, schema: req.schema, strict: true } },
+            document_annotation_prompt: req.prompt,
+          }),
+        });
+      } catch {
+        return { ok: false, reason: "INDISPONIBLE" };
+      }
+      if (res.status !== 200) return { ok: false, reason: "INDISPONIBLE" };
+      let body: unknown;
+      try {
+        body = await res.json();
+      } catch {
+        return { ok: false, reason: "REPONSE_INVALIDE" };
+      }
+      const b = body as { usage_info?: { pages_processed?: unknown }; document_annotation?: unknown };
+      const pages = b.usage_info?.pages_processed;
+      if (!isCount(pages)) return { ok: false, reason: "REPONSE_INVALIDE" };
+      if (typeof b.document_annotation !== "string") return { ok: false, reason: "REPONSE_INVALIDE", pages };
+      try {
+        return { ok: true, json: JSON.parse(b.document_annotation), pages };
+      } catch {
+        return { ok: false, reason: "REPONSE_INVALIDE", pages };
       }
     },
   };

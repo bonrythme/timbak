@@ -3,7 +3,8 @@ import { createBrevoSender } from "./providers/brevo.js";
 import { createConsoleSender, type EmailSender } from "./providers/email.js";
 import { createFakeLlm, type Llm } from "./providers/llm.js";
 import { createGladiaTranscriber } from "./providers/gladia.js";
-import { checkMistralModel, createMistralLlm } from "./providers/mistral.js";
+import { createFakeDocumentReader, type DocumentReader } from "./providers/document-reader.js";
+import { checkMistralModel, createMistralDocumentReader, createMistralLlm } from "./providers/mistral.js";
 import { createFakeTranscriber, type Transcriber } from "./providers/transcriber.js";
 
 /** Configuration de l'API, lue depuis les variables d'environnement (jamais depuis un fichier commité). */
@@ -26,6 +27,8 @@ export interface Config {
   ai: {
     llm: { mode: "live"; apiKey: string; model: string } | { mode: "fake" } | { mode: "off" };
     transcriber: { mode: "live"; apiKey: string } | { mode: "fake" } | { mode: "off" };
+    /** Lecture de document (ADR-024) : `MISTRAL_OCR_MODEL` avec la clé Mistral ; sinon l'import de factures est caché. */
+    documents: { mode: "live"; apiKey: string; model: string } | { mode: "fake" } | { mode: "off" };
   };
 }
 
@@ -60,13 +63,19 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   }
   const llm: Config["ai"]["llm"] =
     mistralMode === "fake" ? { mode: "fake" } : mistralKey && mistralModel ? { mode: "live", apiKey: mistralKey, model: mistralModel } : { mode: "off" };
+  const ocrModel = env["MISTRAL_OCR_MODEL"]?.trim() || null;
+  if (mistralMode !== "fake" && mistralKey && ocrModel && !hasPrice(ocrModel)) {
+    throw new Error("MISTRAL_OCR_MODEL n'a pas de tarif dans packages/shared/src/ai/prices.ts : l'ajouter avant de l'utiliser.");
+  }
+  const documents: Config["ai"]["documents"] =
+    mistralMode === "fake" ? { mode: "fake" } : mistralKey && ocrModel ? { mode: "live", apiKey: mistralKey, model: ocrModel } : { mode: "off" };
   const gladiaMode = env["GLADIA_MODE"];
   if (gladiaMode === "fake" && isProduction) throw new Error("GLADIA_MODE=fake est interdit en production.");
   const gladiaKey = env["GLADIA_API_KEY"]?.trim() || null;
   const transcriber: Config["ai"]["transcriber"] = gladiaMode === "fake" ? { mode: "fake" } : gladiaKey ? { mode: "live", apiKey: gladiaKey } : { mode: "off" };
   return {
     sirene,
-    ai: { llm, transcriber },
+    ai: { llm, transcriber, documents },
     appDatabaseUrl,
     redisUrl,
     authSecret,
@@ -117,4 +126,24 @@ export function transcriberFor(config: Config): Transcriber | null {
     : c.mode === "live"
       ? createGladiaTranscriber({ apiKey: c.apiKey, onIssue: (what) => console.warn(JSON.stringify({ assistant: "anomalie", what })) })
       : null;
+}
+
+/** Lecteur de documents selon la configuration ; `null` = import de factures indisponible. */
+export function documentReaderFor(config: Config): DocumentReader | null {
+  const c = config.ai.documents;
+  return c.mode === "fake" ? createFakeDocumentReader("from-pdf") : c.mode === "live" ? createMistralDocumentReader({ apiKey: c.apiKey, model: c.model }) : null;
+}
+
+/**
+ * Au démarrage : le modèle de lecture est-il servi par l'adresse européenne ? Jamais de refus de démarrer
+ * (fonction facultative). Absent → `false` (bouton d'import caché) ; injoignable → `true` (chaque appel échouera proprement).
+ */
+export async function checkDocumentsReady(config: Config, fetchFn?: typeof fetch, warn: (msg: string) => void = (m) => console.warn(m)): Promise<boolean> {
+  const c = config.ai.documents;
+  if (c.mode === "fake") return true;
+  if (c.mode === "off") return false;
+  const status = await checkMistralModel({ apiKey: c.apiKey, model: c.model, ...(fetchFn ? { fetchFn } : {}) });
+  if (status === "ABSENT") warn(JSON.stringify({ assistant: "MISTRAL_OCR_MODEL absent de l'adresse européenne : import de factures désactivé" }));
+  if (status === "INJOIGNABLE") warn(JSON.stringify({ assistant: "mistral injoignable au démarrage, modèle de lecture non vérifié" }));
+  return status !== "ABSENT";
 }
