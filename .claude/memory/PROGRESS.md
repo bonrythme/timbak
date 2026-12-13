@@ -1,0 +1,117 @@
+# PROGRESS.md — Feuille de route & État d'avancement (V1)
+
+> **Règle pour Claude :** Lire ce fichier en début de session. Mettre à jour le statut et la section « État actuel » **immédiatement après chaque tranche terminée** (une fois `pnpm typecheck`, `pnpm test`, Playwright et la revue indépendante éventuelle validés).
+
+## État actuel
+
+* **Phase en cours :** Phase 0 — Fondations & Sécurité
+
+* **Prochaine tranche à lancer :** `T0.2` — Auth, Organisations, Rôles (`ADMIN` / `FIELD`) & PostgreSQL RLS
+
+* **Bloqueurs :** Aucun
+
+## Phase 0 — Fondations, Sécurité & Socle Fiscal
+
+*Objectif : poser un socle hermétique (RLS, rôles, fiscalité versionnée) avant toute fonctionnalité métier.*
+
+* \[x\] **T0.1 — Initialisation Monorepo & Infra locale**
+
+  * Workspaces pnpm (`apps/desktop`, `apps/mobile`, `apps/api`, `packages/shared`, `packages/db`), TypeScript strict, Vitest, Playwright, Docker Compose (PostgreSQL 16 + Redis).
+
+* \[ \] **T0.2 — Auth, Organisations, Rôles (`ADMIN` / `FIELD`) & PostgreSQL RLS** `[Revue indépendante requise]`
+
+  * Tables `organizations` et `users`, politiques RLS activées, helper `withOrgContext(orgId)`, test d'intégration prouvant l'isolation stricte entre `orgA` et `orgB`.
+
+* \[ \] **T0.3 — Table `tax_rates` versionnée (La Réunion + Métropole)** `[Revue indépendante requise]`
+
+  * Stockage des taux en points de base entiers (`850`, `2000`, etc.) par territoire et date d'effet + seed initial (La Réunion & France métropolitaine) + tests unitaires.
+
+## Phase 1 — Prise de poste & Cœur IA Borné
+
+*Objectif : permettre l'onboarding en < 2 min et verrouiller le moteur d'actions IA avant de brancher les modules.*
+
+* \[ \] **T1.1 — Onboarding SIRET/NAF, Mémoire d'entreprise & Signature dirigeant**
+
+  * Module unique API Sirene (identité, forme juridique, NAF), sélection du Pack Métier, confirmation explicite des taux fiscaux par le dirigeant, option `has_accountant` (oui/non), génération du JSON Mémoire d'entreprise (3 questions ou import 2 PDF).
+
+  * Capture de la **signature du dirigeant** (doigt/souris/photo nettoyée) + génération automatique du **tampon d'entreprise** (stockage isolé par RLS, `ADMIN` uniquement — ADR-016).
+
+* \[ \] **T1.2 — Moteur `pending_actions` & Délai d'annulation 5s** `[Revue indépendante requise]`
+
+  * Table `pending_actions` (`PENDING_APPROVAL`), route `POST /actions/:id/approve` (ADMIN uniquement) planifiant un job BullMQ différé de `5000 ms`, route `POST /actions/:id/cancel` et bandeau UI **\[Annuler\]**.
+
+* \[ \] **T1.3 — Connecteurs IA isolés, Registre d'outils & Plafond mensuel** `[Revue indépendante requise]`
+
+  * Modules uniques Mistral AI (sorties structurées) et Gladia (STT), encapsulation `<untrusted_data>`, registre centralisé des outils IA séparant strictement Niveau 1 (lecture/classement interne) et Niveau 2 (écriture unique dans `pending_actions`), avec tests unitaires prouvant qu'aucun outil externe ou Niveau 3 (dont la signature dirigeant) n'est appelable par le LLM. Compteur mensuel par organisation en centimes d'euros (ADR-011) avec alerte 80 % et dégradation douce à 100 %.
+
+## Phase 2 — Cycle Commercial, Stock & Facturation (Cœur Financier)
+
+*Objectif : délivrer la première victoire en 90 secondes (devis signé → facture conforme → trésorerie nette).*
+
+* \[ \] **T2.1 — Catalogue & Stock vendable**
+
+  * Table articles, calcul déterministe `stock_vendable = physique - réservé` dans `packages/shared` (TDD), écran catalogue sobre.
+
+* \[ \] **T2.2 — Devis (voix/texte), Signature dirigeant 1 clic & Réservation du stock**
+
+  * Brouillons locaux SQLite hors-ligne, création assistée par voix/texte, apposition en 1 clic de la signature dirigeant + tampon + date sur le PDF (avec trace `audit_logs` `SHA-256` — ADR-016), passage au statut `ACCEPTED` déclenchant la réservation de stock.
+
+* \[ \] **T2.3 — Facturation immuable, Numérotation serveur & Avoirs** `[Revue indépendante requise]`
+
+  * Calcul TVA arrondi sur le total par taux (EN 16931 / ADR-006), numérotation séquentielle sans trou (`SELECT ... FOR UPDATE`), trigger PostgreSQL d'immutabilité (`ISSUED`), gestion des avoirs et table `audit_logs` (*append-only*).
+
+* \[ \] **T2.4 — SuperPDP (Factur-X), Livre des recettes & URSSAF** `[Revue indépendante requise]`
+
+  * Module unique SuperPDP (émission/réception Factur-X), pointage bancaire 1 clic (V1), calcul du disponible net, livre des recettes et projection des seuils TVA (micro-entreprise).
+
+* \[ \] **T2.5 — Relances d'impayés (J+3, J+10, J+20)**
+
+  * Détection BullMQ des factures échues, création de brouillons dans `pending_actions` (1 clic par envoi en V1), envoi via module unique Brevo.
+
+* \[ \] **T2.6 — Analyse d'activité & Rentabilité (Pilotage de gestion)** `[Revue indépendante requise]`
+
+  * S'appuyer sur `skill-analyse-activite.md` et ADR-017. Calculs déterministes en centimes dans `packages/shared/src/analytics/` (rentabilité par client, par type de mission, répartition des frais saisis, taux de transformation devis, évolution mensuelle) couverts par Vitest.
+
+  * Synthèse dirigeant via Mistral AI (3 constats max en sortie structurée Zod, zéro calcul IA), écran dédié réservé au rôle `ADMIN` (RLS) sans jargon comptable, et export PDF/CSV mensuel ou trimestriel.
+
+## Phase 3 — Moteur Terrain TPE & Dossiers Administratifs
+
+*Objectif : éliminer le chaos WhatsApp des équipes (atelier, boutique, déplacement, chantier) et sécuriser les dossiers administratifs clients.*
+
+* \[ \] **T3.1 — Missions & Mode Terrain Mobile (Capacitor)** `[Revue indépendante requise]`
+
+  * Objet `Mission` (libellé caméléon selon NAF : Commande, Dossier, Intervention, Chantier), écran mobile 2 boutons (**Photo** + **Vocal**, contraste ≥ 7:1, cibles ≥ 48 px) utilisable en atelier, boutique ou déplacement, filtrage serveur strict via `FieldMissionDTO` (zéro donnée financière ni signature exposées à `FIELD`).
+
+* \[ \] **T3.2 — Synchronisation hors-ligne & Routeur IA (4 intentions)**
+
+  * Sync SQLite (`append-only` pour médias/notes, LWW pour brouillons — ADR-008), transcription Gladia, routage Mistral vers les 4 intentions (*Statut, Preuve, Ressource/Incident, Opportunité*).
+
+* \[ \] **T3.3 — Dossiers administratifs & Signature de PDF externes (Justificatifs, Contrats, Attestations)**
+
+  * Checklists automatiques adaptées par prestation, lien de dépôt client sécurisé sans compte, contrôle qualité Mistral Vision (netteté, date, complétude), relances ciblées (`pending_actions`).
+
+  * Pose libre en 1 clic de la **signature dirigeant + tampon + date** sur tout PDF externe importé (contrats, formulaires administratifs, attestations) avec journal d'audit `SHA-256`, avant envoi mail (Brevo) ou export ZIP normé.
+
+## Phase 4 — Planning, Proactivité & Mise en Production
+
+*Objectif : boucler l'assistant de direction autonome et préparer le déploiement commercial.*
+
+* \[ \] **T4.1 — Planning synchronisé & Demandes entrantes**
+
+  * Sync agenda (Google/Outlook) + 3 règles (plages, marge, délai), lien de demande structuré + transfert email 1 clic, protocole feu tricolore (Vert / Orange / Rouge).
+
+* \[ \] **T4.2 — Boucle proactive `Heartbeat` (Briefing & Radar)**
+
+  * Cron 07h30 (0 appel LLM si rien à signaler, sinon 3 cartes max sur l'écran d'accueil), Cron 16h30 (Radar à promesses clients non tenues).
+
+* \[ \] **T4.3 — Packaging Desktop/Mobile, Stripe Billing & Sauvegardes** `[Revue indépendante requise]`
+
+  * Build Tauri v2 (signature + auto-updater) et Capacitor, abonnement dirigeant via Stripe Billing, script `pg_dump` chiffré S3 UE + test de restauration mensuel automatisé (ADR-012) + purge médias RGPD (ADR-013).
+
+  * **Avant le premier client payant :** vérifier les réglages obligatoires des sous-traitants (ADR-015) : endpoints et traitement strictement en UE pour Mistral AI, Gladia, Brevo et SuperPDP, opt-out explicite de l'entraînement des modèles chez Mistral AI et Gladia, un seul module isolé par fournisseur avec mocks Vitest.
+
+## Journal des sessions
+
+*(À compléter par Claude après chaque tranche terminée : date, tranche, tests validés, remarques.)*
+
+* **2026-12-13 — T0.1 terminée.** Monorepo pnpm (6 paquets : `apps/api`, `apps/desktop`, `apps/mobile`, `packages/shared`, `packages/db`, `packages/ui` — ADR-018), TypeScript 7 strict, Vitest 5, Playwright 1.66, Docker Compose PostgreSQL 16 + Redis 7. Vérifié : `pnpm typecheck` OK, `pnpm test` OK (9 tests), `pnpm test:integration` OK (connexion PostgreSQL 16), `pnpm test:e2e` OK sur Desktop et Mobile (titre affiché, fond `#131314`, police 16 px, zéro erreur console), `scripts/check-strict.sh` OK, `cargo check` de la coquille Tauri OK. Remarques : Vite et tsx ajoutés (validés par Nicolas) ; identifiants `fr.timbak.desktop` et `fr.timbak.mobile` ; projets natifs Android/iOS et installateurs reportés à T3.1/T4.3 ; pas encore de logo officiel (icône vide) ; shadcn/ui sera initialisé dans `packages/ui` à la première carte (T1.1). Pas de revue indépendante requise.

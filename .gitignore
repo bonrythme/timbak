@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.DS_Store
+
+# Secrets : jamais dans git (CLAUDE.md, règle 7)
+.env
+.env.*
+!.env.example
+
+# Tauri / Playwright
+src-tauri/target/
+src-tauri/gen/
+playwright-report/
+test-results/

@@ -1,0 +1,34 @@
+# Timbak V2
+
+Super assistant de direction IA pour micro-entreprises, indépendants, artisans et TPE.
+Règles de travail : [CLAUDE.md](CLAUDE.md). Vision : [docs/fiche-produit.md](docs/fiche-produit.md).
+Décisions : [.claude/memory/DECISIONS.md](.claude/memory/DECISIONS.md). Avancement : [.claude/memory/PROGRESS.md](.claude/memory/PROGRESS.md).
+
+## Démarrer
+
+Prérequis : Node 22, pnpm 10, Docker.
+
+```bash
+pnpm install
+docker compose up -d --wait      # PostgreSQL 16 + Redis 7 en local
+pnpm typecheck                   # TypeScript strict
+pnpm test                        # tests rapides (sans Docker)
+pnpm test:integration            # tests qui parlent à PostgreSQL
+pnpm test:e2e                    # écrans vérifiés avec Playwright
+pnpm dev                         # API (3000), Desktop (1420), Mobile (5174)
+```
+
+Copier `.env.example` en `.env` si besoin. Ne jamais commiter `.env`.
+
+## Organisation
+
+| Dossier | Rôle |
+|---|---|
+| `apps/api` | Serveur Fastify |
+| `apps/desktop` | Application ordinateur (Tauri v2, aucune logique en Rust) |
+| `apps/mobile` | Application mobile « Mode Terrain » (Capacitor) |
+| `packages/ui` | Écrans React partagés entre ordinateur et mobile (ADR-018) |
+| `packages/shared` | Schémas Zod, types métier, calculs purs, feuille de styles |
+| `packages/db` | Schéma Drizzle, migrations, politiques RLS |
+
+Si la version de Chromium installée par Playwright n'est pas disponible, indiquer le navigateur à utiliser avec `PLAYWRIGHT_CHROMIUM_PATH=/chemin/vers/chrome`.
