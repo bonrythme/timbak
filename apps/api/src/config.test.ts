@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { DEV_AUTH_SECRET, loadConfig } from "./config.js";
 
-const base = { APP_DATABASE_URL: "postgres://x", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", EMAIL_MODE: "console" };
-const prod = { APP_DATABASE_URL: "postgres://x", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", NODE_ENV: "production" };
+const base = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", EMAIL_MODE: "console" };
+const prod = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", NODE_ENV: "production" };
 
 describe("configuration", () => {
+  it("REDIS_URL est obligatoire (file des actions validées)", () => {
+    const { REDIS_URL: _r, ...noRedis } = base;
+    expect(() => loadConfig(noRedis)).toThrow();
+    expect(loadConfig(base).redisUrl).toBe("redis://localhost:6379");
+  });
   it("lit les valeurs et découpe les origines autorisées", () => {
     const c = loadConfig({ ...base, APP_ORIGINS: "http://localhost:5173, tauri://localhost" });
     expect(c.appOrigins).toEqual(["http://localhost:5173", "tauri://localhost"]);
