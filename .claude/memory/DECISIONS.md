@@ -173,3 +173,19 @@
   - **Signature et tampon (étape 2 de T1.1, à livrer séparément) :** stockés en base, RLS entreprise + rôle `ADMIN`, tampon généré à partir de l'identité ; 6e écran du parcours avec « Plus tard ».
   - **Reporté :** import d'un PDF pour la Mémoire (après T1.3).
 - **Raison :** un dirigeant peu à l'aise avec l'informatique doit finir son inscription en quelques minutes, même si l'annuaire ne répond pas, sans qu'aucun taux ne soit jamais deviné. Conception et règles validées par Nicolas le 2026-12-13.
+
+### ADR-022 : Moteur d'actions à valider et délai d'annulation de 5 secondes (T1.2)
+- **Date :** 2026-12-13
+- **Décision :**
+  - **La base fait foi, la file ne fait que réveiller.** `pending_actions` (RLS entreprise, lisible par `ADMIN` et par le contexte technique `SYSTEM` seulement ; `FIELD` ne voit rien) porte le statut : `PENDING_APPROVAL` → `APPROVED` → `EXECUTING` → `DONE` ou `FAILED`, ou `REJECTED`. `pending_action_events` garde l'historique en ajout seulement. Aucune suppression.
+  - **Contenu figé :** empreinte SHA-256 du contenu (JSON canonique) vérifiée à la validation ; le contenu ne change qu'« à valider », toujours avec son empreinte. Un déclencheur l'impose, même au propriétaire de la base.
+  - **Seul le dirigeant valide, verrou dans la base :** une action naît toujours « à valider » ; passer à « validée » ou annuler une validation exige `app.role = ADMIN`, et la validation est enregistrée au nom de l'utilisateur connecté. Le contexte `SYSTEM` (tâches de fond) ne peut pas valider.
+  - **[Annuler] ramène l'action à « À valider »** (choix de Nicolas), avec un nouveau jeton à chaque validation.
+  - **Envoi :** `POST /actions/:id/approve` planifie un réveil BullMQ à 5 000 ms (`jobId` = jeton de validation, données = identifiants seulement, `attempts: 1`). Le worker (processus séparé, `src/worker.ts`) prend l'action par une mise à jour conditionnelle (même jeton, heure passée) : **au plus un envoi**, jamais de nouvel essai automatique. Si Redis ne répond pas en 1,5 s, la validation est refusée (« envoi indisponible ») et rien n'est enregistré.
+  - **Résultat de l'envoi :** `REFUSE` (refusé par le service, rien n'est parti), `ERREUR` (rien n'est parti), `INCERTAIN` (panne réseau, erreur du service ou action bloquée plus de 10 minutes : le message a pu partir ; l'écran dit « Envoi non confirmé : vérifiez avant de renvoyer », jamais « Pas parti »).
+  - **Filet de sécurité toutes les 60 s :** replanifie les actions validées dont le réveil a été perdu, marque `INCERTAIN` les envois bloqués. Il passe par deux fonctions `actions_private.*` appartenant au rôle sans connexion `timbak_jobs` (non exempté de RLS, politiques explicites, ne touche qu'au statut).
+  - **Premier type d'action réel : l'email via Brevo** (choix de Nicolas), par le module unique `providers/brevo.ts`. Expéditeur affiché = nom de l'entreprise ; réponses vers l'email du dirigeant qui a validé.
+  - **Dépendances ajoutées (validées par Nicolas) :** `bullmq` 6.7.14 et `ioredis` 6.1.1 (versions exactes). `REDIS_URL` obligatoire.
+  - **Production (T4.3) :** Redis avec persistance AOF et `maxmemory-policy noeviction` (recommandation BullMQ).
+  - **Reporté :** aucune route ne crée d'action (l'IA le fera en T1.3 ; script `dev:action` pour les essais) ; nettoyage des comptes jamais confirmés (prévu en T1.2 par ADR-019, non fait).
+- **Raison :** rien ne part sans le dirigeant, une annulation de 5 s fiable même si Redis redémarre, et jamais deux envois du même message. Conception, choix et dépendances validés par Nicolas le 2026-12-13.
