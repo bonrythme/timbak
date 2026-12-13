@@ -4,11 +4,11 @@
 
 ## État actuel
 
-* **Phase en cours :** Phase 0 — Fondations & Sécurité
+* **Phase en cours :** Phase 1 — Prise de poste & Cœur IA Borné
 
-* **Prochaine tranche à lancer :** `T1.1` — Onboarding SIRET/NAF, Mémoire d'entreprise & Signature dirigeant
+* **Prochaine tranche à lancer :** `T1.1` étape 2 — Signature du dirigeant & tampon (étape 1 livrée, PR en attente de fusion)
 
-* **Bloqueurs :** Aucun
+* **Bloqueurs :** Aucun. Avant la mise en ligne : Nicolas crée son compte sur portail-api.insee.fr et place la clé dans `SIRENE_API_KEY` (`.env`, jamais lu par Claude).
 
 * **À faire avant chaque 1er janvier :** revérifier les taux fiscaux sur les sources officielles et ajouter les lignes de l'année (ADR-020). Prochaine échéance : 1er janvier 2027.
 
@@ -32,11 +32,11 @@
 
 *Objectif : permettre l'onboarding en < 2 min et verrouiller le moteur d'actions IA avant de brancher les modules.*
 
-* \[ \] **T1.1 — Onboarding SIRET/NAF, Mémoire d'entreprise & Signature dirigeant**
+* \[ \] **T1.1 — Onboarding SIRET/NAF, Mémoire d'entreprise & Signature dirigeant** — étape 1 faite (ADR-021), étape 2 (signature et tampon) à faire
 
-  * Module unique API Sirene (identité, forme juridique, NAF), sélection du Pack Métier, confirmation explicite des taux fiscaux par le dirigeant, option `has_accountant` (oui/non), génération du JSON Mémoire d'entreprise (3 questions ou import 2 PDF).
+  * \[x\] Étape 1 : Module unique API Sirene (identité, forme juridique, NAF), sélection du Pack Métier, confirmation explicite des taux fiscaux par le dirigeant, option `has_accountant` (oui/non), génération du JSON Mémoire d'entreprise (3 questions ou import 2 PDF).
 
-  * Capture de la **signature du dirigeant** (doigt/souris/photo nettoyée) + génération automatique du **tampon d'entreprise** (stockage isolé par RLS, `ADMIN` uniquement — ADR-016).
+  * \[ \] Étape 2 : Capture de la **signature du dirigeant** (doigt/souris/photo nettoyée) + génération automatique du **tampon d'entreprise** (stockage isolé par RLS, `ADMIN` uniquement — ADR-016).
 
 * \[ \] **T1.2 — Moteur `pending_actions` & Délai d'annulation 5s** `[Revue indépendante requise]`
 
@@ -121,3 +121,5 @@
 * **2026-12-13 — T0.2 terminée.** Connexion dirigeant par email + code à 6 chiffres (Brevo, module unique), salarié par code d'accès 24 h, sessions opaques 90 jours, écran « Mon équipe » (ADR-019). Tables `organizations`, `users`, `sessions`, `login_codes`, `pairing_codes` avec RLS activée et forcée, rôle API `timbak_app` sans exemption, fonctions pré-connexion `auth_private.*` (rôle `timbak_auth`), clés étrangères composées par entreprise, `withOrgContext`. Vérifié : `pnpm typecheck` OK, `pnpm test` OK (39), `pnpm test:integration` OK (63, dont isolation orgA/orgB et garde-fou RLS), `pnpm test:e2e` OK (Desktop : inscription → connexion → ajout salarié ; Mobile : code d'accès, pas de « Mon équipe »), `check-strict` OK. Revue indépendante (agent Fable) : aucune fuite entre entreprises ; corrigés avant fusion : délai de réponse révélant un compte, erreurs internes renvoyées au client, migrations dépendantes d'un administrateur (documenté), plafond d'essais par compte et par adresse, liens entre entreprises via clés étrangères, nouvelle inscription sans code. Nouvelle dépendance : `@fastify/cors` (validée). Reste à décider plus tard : stockage chiffré du jeton sur l'appareil, QR code (T3.1), nettoyage des comptes non confirmés (T1.2).
 
 * **2026-12-13 — T0.3 terminée.** Table de référence `tax_rates` commune et en lecture seule (ADR-020) : TVA, cotisations URSSAF micro-entrepreneur, formation professionnelle et versement libératoire pour la métropole et La Réunion, en points de base, versionnés par date d'effet, avec les 3 périodes réunionnaises selon l'ancienneté. Ajout seulement (déclencheur), source et date de vérification sur chaque ligne. Logique pure `findRate`, `applicableRates`, `urssafPeriod` dans `packages/shared`, route `GET /tax-rates` (dirigeant uniquement). Taux vérifiés sur les sites officiels le 13/12/2026 et validés par Nicolas (BNC 2026 = 25,6 % ; une ancienne page URSSAF indiquant 26,1 % est périmée). Vérifié : `pnpm typecheck` OK, `pnpm test` OK (65), `pnpm test:integration` OK (82, dont table en lecture seule pour l'API, déclencheur toujours actif, cohérence des lignes, égalité base/code et garde RLS), `pnpm test:e2e` OK (non-régression ; pas d'écran en T0.3), `check-strict` OK. Revue indépendante (agent Fable) : aucun problème critique, aucune écriture possible pour l'API ; corrigés avant fusion : date de vérification et source renvoyées avec chaque taux, dates avant l'an 2000 refusées proprement, contrôles de cohérence en base, déclencheurs actifs même en mode réplication, garde RLS sur les droits effectifs. À trancher avant T2.3 : comment un document émis garde le taux utilisé (ADR-020). Remarques : `@timbak/db` dépend désormais de `@timbak/shared` (interne) ; reportés : confirmation des taux par le dirigeant (T1.1), ACRE, seuils de TVA et plafonds (T2.4), Corse et autres DOM.
+
+* **2026-12-13 — T1.1 étape 1 terminée (PR en attente de fusion).** Parcours d'inscription du dirigeant en 5 écrans (ADR-021) : entreprise (SIRET → annuaire officiel, ou saisie manuelle), métier (suggéré d'après le code d'activité, NAF rév. 2 et NAF 2025), taux (territoire et date de début pré-remplis, liste exacte confirmée et conservée en ajout seulement, ou « Je confirmerai plus tard »), comptable, Mémoire d'entreprise (3 questions, ou plus tard). Accueil : carte « Confirmer vos taux » ou « Vos taux ont changé ». shadcn/ui initialisé dans `packages/ui` (6 dépendances validées). Module unique API Sirene 3.11 + annuaire fictif pour le développement (`SIRENE_MODE=fake`, refusé en production). Vérifié : `pnpm typecheck` OK, `pnpm test` OK (109), `pnpm test:integration` OK (96, dont isolation des 2 nouvelles tables, ajout seulement, 403 pour le salarié), `pnpm test:e2e` OK (Desktop 5, Mobile 3 : parcours complet, saisie manuelle, recherche limitée, salarié jamais dans le parcours, aucun mot interdit, cibles ≥ 48 px), `check-strict` OK. Revue indépendante (agent Fable) : isolation, rôles, clé et confirmation des taux jugés sûrs ; corrigés avant PR : entreprise créée avant 2000 (erreur 500), date de création de l'entreprise plutôt que de l'établissement, recherche limitée → saisie manuelle, anomalies de l'annuaire journalisées sans la clé, caractères de contrôle, redirections refusées. Petits points reportés : voir la PR. À savoir : api.insee.fr est inaccessible depuis l'environnement de Claude, l'annuaire réel n'est testé qu'avec des réponses simulées ; la valeur exacte de nomenclature NAF 2025 renvoyée par l'INSEE est à vérifier en janvier 2027. Reporté : import PDF de la Mémoire (après T1.3).

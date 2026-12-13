@@ -159,3 +159,17 @@
   - **Mise à jour annuelle :** les taux sont revérifiés sur les sources officielles avant chaque 1er janvier ; chaque taux servi porte sa date de vérification pour que l'écran l'affiche.
   - **Limite connue, à trancher avant T2.3 :** une ligne ajoutée plus tard avec une date d'effet passée changerait les recalculs antérieurs. Un document émis ne doit donc pas dépendre d'une relecture de la table (choix à faire par Nicolas).
 - **Raison :** les taux sont la loi, identiques pour tous ; une seule mise à jour, aucun écart possible entre entreprises, et un ancien calcul reste reproductible. Choix validés par Nicolas le 2026-12-13.
+
+### ADR-021 : Inscription du dirigeant, identité de l'entreprise et confirmation des taux (T1.1)
+- **Date :** 2026-12-13
+- **Décision :**
+  - **Identité dans `organizations` :** raison sociale, adresse, forme juridique, SIRET, code d'activité et sa nomenclature, origine (`SIRENE` ou `MANUAL`) et date de confirmation. Le SIRET **n'est pas unique** (une même entreprise peut ouvrir un second compte ; aucune fuite sur l'existence d'un compte). Saisie manuelle : nom, adresse et forme juridique obligatoires ; SIRET et code d'activité facultatifs.
+  - **Annuaire officiel :** API Sirene 3.11 derrière un module unique (`apps/api/src/providers/sirene.ts`), clé dans `SIRENE_API_KEY`, en-tête `X-INSEE-Api-Key-Integration`, redirections refusées, délai de 5 s, 10 recherches par quart d'heure et par entreprise. Seuls nom, adresse, forme juridique, code d'activité, état et date de création de l'entreprise sont lus (règle 5). Toute panne, réponse inattendue, fiche masquée ou limite atteinte ouvre la **saisie manuelle** : rien ne bloque. Les anomalies sont journalisées par leur code seulement, jamais la clé. Mode `fake` pour le développement, refusé en production.
+  - **Pack Métier** (`CHANTIER`, `INTERVENTION`, `COMMANDE`, `DOSSIER`) suggéré d'après le code d'activité, dans la NAF rév. 2 **et** la NAF 2025 (en vigueur au 1er janvier 2027), puis confirmé par le dirigeant.
+  - **Territoire et date de début** pré-remplis (code postal, date de création de l'entreprise, acceptée dès 1900), toujours à confirmer. Corse = métropole, avec une mention. Activité antérieure à 2000 : période URSSAF calculée comme au 1er janvier 2000 (la plus ancienne connue).
+  - **Taux confirmés en ajout seulement** (`organization_tax_settings`, RLS, déclencheur qui refuse modification et suppression) : chaque confirmation enregistre la liste exacte affichée, recalculée par le serveur. Si la table des taux a changé depuis, l'API répond « taux changés » et l'accueil invite à revérifier. Le dirigeant peut répondre « Je confirmerai plus tard » : rien ne bloque, une carte reste sur l'accueil.
+  - **`has_accountant`** obligatoire ; **Mémoire d'entreprise** (`company_memory`, une ligne par entreprise, RLS) écrite par le dirigeant seul, jamais par l'IA ni par un contenu venu de l'extérieur ; elle peut être remise à plus tard.
+  - **Toutes ces routes sont réservées à `ADMIN`.** Le salarié ne voit jamais le parcours.
+  - **Signature et tampon (étape 2 de T1.1, à livrer séparément) :** stockés en base, RLS entreprise + rôle `ADMIN`, tampon généré à partir de l'identité ; 6e écran du parcours avec « Plus tard ».
+  - **Reporté :** import d'un PDF pour la Mémoire (après T1.3).
+- **Raison :** un dirigeant peu à l'aise avec l'informatique doit finir son inscription en quelques minutes, même si l'annuaire ne répond pas, sans qu'aucun taux ne soit jamais deviné. Conception et règles validées par Nicolas le 2026-12-13.

@@ -22,6 +22,7 @@ pnpm dev                         # API (3000), Desktop (1420), Mobile (5174)
 ```
 
 En développement, sans clé Brevo, le code de connexion à 6 chiffres s'affiche dans le terminal de l'API.
+Annuaire des entreprises (API Sirene, ADR-021) : `SIRENE_MODE=fake` utilise des entreprises fictives (SIRET commençant par 999, voir `apps/api/src/providers/sirene-fake.ts`) ; `SIRENE_MODE=live` exige `SIRENE_API_KEY` (clé gratuite du portail portail-api.insee.fr) ; sans clé, la saisie manuelle est proposée directement.
 Pour repartir d'une base vide : `pnpm --filter @timbak/db db:reset-dev` puis `pnpm db:dev-roles && pnpm db:migrate`.
 Mise en production des rôles PostgreSQL : [docs/ops-roles-postgres.md](docs/ops-roles-postgres.md).
 
