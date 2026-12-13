@@ -19,3 +19,17 @@ export {
   type TaxAnswers,
 } from "./tax-profile.js";
 export { formatBasisPoints, formatIsoDate, parseEuros } from "./format.js";
+export {
+  buildMemoryProposal,
+  INVOICE_ANNOTATION_JSON_SCHEMA,
+  INVOICE_ANNOTATION_PROMPT,
+  invoiceExtractionSchema,
+  MEMORY_PROPOSAL_FAILURES,
+  memoryProposalResponseSchema,
+  parsePrintedEuros,
+  rawInvoiceAnnotationSchema,
+  sanitizeOfferLabel,
+  toInvoiceExtraction,
+  type InvoiceExtraction,
+  type MemoryProposalResponse,
+} from "./memory-import.js";
