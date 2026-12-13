@@ -1,4 +1,4 @@
-import { createPendingAction, withOrgContext, type Db } from "@timbak/db";
+import { createPendingAction, listCatalog, withOrgContext, type Db } from "@timbak/db";
 import { buildStepSchema, connectedTools, MAX_DRAFTS_PER_RUN, MAX_STEPS, parseStep, toolLevel, UNTRUSTED_RULES, wrapUntrusted, type ToolName, type UntrustedOrigin } from "@timbak/shared";
 import type { Llm, LlmMessage } from "../providers/llm.js";
 import { meteredLlm } from "./metered.js";
@@ -56,6 +56,14 @@ export async function runAgent(deps: AgentDeps, input: AgentInput): Promise<Agen
       const { id } = await withOrgContext(deps.db, { orgId, role: "SYSTEM" }, (tx) => createPendingAction(tx, { orgId, kind, payload, source: `ia:${task.name}` }));
       drafts.push(id);
       return { actionId: id };
+    },
+    async readSellableStock(query) {
+      const needle = query.toLocaleLowerCase("fr");
+      const rows = await withOrgContext(deps.db, { orgId, role: "SYSTEM" }, (tx) => listCatalog(tx, { archived: false }));
+      return rows
+        .filter((r) => r.level !== null && r.label.toLocaleLowerCase("fr").includes(needle))
+        .slice(0, 10)
+        .map((r) => ({ label: r.label, unit: r.unit, level: r.level! }));
     },
   };
 
