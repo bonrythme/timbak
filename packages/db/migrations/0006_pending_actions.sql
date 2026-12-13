@@ -110,3 +110,63 @@ CREATE TRIGGER pending_action_events_no_truncate BEFORE TRUNCATE ON pending_acti
   FOR EACH STATEMENT EXECUTE FUNCTION pending_action_events_append_only();--> statement-breakpoint
 ALTER TABLE pending_action_events ENABLE ALWAYS TRIGGER pending_action_events_no_change;--> statement-breakpoint
 ALTER TABLE pending_action_events ENABLE ALWAYS TRIGGER pending_action_events_no_truncate;
+--> statement-breakpoint
+-- Filet de sécurité du worker (ADR-022) : seul passage qui voit toutes les entreprises. Les fonctions
+-- appartiennent à `timbak_jobs` (ne peut pas se connecter, non exempté de RLS, politiques explicites) et ne
+-- touchent qu'au statut : réveils perdus (lecture) et envois non confirmés (EXECUTING → FAILED/INCERTAIN).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'timbak_jobs') THEN
+    CREATE ROLE timbak_jobs NOLOGIN;
+  END IF;
+END
+$$;--> statement-breakpoint
+ALTER ROLE timbak_jobs NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;--> statement-breakpoint
+GRANT USAGE ON SCHEMA public TO timbak_jobs;--> statement-breakpoint
+GRANT SELECT ON public.pending_actions TO timbak_jobs;--> statement-breakpoint
+GRANT UPDATE (status, outcome, updated_at) ON public.pending_actions TO timbak_jobs;--> statement-breakpoint
+GRANT INSERT ON public.pending_action_events TO timbak_jobs;--> statement-breakpoint
+CREATE POLICY jobs_definer ON public.pending_actions FOR SELECT TO timbak_jobs USING (true);--> statement-breakpoint
+CREATE POLICY jobs_definer_update ON public.pending_actions FOR UPDATE TO timbak_jobs
+  USING (status = 'EXECUTING') WITH CHECK (status = 'FAILED' AND outcome = 'INCERTAIN');--> statement-breakpoint
+CREATE POLICY jobs_definer ON public.pending_action_events FOR INSERT TO timbak_jobs
+  WITH CHECK (event = 'FAILED' AND user_id IS NULL);--> statement-breakpoint
+CREATE SCHEMA actions_private;--> statement-breakpoint
+REVOKE ALL ON SCHEMA actions_private FROM PUBLIC;--> statement-breakpoint
+GRANT USAGE ON SCHEMA actions_private TO timbak_app;--> statement-breakpoint
+-- Actions validées dont l'heure d'envoi est dépassée depuis `p_before` : leur réveil a été perdu.
+CREATE FUNCTION actions_private.lost_wakeups(p_before timestamptz)
+RETURNS TABLE (org_id uuid, action_id uuid, approval_id uuid, execute_at timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+AS $$
+  SELECT a.organization_id, a.id, a.approval_id, a.execute_at
+  FROM public.pending_actions a
+  WHERE a.status = 'APPROVED' AND a.execute_at < p_before
+  ORDER BY a.execute_at
+  LIMIT 500;
+$$;--> statement-breakpoint
+-- Actions « en cours » sans nouvelle depuis `p_before` : envoi non confirmé, jamais renvoyé automatiquement.
+CREATE FUNCTION actions_private.mark_uncertain(p_before timestamptz, p_now timestamptz)
+RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
+AS $$
+DECLARE
+  v_count integer;
+BEGIN
+  WITH stuck AS (
+    UPDATE public.pending_actions a SET status = 'FAILED', outcome = 'INCERTAIN', updated_at = p_now
+    WHERE a.status = 'EXECUTING' AND a.updated_at < p_before
+    RETURNING a.organization_id, a.id, a.payload_sha256
+  ), logged AS (
+    INSERT INTO public.pending_action_events (organization_id, action_id, event, user_id, payload_sha256, at)
+    SELECT s.organization_id, s.id, 'FAILED', NULL, s.payload_sha256, now() FROM stuck s
+    RETURNING 1
+  )
+  SELECT count(*)::int INTO v_count FROM logged;
+  RETURN v_count;
+END
+$$;--> statement-breakpoint
+ALTER FUNCTION actions_private.lost_wakeups(timestamptz) OWNER TO timbak_jobs;--> statement-breakpoint
+ALTER FUNCTION actions_private.mark_uncertain(timestamptz, timestamptz) OWNER TO timbak_jobs;--> statement-breakpoint
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA actions_private FROM PUBLIC;--> statement-breakpoint
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA actions_private TO timbak_app;
