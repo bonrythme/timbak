@@ -13,7 +13,7 @@ type View =
   | { name: "connexion"; email?: string; codeSent?: boolean }
   | { name: "inscription" }
   | { name: "code-acces" }
-  | { name: "parcours"; me: Me; only?: "TAXES" }
+  | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" }
   | { name: "accueil"; me: Me; onboarding: OnboardingState | null }
   | { name: "equipe"; me: Me };
 
@@ -76,6 +76,7 @@ export function App({ apiUrl, storage }: AppProps) {
           me={view.me}
           onboarding={view.onboarding}
           onConfirmTaxes={() => setView({ name: "parcours", me: view.me, only: "TAXES" })}
+          onSignature={() => setView({ name: "parcours", me: view.me, only: "SIGNATURE" })}
           onTeam={() => setView({ name: "equipe", me: view.me })}
           onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
         />
