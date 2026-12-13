@@ -11,7 +11,8 @@
     "test": "vitest run",
     "db:migrate": "drizzle-kit migrate",
     "db:dev-roles": "node scripts/dev-roles.mjs",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "db:reset-dev": "bash scripts/reset-dev.sh"
   },
   "dependencies": {
     "drizzle-orm": "0.45.4",
