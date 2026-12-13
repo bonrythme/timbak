@@ -1,4 +1,4 @@
-import { companyMemory, organizations, organizationTaxSettings, withOrgContext, type Db, type OrgContext, type Role, type Tx } from "@timbak/db";
+import { companyMemory, leaderSignatures, organizations, organizationTaxSettings, withOrgContext, type Db, type OrgContext, type Role, type Tx } from "@timbak/db";
 import {
   accountantRequestSchema,
   companyIdentitySchema,
@@ -23,7 +23,7 @@ import {
   type OnboardingStep,
   type TaxAnswers,
 } from "@timbak/shared";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
@@ -76,6 +76,7 @@ interface Snapshot {
   org: OrgRow;
   taxes: TaxRow | null;
   memory: (typeof companyMemory.$inferSelect) | null;
+  signature: { source: "DRAWN" | "PHOTO"; createdAt: Date } | null;
 }
 
 async function snapshot(tx: Tx, orgId: string): Promise<Snapshot> {
@@ -83,7 +84,12 @@ async function snapshot(tx: Tx, orgId: string): Promise<Snapshot> {
   if (!org) throw new Error("entreprise introuvable dans son propre contexte");
   const [taxes] = await tx.select().from(organizationTaxSettings).orderBy(desc(organizationTaxSettings.confirmedAt)).limit(1);
   const [memory] = await tx.select().from(companyMemory);
-  return { org, taxes: taxes ?? null, memory: memory ?? null };
+  // Lisible seulement en contexte dirigeant (RLS) ; l'image n'est jamais lue ici.
+  const [signature] = await tx
+    .select({ source: leaderSignatures.source, createdAt: leaderSignatures.createdAt })
+    .from(leaderSignatures)
+    .where(isNull(leaderSignatures.replacedAt));
+  return { org, taxes: taxes ?? null, memory: memory ?? null, signature: signature ?? null };
 }
 
 function stepsDone(s: Snapshot): Record<OnboardingStep, boolean> {
@@ -93,11 +99,12 @@ function stepsDone(s: Snapshot): Record<OnboardingStep, boolean> {
     TAXES: s.taxes !== null || s.org.taxesDeferredAt !== null,
     ACCOUNTANT: s.org.hasAccountant !== null,
     MEMORY: s.memory !== null || s.org.memoryDeferredAt !== null,
+    SIGNATURE: s.signature !== null || s.org.signatureDeferredAt !== null,
   };
 }
 
 /** Pose la date de fin du parcours la première fois que toutes les étapes sont faites. */
-async function markCompletedIfDone(tx: Tx, orgId: string, now: Date): Promise<void> {
+export async function markCompletedIfDone(tx: Tx, orgId: string, now: Date): Promise<void> {
   const s = await snapshot(tx, orgId);
   const done = stepsDone(s);
   if (s.org.onboardingCompletedAt === null && ONBOARDING_STEPS.every((step) => done[step])) {
@@ -152,6 +159,7 @@ export function onboardingRoutes(app: FastifyInstance, deps: OnboardingDeps): vo
         taxesStale,
         hasAccountant: s.org.hasAccountant,
         memory: s.memory ? companyMemorySchema.parse(s.memory.data) : null,
+        signature: s.signature ? { source: s.signature.source, createdAt: s.signature.createdAt.toISOString() } : null,
       };
     });
     return onboardingStateSchema.parse(state);
@@ -298,6 +306,14 @@ export function onboardingRoutes(app: FastifyInstance, deps: OnboardingDeps): vo
     const auth = authOf(request);
     await write(auth, (tx, now) =>
       tx.update(organizations).set({ memoryDeferredAt: sql`coalesce(${organizations.memoryDeferredAt}, ${now.toISOString()}::timestamptz)` }).where(eq(organizations.id, auth.orgId)).then(() => undefined),
+    );
+    return reply.code(204).send();
+  });
+
+  app.post("/onboarding/signature/later", { config: ADMIN_ONLY }, async (request, reply) => {
+    const auth = authOf(request);
+    await write(auth, (tx, now) =>
+      tx.update(organizations).set({ signatureDeferredAt: sql`coalesce(${organizations.signatureDeferredAt}, ${now.toISOString()}::timestamptz)` }).where(eq(organizations.id, auth.orgId)).then(() => undefined),
     );
     return reply.code(204).send();
   });

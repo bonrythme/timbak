@@ -18,6 +18,8 @@ test("le salarié se connecte avec son code d'accès et ne voit pas « Mon équi
   await expect(page.getByRole("heading", { name: "Bonjour Léa" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Mon équipe" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Votre entreprise" })).toHaveCount(0);
+  await expect(page.getByText("Enregistrer votre signature")).toHaveCount(0);
+  await expect(page.getByText("Confirmer vos taux")).toHaveCount(0);
   expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
   expect(errors.filter((e) => !e.includes("401"))).toEqual([]);
 });

@@ -74,8 +74,11 @@ describe("parcours d'inscription", () => {
     expect((await state(t, admin)).nextStep).toBe("MEMORY");
 
     expect((await req(t, "PUT", "/company/memory", admin, memory)).statusCode).toBe(204);
+    expect(await state(t, admin)).toMatchObject({ completed: false, nextStep: "SIGNATURE", signature: null });
+
+    expect((await req(t, "POST", "/onboarding/signature/later", admin, {})).statusCode).toBe(204);
     const s = await state(t, admin);
-    expect(s).toMatchObject({ completed: true, nextStep: null, tradePack: "CHANTIER", hasAccountant: false, taxesStale: false, memory });
+    expect(s).toMatchObject({ completed: true, nextStep: null, signature: null, tradePack: "CHANTIER", hasAccountant: false, taxesStale: false, memory });
     expect(s.identity?.legalName).toBe("PLOMBERIE DU LAGON");
     expect(s.taxes?.answers).toEqual(answers);
     expect((await req(t, "GET", "/me", admin)).json().organization.name).toBe("PLOMBERIE DU LAGON");
@@ -151,6 +154,7 @@ describe("parcours d'inscription", () => {
       ["PUT", "/company/accountant", { hasAccountant: true }],
       ["PUT", "/company/memory", memory],
       ["POST", "/onboarding/memory/later", {}],
+      ["POST", "/onboarding/signature/later", {}],
     ];
     for (const [m, url, payload] of calls) expect({ url, status: (await req(t, m, url, field, payload)).statusCode }).toEqual({ url, status: 403 });
   });

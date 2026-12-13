@@ -2,3 +2,4 @@ export { assertCentimes, centimesSchema } from "./money.js";
 export * from "./auth/index.js";
 export * from "./tax-rates/index.js";
 export * from "./onboarding/index.js";
+export * from "./signature/index.js";

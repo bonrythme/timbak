@@ -88,5 +88,39 @@ export async function finishOnboardingViaApi(page: Page, request: APIRequestCont
   await request.post(`${API}/onboarding/taxes/later`, { headers, data: {} });
   await request.put(`${API}/company/accountant`, { headers, data: { hasAccountant: false } });
   await request.post(`${API}/onboarding/memory/later`, { headers, data: {} });
+  await request.post(`${API}/onboarding/signature/later`, { headers, data: {} });
   await page.reload();
+}
+
+/** Trace une signature à la souris (ou au doigt simulé) dans la zone de signature. */
+export async function drawSignature(page: Page): Promise<void> {
+  const box = await page.getByRole("img", { name: "Zone de signature" }).boundingBox();
+  if (!box) throw new Error("zone de signature absente");
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * 0.15, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 20; i++) await page.mouse.move(box.x + box.width * (0.15 + i * 0.035), y + Math.sin(i / 2) * box.height * 0.25);
+  await page.mouse.up();
+}
+
+/** PNG fabriqué par le navigateur : fond blanc, avec ou sans trait noir (photo de signature simulée). */
+export async function photoPng(page: Page, withInk: boolean): Promise<Buffer> {
+  const b64 = await page.evaluate((ink) => {
+    const c = document.createElement("canvas");
+    c.width = 800;
+    c.height = 400;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#f4f4f0";
+    ctx.fillRect(0, 0, 800, 400);
+    if (ink) {
+      ctx.strokeStyle = "#111";
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(150, 250);
+      ctx.bezierCurveTo(250, 80, 400, 320, 650, 150);
+      ctx.stroke();
+    }
+    return c.toDataURL("image/png").split(",")[1]!;
+  }, withInk);
+  return Buffer.from(b64, "base64");
 }

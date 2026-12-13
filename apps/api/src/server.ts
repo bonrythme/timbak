@@ -9,6 +9,7 @@ import type { CompanyDirectory } from "./providers/sirene.js";
 import { authRoutes } from "./routes/auth.js";
 import { meRoutes } from "./routes/me.js";
 import { onboardingRoutes } from "./routes/onboarding.js";
+import { signatureRoutes } from "./routes/signature.js";
 import { taxRateRoutes } from "./routes/tax-rates.js";
 import { teamRoutes } from "./routes/team.js";
 
@@ -55,6 +56,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   teamRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, now });
   taxRateRoutes(app, { db: deps.db });
   onboardingRoutes(app, { db: deps.db, directory: deps.directory, now });
+  signatureRoutes(app, { db: deps.db, now });
 
   return app;
 }

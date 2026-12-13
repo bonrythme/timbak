@@ -32,6 +32,7 @@ export const organizations = pgTable(
     hasAccountant: boolean("has_accountant"),
     taxesDeferredAt: timestamp("taxes_deferred_at", { withTimezone: true }),
     memoryDeferredAt: timestamp("memory_deferred_at", { withTimezone: true }),
+    signatureDeferredAt: timestamp("signature_deferred_at", { withTimezone: true }),
     onboardingCompletedAt: timestamp("onboarding_completed_at", { withTimezone: true }),
   },
   (t) => [

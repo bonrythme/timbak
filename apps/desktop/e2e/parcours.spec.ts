@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { API, checkReadable, FAKE_SIRETS, FORBIDDEN_WORDS, signupAndLogin, uniqueEmail, watchErrors } from "./support.js";
+import { API, checkReadable, drawSignature, FAKE_SIRETS, finishOnboardingViaApi, FORBIDDEN_WORDS, photoPng, signupAndLogin, uniqueEmail, watchErrors } from "./support.js";
 
-test("parcours complet : plombier à La Réunion trouvé dans l'annuaire", async ({ page }) => {
+test("parcours complet : plombier à La Réunion trouvé dans l'annuaire", async ({ page, request }) => {
   const errors = watchErrors(page);
   await signupAndLogin(page, "Paul");
 
   // 1. Entreprise
   await expect(page.getByRole("heading", { name: "Votre entreprise" })).toBeVisible();
-  await expect(page.getByText("Étape 1 sur 5")).toBeVisible();
+  await expect(page.getByText("Étape 1 sur 6")).toBeVisible();
   await page.getByLabel("Numéro SIRET (14 chiffres)").fill("999 000 001 00019");
   await page.getByRole("button", { name: "Rechercher" }).click();
   await expect(page.getByText("PLOMBERIE DU LAGON")).toBeVisible();
@@ -24,7 +24,7 @@ test("parcours complet : plombier à La Réunion trouvé dans l'annuaire", async
   await expect(page.getByRole("heading", { name: "Vos taux" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Vos taux" })).toBeVisible();
-  await expect(page.getByText("Étape 3 sur 5")).toBeVisible();
+  await expect(page.getByText("Étape 3 sur 6")).toBeVisible();
 
   // 3. Taux : La Réunion pré-cochée d'après l'adresse
   await expect(page.getByRole("radio", { name: "La Réunion" })).toBeChecked();
@@ -57,10 +57,30 @@ test("parcours complet : plombier à La Réunion trouvé dans l'annuaire", async
   expect(await page.evaluate(() => document.body.innerText)).not.toMatch(FORBIDDEN_WORDS);
   await page.getByRole("button", { name: "Terminer" }).click();
 
-  // Accueil : nom officiel, aucune carte de taux.
+  // 6. Signature dessinée à la souris, tampon affiché à côté.
+  await expect(page.getByRole("heading", { name: "Votre signature" })).toBeVisible();
+  await expect(page.getByText("Étape 6 sur 6")).toBeVisible();
+  await expect(page.getByText("Seul vous pouvez voir et utiliser votre signature. Timbak ne l'appose jamais sans votre clic.")).toBeVisible();
+  const stamp = page.getByRole("img", { name: "Tampon de votre entreprise" });
+  await expect(stamp).toBeVisible();
+  expect(await stamp.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(360);
+  const save = page.getByRole("button", { name: "Enregistrer ma signature" });
+  await expect(save).toBeDisabled();
+  await drawSignature(page);
+  await expect(save).toBeEnabled();
+  expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
+  expect(await page.evaluate(() => document.body.innerText)).not.toMatch(FORBIDDEN_WORDS);
+  await save.click();
+
+  // Accueil : nom officiel, ni carte de taux ni carte de signature.
   await expect(page.getByRole("heading", { name: "Bonjour Paul" })).toBeVisible();
   await expect(page.getByText("PLOMBERIE DU LAGON")).toBeVisible();
   await expect(page.getByText("Confirmer vos taux")).toHaveCount(0);
+  await expect(page.getByText("Enregistrer votre signature")).toHaveCount(0);
+  const token = await page.evaluate(() => window.localStorage.getItem("timbak.session"));
+  const sig = await request.get(`${API}/company/signature`, { headers: { authorization: `Bearer ${token}` } });
+  expect(sig.status()).toBe(200);
+  expect(sig.headers()["content-type"]).toBe("image/png");
   expect(errors).toEqual([]);
 });
 
@@ -87,9 +107,32 @@ test("informations masquées : saisie manuelle, taux confirmés plus tard", asyn
   await page.getByRole("button", { name: "Continuer" }).click();
   await expect(page.getByRole("heading", { name: "Votre façon de travailler" })).toBeVisible();
   await page.getByRole("button", { name: "Plus tard" }).click();
+  await expect(page.getByRole("heading", { name: "Votre signature" })).toBeVisible();
+  await page.getByRole("button", { name: "Plus tard" }).click();
 
   await expect(page.getByRole("heading", { name: "Bonjour Inès" })).toBeVisible();
   await expect(page.getByText("Confirmer vos taux")).toBeVisible();
+
+  // Signature en photo, depuis la carte de l'accueil. Une photo blanche est refusée sans rien envoyer.
+  await expect(page.getByText("Enregistrer votre signature")).toBeVisible();
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Votre signature" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Plus tard" })).toHaveCount(0);
+  // Changer d'avis : « Retour » ramène à l'accueil sans rien envoyer.
+  await page.getByRole("button", { name: "Retour" }).click();
+  await expect(page.getByText("Enregistrer votre signature")).toBeVisible();
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Votre signature" })).toBeVisible();
+  const input = page.getByLabel("Photo de votre signature");
+  await input.setInputFiles({ name: "blanche.png", mimeType: "image/png", buffer: await photoPng(page, false) });
+  await expect(page.getByText("Nous n'avons pas trouvé de signature sur cette photo.", { exact: false })).toBeVisible();
+  await input.setInputFiles({ name: "signature.png", mimeType: "image/png", buffer: await photoPng(page, true) });
+  await expect(page.getByRole("img", { name: "Votre signature" })).toBeVisible();
+  const saved = page.waitForResponse((r) => r.url().endsWith("/company/signature") && r.request().method() === "PUT");
+  await page.getByRole("button", { name: "Enregistrer ma signature" }).click();
+  expect(await (await saved).json()).toMatchObject({ source: "PHOTO" });
+  await expect(page.getByRole("heading", { name: "Bonjour Inès" })).toBeVisible();
+  await expect(page.getByText("Enregistrer votre signature")).toHaveCount(0);
   await page.getByRole("button", { name: "Confirmer mes taux" }).click();
   await expect(page.getByRole("heading", { name: "Vos taux" })).toBeVisible();
   await expect(page.getByRole("radio", { name: "Métropole" })).toBeChecked();
@@ -110,4 +153,23 @@ test("trop de recherches d'affilée : la saisie manuelle s'ouvre au lieu d'une e
   await expect(page.getByRole("button", { name: "Revenir au numéro SIRET" })).toBeVisible();
   // Seule la réponse 429 attendue apparaît dans la console du navigateur.
   expect(errors.filter((e) => !e.includes("429"))).toEqual([]);
+});
+
+test("photo impossible à traiter sur l'appareil : message, et l'écran reste utilisable", async ({ page }) => {
+  await signupAndLogin(page, "Hugo");
+  await expect(page.getByRole("heading", { name: "Votre entreprise" })).toBeVisible();
+  await finishOnboardingViaApi(page, page.request);
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Votre signature" })).toBeVisible();
+  const png = await photoPng(page, true);
+  // Mémoire saturée simulée : la conversion en image échoue.
+  await page.evaluate(() => {
+    HTMLCanvasElement.prototype.toBlob = function (cb: BlobCallback) {
+      cb(null);
+    };
+  });
+  await page.getByLabel("Photo de votre signature").setInputFiles({ name: "signature.png", mimeType: "image/png", buffer: png });
+  await expect(page.getByText("Une erreur est survenue. Réessayez.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Effacer" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Retour" })).toBeEnabled();
 });

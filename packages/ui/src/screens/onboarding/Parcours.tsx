@@ -6,14 +6,15 @@ import { EtapeComptable } from "./EtapeComptable.js";
 import { EtapeEntreprise } from "./EtapeEntreprise.js";
 import { EtapeMemoire } from "./EtapeMemoire.js";
 import { EtapeMetier } from "./EtapeMetier.js";
+import { EtapeSignature } from "./EtapeSignature.js";
 import { EtapeTaux } from "./EtapeTaux.js";
 import { BottomActions, Message, StepScreen } from "./common.js";
 
 /**
  * Parcours d'inscription du dirigeant (T1.1). L'état vient du serveur : il reprend à la bonne étape,
- * sur ordinateur comme sur mobile. `only="TAXES"` rouvre seulement l'écran des taux (depuis l'accueil).
+ * sur ordinateur comme sur mobile. `only` rouvre seulement l'écran des taux ou de la signature (depuis l'accueil).
  */
-export function Parcours(props: { api: ApiClient; only?: "TAXES"; onDone: () => void }) {
+export function Parcours(props: { api: ApiClient; only?: "TAXES" | "SIGNATURE"; onDone: () => void }) {
   const [state, setState] = useState<OnboardingState | null>(null);
   const [activityStart, setActivityStart] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +53,7 @@ export function Parcours(props: { api: ApiClient; only?: "TAXES"; onDone: () => 
     isCorsica: postalCode ? isCorsica(postalCode) : false,
   };
 
+  if (props.only === "SIGNATURE") return <EtapeSignature api={props.api} step={null} onDone={props.onDone} />;
   if (props.only === "TAXES") {
     return <EtapeTaux api={props.api} step={null} defaults={taxDefaults} previous={state.taxes?.answers ?? null} onDone={props.onDone} />;
   }
@@ -79,6 +81,8 @@ export function Parcours(props: { api: ApiClient; only?: "TAXES"; onDone: () => 
       return <EtapeComptable api={props.api} onDone={next} />;
     case "MEMORY":
       return <EtapeMemoire api={props.api} onDone={next} />;
+    case "SIGNATURE":
+      return <EtapeSignature api={props.api} step={6} onDone={next} />;
     case null:
       return null;
   }
