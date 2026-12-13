@@ -11,6 +11,8 @@ export interface AiUsageInput {
   inputTokens: number;
   outputTokens: number;
   audioSeconds: number;
+  /** Pages lues (lecture de document) ; 0 par défaut. */
+  pages?: number;
   priceVersion: string;
 }
 
@@ -24,6 +26,7 @@ export async function recordAiUsage(tx: Tx, row: AiUsageInput): Promise<void> {
     inputTokens: row.inputTokens,
     outputTokens: row.outputTokens,
     audioSeconds: row.audioSeconds,
+    pages: row.pages ?? 0,
     priceVersion: row.priceVersion,
   });
 }
