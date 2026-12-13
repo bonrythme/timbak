@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEV_AUTH_SECRET, loadConfig } from "./config.js";
+import { assertAiReady, DEV_AUTH_SECRET, llmFor, loadConfig } from "./config.js";
 
 const base = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", EMAIL_MODE: "console" };
 const prod = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", NODE_ENV: "production" };
@@ -48,4 +48,26 @@ describe("configuration", () => {
     expect(loadConfig(base).sirene).toEqual({ mode: "off" });
     expect(loadConfig({ ...base, SIRENE_API_KEY: " k " }).sirene).toEqual({ mode: "live", apiKey: "k" });
   });
+  it("assistant : modes simulés refusés en production, modèle obligatoire avec la clé, modèle sans tarif refusé", () => {
+    expect(loadConfig(base).ai).toEqual({ llm: { mode: "off" }, transcriber: { mode: "off" } });
+    expect(loadConfig({ ...base, MISTRAL_MODE: "fake", GLADIA_MODE: "fake" }).ai).toEqual({ llm: { mode: "fake" }, transcriber: { mode: "fake" } });
+    expect(() => loadConfig({ ...prod, BREVO_API_KEY: "k", MISTRAL_MODE: "fake" })).toThrow();
+    expect(() => loadConfig({ ...prod, BREVO_API_KEY: "k", GLADIA_MODE: "fake" })).toThrow();
+    expect(() => loadConfig({ ...base, MISTRAL_API_KEY: "k" })).toThrow(/MISTRAL_MODEL/);
+    expect(() => loadConfig({ ...base, MISTRAL_API_KEY: "k", MISTRAL_MODEL: "modele-sans-tarif" })).toThrow(/tarif/);
+    expect(loadConfig({ ...base, MISTRAL_API_KEY: " k ", MISTRAL_MODEL: "mistral-small-latest", GLADIA_API_KEY: "g" }).ai).toEqual({
+      llm: { mode: "live", apiKey: "k", model: "mistral-small-latest" },
+      transcriber: { mode: "live", apiKey: "g" },
+    });
+  });
+  it("assistant : refuse de démarrer si le modèle n'est pas servi en Europe ; rien à vérifier hors mode réel", async () => {
+    const live = loadConfig({ ...base, MISTRAL_API_KEY: "k", MISTRAL_MODEL: "mistral-small-latest" });
+    const models = (ids: string[]) => (async () => new Response(JSON.stringify({ data: ids.map((id) => ({ id })) }), { status: 200 })) as unknown as typeof fetch;
+    await expect(assertAiReady(live, models(["mistral-small-latest"]))).resolves.toBeUndefined();
+    await expect(assertAiReady(live, models(["autre"]))).rejects.toThrow(/européenne/);
+    await expect(assertAiReady(loadConfig(base), models([]))).resolves.toBeUndefined();
+    expect(llmFor(loadConfig(base))).toBeNull();
+    expect(llmFor(live)?.model).toBe("mistral-small-latest");
+  });
 });
+

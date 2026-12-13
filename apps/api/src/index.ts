@@ -1,11 +1,13 @@
 import { createDb } from "@timbak/db";
 import { createBullScheduler } from "./actions/bull-scheduler.js";
-import { emailSenderFor, loadConfig } from "./config.js";
+import { assertAiReady, emailSenderFor, loadConfig } from "./config.js";
 import { offDirectory, createSireneDirectory } from "./providers/sirene.js";
 import { createFakeDirectory } from "./providers/sirene-fake.js";
 import { buildServer } from "./server.js";
 
 const config = loadConfig(process.env);
+// Assistant (T1.3, ADR-023) : modèle vérifié sur l'adresse européenne avant tout démarrage.
+await assertAiReady(config);
 const { db } = createDb(config.appDatabaseUrl);
 const email = emailSenderFor(config);
 const scheduler = createBullScheduler(config.redisUrl);

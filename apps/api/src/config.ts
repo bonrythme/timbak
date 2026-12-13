@@ -1,5 +1,8 @@
+import { hasPrice } from "@timbak/shared";
 import { createBrevoSender } from "./providers/brevo.js";
 import { createConsoleSender, type EmailSender } from "./providers/email.js";
+import { createFakeLlm, type Llm } from "./providers/llm.js";
+import { checkMistralModel, createMistralLlm } from "./providers/mistral.js";
 
 /** Configuration de l'API, lue depuis les variables d'environnement (jamais depuis un fichier commité). */
 export interface Config {
@@ -17,6 +20,11 @@ export interface Config {
   trustProxy: number | false;
   /** Annuaire officiel des entreprises : `fake` (développement), `live` (clé INSEE), `off` (saisie manuelle seulement). */
   sirene: { mode: "live"; apiKey: string } | { mode: "fake" } | { mode: "off" };
+  /** Assistant (T1.3, ADR-023) : sans clé ni mode simulé, l'assistant est simplement indisponible. */
+  ai: {
+    llm: { mode: "live"; apiKey: string; model: string } | { mode: "fake" } | { mode: "off" };
+    transcriber: { mode: "live"; apiKey: string } | { mode: "fake" } | { mode: "off" };
+  };
 }
 
 /** Valeur factice de `.env.example` : interdite en production. */
@@ -40,8 +48,23 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (sireneMode === "fake" && isProduction) throw new Error("SIRENE_MODE=fake est interdit en production.");
   const sireneKey = env["SIRENE_API_KEY"]?.trim() || null;
   const sirene: Config["sirene"] = sireneMode === "fake" ? { mode: "fake" } : sireneKey ? { mode: "live", apiKey: sireneKey } : { mode: "off" };
+  const mistralMode = env["MISTRAL_MODE"];
+  if (mistralMode === "fake" && isProduction) throw new Error("MISTRAL_MODE=fake est interdit en production.");
+  const mistralKey = env["MISTRAL_API_KEY"]?.trim() || null;
+  const mistralModel = env["MISTRAL_MODEL"]?.trim() || null;
+  if (mistralMode !== "fake" && mistralKey && !mistralModel) throw new Error("MISTRAL_MODEL est obligatoire avec MISTRAL_API_KEY.");
+  if (mistralMode !== "fake" && mistralKey && mistralModel && !hasPrice(mistralModel)) {
+    throw new Error("MISTRAL_MODEL n'a pas de tarif dans packages/shared/src/ai/prices.ts : l'ajouter avant de l'utiliser.");
+  }
+  const llm: Config["ai"]["llm"] =
+    mistralMode === "fake" ? { mode: "fake" } : mistralKey && mistralModel ? { mode: "live", apiKey: mistralKey, model: mistralModel } : { mode: "off" };
+  const gladiaMode = env["GLADIA_MODE"];
+  if (gladiaMode === "fake" && isProduction) throw new Error("GLADIA_MODE=fake est interdit en production.");
+  const gladiaKey = env["GLADIA_API_KEY"]?.trim() || null;
+  const transcriber: Config["ai"]["transcriber"] = gladiaMode === "fake" ? { mode: "fake" } : gladiaKey ? { mode: "live", apiKey: gladiaKey } : { mode: "off" };
   return {
     sirene,
+    ai: { llm, transcriber },
     appDatabaseUrl,
     redisUrl,
     authSecret,
@@ -63,4 +86,18 @@ export function emailSenderFor(config: Config): EmailSender {
   return config.consoleEmail || !config.brevoApiKey
     ? createConsoleSender((line) => console.log(line), process.env["DEV_EMAIL_OUTBOX"])
     : createBrevoSender({ apiKey: config.brevoApiKey, from: config.emailFrom });
+}
+
+/** Modèle de langage selon la configuration ; `null` = assistant indisponible. `fakeScript` : réponses du mode simulé. */
+export function llmFor(config: Config, fakeScript: unknown[] = []): Llm | null {
+  const c = config.ai.llm;
+  return c.mode === "fake" ? createFakeLlm(fakeScript) : c.mode === "live" ? createMistralLlm({ apiKey: c.apiKey, model: c.model }) : null;
+}
+
+/** Au démarrage (API et worker) : refuse de démarrer si le modèle choisi n'est pas servi par l'adresse européenne. */
+export async function assertAiReady(config: Config, fetchFn?: typeof fetch): Promise<void> {
+  const c = config.ai.llm;
+  if (c.mode !== "live") return;
+  const ok = await checkMistralModel({ apiKey: c.apiKey, model: c.model, ...(fetchFn ? { fetchFn } : {}) });
+  if (!ok) throw new Error("Le modèle MISTRAL_MODEL n'est pas disponible sur l'adresse européenne de Mistral (ou la clé est refusée).");
 }
