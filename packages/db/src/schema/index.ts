@@ -8,3 +8,4 @@ export { userRole, userStatus, users } from "./users.js";
 export * from "./signature.js";
 export * from "./pending-actions.js";
 export * from "./ai-usage.js";
+export * from "./catalog.js";
