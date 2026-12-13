@@ -18,3 +18,4 @@ export {
   type RateSelection,
   type TaxAnswers,
 } from "./tax-profile.js";
+export { formatBasisPoints, formatIsoDate, parseEuros } from "./format.js";
