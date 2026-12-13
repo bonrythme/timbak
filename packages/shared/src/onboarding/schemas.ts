@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { territorySchema } from "../tax-rates/schemas.js";
+import { signatureInfoSchema } from "../signature/schemas.js";
 import { pastDateSchema } from "./tax-profile.js";
 import { companyMemorySchema } from "./company-memory.js";
 import { normalizeSiret } from "./siret.js";
@@ -90,7 +91,7 @@ export type TaxConfirmRequest = z.infer<typeof taxConfirmRequestSchema>;
 
 export const accountantRequestSchema = z.object({ hasAccountant: z.boolean() }).strict();
 
-export const ONBOARDING_STEPS = ["IDENTITY", "TRADE_PACK", "TAXES", "ACCOUNTANT", "MEMORY"] as const;
+export const ONBOARDING_STEPS = ["IDENTITY", "TRADE_PACK", "TAXES", "ACCOUNTANT", "MEMORY", "SIGNATURE"] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 export const onboardingStateSchema = z.object({
@@ -102,5 +103,7 @@ export const onboardingStateSchema = z.object({
   taxesStale: z.boolean(),
   hasAccountant: z.boolean().nullable(),
   memory: companyMemorySchema.nullable(),
+  /** Signature active (jamais l'image). */
+  signature: signatureInfoSchema.nullable(),
 });
 export type OnboardingState = z.infer<typeof onboardingStateSchema>;

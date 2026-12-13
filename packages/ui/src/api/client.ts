@@ -6,7 +6,9 @@ import type {
   Me,
   OnboardingState,
   PairingCodeResponse,
+  SaveSignatureRequest,
   SessionResponse,
+  SignatureInfo,
   TaxAnswers,
   TaxPreviewResponse,
   TeamMember,
@@ -52,6 +54,21 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     return data as T;
   }
 
+  /** Image servie par l'API (signature, tampon) : `null` si absente (404) ou pas encore possible (409). */
+  async function blob(path: string): Promise<Blob | null> {
+    const token = storage.getItem(TOKEN_KEY);
+    let res: Response;
+    try {
+      res = await fetch(`${baseUrl}${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+    } catch {
+      throw new ApiError(0, "RESEAU");
+    }
+    if (res.status === 404 || res.status === 409) return null;
+    if (res.status === 401 && token) storage.removeItem(TOKEN_KEY);
+    if (!res.ok) throw new ApiError(res.status, "ERREUR");
+    return res.blob();
+  }
+
   const keep = (s: SessionResponse) => {
     storage.setItem(TOKEN_KEY, s.token);
   };
@@ -86,6 +103,10 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     saveAccountant: (hasAccountant: boolean) => call<void>("PUT", "/company/accountant", { hasAccountant }),
     saveMemory: (memory: CompanyMemory) => call<void>("PUT", "/company/memory", memory),
     deferMemory: () => call<void>("POST", "/onboarding/memory/later", {}),
+    saveSignature: (body: SaveSignatureRequest) => call<SignatureInfo>("PUT", "/company/signature", body),
+    deferSignature: () => call<void>("POST", "/onboarding/signature/later", {}),
+    signatureBlob: () => blob("/company/signature"),
+    stampBlob: () => blob("/company/stamp"),
   };
 }
 
