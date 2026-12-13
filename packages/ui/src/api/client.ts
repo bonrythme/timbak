@@ -1,4 +1,11 @@
 import type {
+  AcceptResultDto,
+  ClientDto,
+  ClientInput,
+  QuoteDetailDto,
+  QuoteDraftInput,
+  QuoteListItemDto,
+  QuoteSettings,
   ActionList,
   CatalogItemAdminDto,
   CatalogItemInput,
@@ -151,10 +158,44 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     reception: (id: string, quantity: string, note?: string) => call<CatalogItemAdminDto>("POST", `/catalog/${id}/reception`, note ? { quantity, note } : { quantity }),
     recount: (id: string, counted: string, note?: string) => call<CatalogItemAdminDto>("POST", `/catalog/${id}/recount`, note ? { counted, note } : { counted }),
     movements: async (id: string) => (await call<{ movements: StockMovementDto[] }>("GET", `/catalog/${id}/movements`)).movements,
+    // Clients et devis (T2.2) : dirigeant uniquement.
+    clients: async (archived = false) => (await call<{ clients: ClientDto[] }>("GET", `/clients${archived ? "?archived=1" : ""}`)).clients,
+    createClient: (input: ClientInput) => call<ClientDto>("POST", "/clients", input),
+    updateClient: (id: string, input: ClientInput) => call<ClientDto>("PUT", `/clients/${id}`, input),
+    quoteSettings: () => call<QuoteSettings>("GET", "/quote-settings"),
+    saveQuoteSettings: (settings: QuoteSettings) => call<QuoteSettings>("PUT", "/quote-settings", settings),
+    quotes: async () => (await call<{ quotes: QuoteListItemDto[] }>("GET", "/quotes")).quotes,
+    quote: (id: string) => call<QuoteDetailDto>("GET", `/quotes/${id}`),
+    createQuote: (input: QuoteDraftInput) => call<QuoteDetailDto>("POST", "/quotes", input),
+    saveQuote: (id: string, input: QuoteDraftInput) => call<QuoteDetailDto>("PUT", `/quotes/${id}`, input),
+    discardQuote: (id: string) => call<void>("POST", `/quotes/${id}/discard`, {}),
+    /** Signature et tampon apposés par le serveur, à la demande du dirigeant connecté (niveau 3 : jamais l'assistant). */
+    signQuote: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/sign`, {}),
+    acceptQuote: (id: string) => call<AcceptResultDto>("POST", `/quotes/${id}/accept`, {}),
+    refuseQuote: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/refuse`, {}),
+    cancelQuote: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/cancel`, {}),
+    correctQuote: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/correct`, {}),
+    quotePdf: (id: string) => blob(`/quotes/${id}/pdf`),
   };
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>;
+
+/** Devis (T2.2) : un message précis par refus du serveur. */
+const QUOTE_MESSAGES: Record<string, string> = {
+  CLIENT_INTROUVABLE: "Ce client n'existe plus. Choisissez-en un autre.",
+  ARTICLE_INTROUVABLE: "Un article de ce devis n'existe plus dans votre catalogue.",
+  TOTAL_TROP_GRAND: "Le total de ce devis est trop grand.",
+  PAS_UN_BROUILLON: "Ce devis est déjà signé : il ne se modifie plus.",
+  CORRECTION: "Ce brouillon corrige un devis signé : il ne peut pas être supprimé.",
+  STATUT_INCOMPATIBLE: "Ce n'est plus possible pour ce devis. Rechargez la liste.",
+  SIGNATURE_MANQUANTE: "Enregistrez d'abord votre signature.",
+  TAUX_A_CONFIRMER: "Confirmez d'abord vos taux.",
+  TVA_INDISPONIBLE: "Un taux de TVA de ce devis n'existe pas dans votre territoire.",
+  SANS_CLIENT: "Choisissez d'abord le client.",
+  SANS_LIGNE: "Ajoutez au moins une ligne.",
+  IDENTITE_MANQUANTE: "Complétez d'abord les informations de votre entreprise.",
+};
 
 /** Message simple pour le dirigeant ou le salarié, sans jargon. */
 export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" = "general"): string {
@@ -169,6 +210,8 @@ export function errorMessage(error: unknown, context: "connexion" | "acces" | "g
   if (error.code === "CATALOGUE_PLEIN") return "Votre catalogue compte déjà 500 fiches. Retirez-en une pour en ajouter.";
   if (error.code === "ARTICLE_RETIRE") return "Cet article a été retiré du catalogue : rien n'a été enregistré.";
   if (error.code === "SOLDE_HORS_BORNES") return "Quantité trop grande : rien n'a été enregistré.";
+  const quote = QUOTE_MESSAGES[error.code];
+  if (quote) return quote;
   if (error.status === 400) return "Vérifiez les informations saisies.";
   if (error.code === "NOM_EN_DOUBLE") return "Ce nom existe déjà dans votre catalogue.";
   if (error.code === "TYPE_FIGE") return "Cet article a déjà du stock enregistré : son type et son unité ne changent plus.";

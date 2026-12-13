@@ -4,7 +4,7 @@ import { BudgetCard } from "../components/BudgetCard.js";
 import { Card } from "../components/shadcn/card.js";
 import { PrimaryButton, Screen, SecondaryButton } from "../components/ui.js";
 
-export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onLogout: () => void }) {
+export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onLogout: () => void }) {
   const o = props.onboarding;
   // Une seule carte calme (ambre) quand les taux restent à confirmer ou ont changé depuis la confirmation.
   const taxesToCheck = o !== null && (o.taxes === null || o.taxesStale);
@@ -47,6 +47,7 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
           Mon équipe
         </PrimaryButton>
       )}
+      {props.me.role === "ADMIN" && props.onQuotes && <SecondaryButton onClick={props.onQuotes}>Mes devis</SecondaryButton>}
       {props.me.role === "ADMIN" && props.onCatalog && <SecondaryButton onClick={props.onCatalog}>Mon catalogue</SecondaryButton>}
       <SecondaryButton onClick={props.onLogout}>Me déconnecter</SecondaryButton>
     </Screen>
