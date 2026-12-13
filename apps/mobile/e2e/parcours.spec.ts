@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { checkReadable, FAKE_SIRETS, FORBIDDEN_WORDS, signupAndLogin, watchErrors } from "./support.js";
+import { checkReadable, drawSignature, FAKE_SIRETS, FORBIDDEN_WORDS, signupAndLogin, watchErrors } from "./support.js";
 
 test("parcours sur mobile : boutique en métropole, société sans TVA", async ({ page }) => {
   const errors = watchErrors(page);
@@ -30,7 +30,15 @@ test("parcours sur mobile : boutique en métropole, société sans TVA", async (
   expect(await page.evaluate(() => document.body.innerText)).not.toMatch(FORBIDDEN_WORDS);
   await page.getByRole("button", { name: "Plus tard" }).click();
 
+  // Signature au doigt : boutons en bas, cibles ≥ 48 px, aucun mot technique.
+  await expect(page.getByRole("heading", { name: "Votre signature" })).toBeVisible();
+  await drawSignature(page);
+  expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
+  expect(await page.evaluate(() => document.body.innerText)).not.toMatch(FORBIDDEN_WORDS);
+  await page.getByRole("button", { name: "Enregistrer ma signature" }).click();
+
   await expect(page.getByRole("heading", { name: "Bonjour Claire" })).toBeVisible();
   await expect(page.getByText("Confirmer vos taux")).toHaveCount(0);
+  await expect(page.getByText("Enregistrer votre signature")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
