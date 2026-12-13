@@ -1,6 +1,6 @@
-import type { AiBudgetDto, Me, OnboardingState, PendingActionDto } from "@timbak/shared";
+import type { AiBudgetDto, CatalogItemAdminDto, Me, OnboardingState, PendingActionDto } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, createApiClient, type TokenStorage } from "./api/client.js";
+import { ApiError, createApiClient, errorMessage, type TokenStorage } from "./api/client.js";
 import { BandeauAnnuler, type Scheduled } from "./components/BandeauAnnuler.js";
 import { budgetCardKey } from "./components/BudgetCard.js";
 import { ActionsListe } from "./screens/actions/ActionsListe.js";
@@ -12,6 +12,11 @@ import { Connexion } from "./screens/Connexion.js";
 import { Equipe } from "./screens/Equipe.js";
 import { Inscription } from "./screens/Inscription.js";
 import { Parcours } from "./screens/onboarding/Parcours.js";
+import { CatalogueListe } from "./screens/catalog/CatalogueListe.js";
+import { FicheArticle } from "./screens/catalog/FicheArticle.js";
+import { Historique } from "./screens/catalog/Historique.js";
+import { ReprendreMemoire } from "./screens/catalog/ReprendreMemoire.js";
+import { SaisieStock } from "./screens/catalog/SaisieStock.js";
 
 type View =
   | { name: "chargement" }
@@ -23,7 +28,12 @@ type View =
   | { name: "actions" }
   | { name: "verifier"; id: string }
   | { name: "ajuster"; action: PendingActionDto }
-  | { name: "equipe"; me: Me };
+  | { name: "equipe"; me: Me }
+  | { name: "catalogue" }
+  | { name: "fiche"; item: CatalogItemAdminDto | null }
+  | { name: "saisie"; item: CatalogItemAdminDto; mode: "reception" | "recount" }
+  | { name: "historique"; item: CatalogItemAdminDto }
+  | { name: "reprendre" };
 
 export interface AppProps {
   apiUrl: string;
@@ -39,6 +49,8 @@ export function App({ apiUrl, storage }: AppProps) {
   const [message, setMessage] = useState<{ text: string; tone: "ok" | "info" } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const messageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Saisies de stock en attente (T2.1) : enregistrées par l'écran à la fin des 5 s, sauf [Annuler].
+  const localPending = useRef(new Map<string, () => Promise<CatalogItemAdminDto>>());
 
   function flash(text: string, tone: "ok" | "info") {
     setMessage({ text, tone });
@@ -52,7 +64,31 @@ export function App({ apiUrl, storage }: AppProps) {
     setView({ name: "actions" });
   }
 
+  function scheduleStock(item: CatalogItemAdminDto, mode: "reception" | "recount", quantity: string, note: string) {
+    const id = `stock-${crypto.randomUUID()}`;
+    localPending.current.set(id, () => (mode === "reception" ? api.reception(item.id, quantity, note || undefined) : api.recount(item.id, quantity, note || undefined)));
+    setScheduled((list) => [...list, { id, deadline: Date.now() + 5000, label: "Enregistrement programmé" }]);
+    setView({ name: "fiche", item });
+  }
+
+  async function runLocal(id: string, run: () => Promise<CatalogItemAdminDto>) {
+    setScheduled((list) => list.filter((s) => s.id !== id));
+    try {
+      const updated = await run();
+      flash("Enregistré.", "ok");
+      setView((v) => (v.name === "fiche" && v.item?.id === updated.id ? { name: "fiche", item: updated } : v));
+    } catch (e) {
+      flash(errorMessage(e), "info");
+    }
+    setRefreshKey((n) => n + 1);
+  }
+
   async function cancelScheduled(id: string) {
+    if (localPending.current.delete(id)) {
+      setScheduled((list) => list.filter((s) => s.id !== id));
+      flash("Annulé : rien n'a été enregistré.", "info");
+      return;
+    }
     setScheduled((list) => list.filter((s) => s.id !== id));
     try {
       await api.cancelAction(id);
@@ -64,6 +100,12 @@ export function App({ apiUrl, storage }: AppProps) {
   }
 
   function elapsed(id: string) {
+    const run = localPending.current.get(id);
+    if (run) {
+      localPending.current.delete(id);
+      void runLocal(id, run);
+      return;
+    }
     setScheduled((list) => list.filter((s) => s.id !== id));
     flash("Envoyé.", "ok");
     setRefreshKey((n) => n + 1);
@@ -141,11 +183,36 @@ export function App({ apiUrl, storage }: AppProps) {
           onConfirmTaxes={() => setView({ name: "parcours", me: view.me, only: "TAXES" })}
           onSignature={() => setView({ name: "parcours", me: view.me, only: "SIGNATURE" })}
           onTeam={() => setView({ name: "equipe", me: view.me })}
+          onCatalog={() => setView({ name: "catalogue" })}
           onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
         />
       );
     case "equipe":
       return <Equipe api={api} onBack={() => void enter()} />;
+    case "catalogue":
+      return <CatalogueListe api={api} refreshKey={refreshKey} onOpen={(item) => setView({ name: "fiche", item })} onReprendre={() => setView({ name: "reprendre" })} onBack={() => void enter()} />;
+    case "fiche":
+      return (
+        <FicheArticle
+          key={view.item?.id ?? "nouveau"}
+          api={api}
+          item={view.item}
+          onSaved={(item, created) => {
+            flash(created ? "Ajouté au catalogue." : "Enregistré.", "ok");
+            setView(created && item.kind === "ARTICLE" ? { name: "fiche", item } : { name: "catalogue" });
+          }}
+          onBack={() => setView({ name: "catalogue" })}
+          onReception={(item) => setView({ name: "saisie", item, mode: "reception" })}
+          onRecount={(item) => setView({ name: "saisie", item, mode: "recount" })}
+          onHistory={(item) => setView({ name: "historique", item })}
+        />
+      );
+    case "saisie":
+      return <SaisieStock item={view.item} mode={view.mode} onSchedule={(q, n) => scheduleStock(view.item, view.mode, q, n)} onBack={() => setView({ name: "fiche", item: view.item })} />;
+    case "historique":
+      return <Historique api={api} item={view.item} onBack={() => setView({ name: "fiche", item: view.item })} />;
+    case "reprendre":
+      return <ReprendreMemoire api={api} onDone={() => { flash("Prestations ajoutées.", "ok"); setView({ name: "catalogue" }); }} onBack={() => setView({ name: "catalogue" })} />;
     case "actions":
       return <ActionsListe api={api} refreshKey={refreshKey} onOpen={(id) => setView({ name: "verifier", id })} onBack={() => void enter()} />;
     case "verifier":

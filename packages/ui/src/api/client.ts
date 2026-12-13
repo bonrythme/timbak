@@ -1,5 +1,9 @@
 import type {
   ActionList,
+  CatalogItemAdminDto,
+  CatalogItemInput,
+  StockMovementDto,
+  VatCategoriesDto,
   AiBudgetDto,
   CompanyIdentity,
   CompanyMemory,
@@ -137,6 +141,16 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     rejectAction: (id: string) => call<{ status: "REJECTED" }>("POST", `/actions/${id}/reject`, {}),
     adjustAction: (id: string, subject: string, text: string) => call<PendingActionDto>("PUT", `/actions/${id}`, { subject, text }),
     prepareAgain: (id: string) => call<{ id: string }>("POST", `/actions/${id}/prepare-again`, {}),
+    // Catalogue et stock (T2.1) : dirigeant uniquement.
+    catalog: async (archived = false) => (await call<{ items: CatalogItemAdminDto[] }>("GET", `/catalog${archived ? "?archived=1" : ""}`)).items,
+    vatCategories: () => call<VatCategoriesDto>("GET", "/catalog/vat-categories"),
+    createItem: (input: CatalogItemInput) => call<CatalogItemAdminDto>("POST", "/catalog", input),
+    updateItem: (id: string, input: CatalogItemInput) => call<CatalogItemAdminDto>("PUT", `/catalog/${id}`, input),
+    archiveItem: (id: string) => call<CatalogItemAdminDto>("POST", `/catalog/${id}/archive`, {}),
+    restoreItem: (id: string) => call<CatalogItemAdminDto>("POST", `/catalog/${id}/restore`, {}),
+    reception: (id: string, quantity: string, note?: string) => call<CatalogItemAdminDto>("POST", `/catalog/${id}/reception`, note ? { quantity, note } : { quantity }),
+    recount: (id: string, counted: string, note?: string) => call<CatalogItemAdminDto>("POST", `/catalog/${id}/recount`, note ? { counted, note } : { counted }),
+    movements: async (id: string) => (await call<{ movements: StockMovementDto[] }>("GET", `/catalog/${id}/movements`)).movements,
   };
 }
 
@@ -151,6 +165,10 @@ export function errorMessage(error: unknown, context: "connexion" | "acces" | "g
   if (error.status === 401 && context === "acces")
     return "Ce code d'accès n'est pas bon ou a expiré. Demandez-en un nouveau à votre responsable.";
   if (error.status === 400) return "Vérifiez les informations saisies.";
+  if (error.code === "NOM_EN_DOUBLE") return "Ce nom existe déjà dans votre catalogue.";
+  if (error.code === "TYPE_FIGE") return "Cet article a déjà du stock enregistré : son type et son unité ne changent plus.";
+  if (error.code === "UNITE_ENTIERE") return "Cette unité se compte en nombres entiers.";
+  if (error.status === 404) return "Introuvable. Il a peut-être été retiré.";
   if (error.status === 409) return "Les taux viennent de changer. Vérifiez la nouvelle liste avant de confirmer.";
   return "Une erreur est survenue. Réessayez.";
 }
