@@ -11,12 +11,13 @@ const MAX_BYTES = 5 * 1024 * 1024;
  * Bouton « Remplir à partir de 2 anciennes factures » (ADR-024). Chaque PDF part seul vers le serveur, qui renvoie
  * ce qu'il a lu sans rien enregistrer ; l'écran parent fait la proposition et le dirigeant enregistre lui-même.
  */
-export function ImportFactures(props: { api: ApiClient; disabled: boolean; onRead: (extractions: InvoiceExtraction[], messages: string[]) => void }) {
+export function ImportFactures(props: { api: ApiClient; disabled: boolean; onRead: (extractions: InvoiceExtraction[], messages: string[]) => void; onBusyChange?: (busy: boolean) => void }) {
   const [busy, setBusy] = useState(false);
 
   async function readAll(list: FileList | null) {
     if (!list || list.length === 0) return;
     setBusy(true);
+    props.onBusyChange?.(true);
     const files = [...list];
     const messages: string[] = [];
     const extractions: InvoiceExtraction[] = [];
@@ -49,6 +50,7 @@ export function ImportFactures(props: { api: ApiClient; disabled: boolean; onRea
       }
     }
     setBusy(false);
+    props.onBusyChange?.(false);
     props.onRead(extractions, messages);
   }
 

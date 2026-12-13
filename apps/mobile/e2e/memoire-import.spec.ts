@@ -75,3 +75,34 @@ test("import indisponible : pas de bouton, les 3 questions restent", async ({ pa
   await expect(page.getByLabel("Remplir à partir de 2 anciennes factures")).toHaveCount(0);
   await expect(page.getByText("Que vendez-vous le plus souvent ?")).toBeVisible();
 });
+
+test("saisie du dirigeant jamais effacée par l'import (même incomplète)", async ({ page, request }) => {
+  await signupAndLogin(page, "Elsa");
+  await reachMemoryStepViaApi(page, request);
+  await page.getByLabel("Prestation ou produit").nth(0).fill("Dépannage");
+  await page.getByLabel("Prix habituel (€)").nth(0).fill("90");
+  await page.getByLabel("De", { exact: true }).fill("08:00"); // horaire incomplet : le formulaire n'est pas encore valide
+  await page.getByRole("radio", { name: "Je les tutoie" }).click();
+  await page.getByLabel("Remplir à partir de 2 anciennes factures").setInputFiles([facture2]);
+  await expect(page.getByText("Proposé d'après vos factures. Vérifiez et corrigez avant de terminer.")).toBeVisible();
+  await expect(page.getByLabel("Prestation ou produit").nth(0)).toHaveValue("Dépannage");
+  await expect(page.getByLabel("Prix habituel (€)").nth(0)).toHaveValue("90");
+  await expect(page.getByLabel("Prestation ou produit").nth(1)).toHaveValue("pose carrelage");
+  await expect(page.getByRole("radio", { name: "Je les tutoie" })).toBeChecked();
+});
+
+test("pendant la lecture : formulaire et boutons bloqués ; une saisie faite avant reste", async ({ page, request }) => {
+  await page.route(`${API}/company/memory/proposal`, async (route) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  });
+  await signupAndLogin(page, "Remi");
+  await reachMemoryStepViaApi(page, request);
+  await page.getByLabel("Remplir à partir de 2 anciennes factures").setInputFiles([facture1]);
+  await expect(page.getByText("Lecture de vos factures…")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Terminer" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Plus tard" })).toBeDisabled();
+  await expect(page.getByLabel("Prestation ou produit").nth(0)).toBeDisabled();
+  await expect(page.getByLabel("Prestation ou produit").nth(0)).toHaveValue("Pose carrelage");
+  await expect(page.getByRole("button", { name: "Terminer" })).toBeEnabled();
+});
