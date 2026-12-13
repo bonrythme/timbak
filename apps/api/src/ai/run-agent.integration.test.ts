@@ -190,7 +190,19 @@ describe("exécuteur d'agent borné", () => {
     );
     expect((await getBudget(app.db, o.orgId, NOW)).state).toBe("ALERTE");
     // Chaque appel simulé coûte 100 jetons d'entrée + 20 de sortie ; on force le dépassement avec une grosse consommation.
-    const big = (n: number) => ({ ...createFakeLlm([finalStep]), complete: async () => ({ ok: true as const, json: finalStep, usage: { inputTokens: 0, outputTokens: n } }) });
+    // Barrière : les deux appels attendent d'être tous deux passés par le contrôle du budget avant de répondre
+    // (sinon, sur une machine chargée, le premier enregistre sa consommation avant que le second ne vérifie : test instable).
+    let entered = 0;
+    let release!: () => void;
+    const bothIn = new Promise<void>((r) => (release = r));
+    const big = (n: number) => ({
+      ...createFakeLlm([finalStep]),
+      complete: async () => {
+        if (++entered === 2) release();
+        await bothIn;
+        return { ok: true as const, json: finalStep, usage: { inputTokens: 0, outputTokens: n } };
+      },
+    });
     const r = await Promise.all([1, 2].map(() => runAgent({ db: app.db, llm: big(100_000), now: () => NOW }, { orgId: o.orgId, task: DEMO_DRAFT_EMAIL })));
     expect(r.map((x) => x.ok)).toEqual([true, true]);
     expect((await getBudget(app.db, o.orgId, NOW)).state).toBe("DEPASSE");
