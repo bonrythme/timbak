@@ -2,7 +2,9 @@ import { hasPrice } from "@timbak/shared";
 import { createBrevoSender } from "./providers/brevo.js";
 import { createConsoleSender, type EmailSender } from "./providers/email.js";
 import { createFakeLlm, type Llm } from "./providers/llm.js";
+import { createGladiaTranscriber } from "./providers/gladia.js";
 import { checkMistralModel, createMistralLlm } from "./providers/mistral.js";
+import { createFakeTranscriber, type Transcriber } from "./providers/transcriber.js";
 
 /** Configuration de l'API, lue depuis les variables d'environnement (jamais depuis un fichier commité). */
 export interface Config {
@@ -100,4 +102,14 @@ export async function assertAiReady(config: Config, fetchFn?: typeof fetch): Pro
   if (c.mode !== "live") return;
   const ok = await checkMistralModel({ apiKey: c.apiKey, model: c.model, ...(fetchFn ? { fetchFn } : {}) });
   if (!ok) throw new Error("Le modèle MISTRAL_MODEL n'est pas disponible sur l'adresse européenne de Mistral (ou la clé est refusée).");
+}
+
+/** Transcription de la voix selon la configuration ; `null` = indisponible. */
+export function transcriberFor(config: Config): Transcriber | null {
+  const c = config.ai.transcriber;
+  return c.mode === "fake"
+    ? createFakeTranscriber()
+    : c.mode === "live"
+      ? createGladiaTranscriber({ apiKey: c.apiKey, onIssue: (what) => console.warn(JSON.stringify({ assistant: "anomalie", what })) })
+      : null;
 }

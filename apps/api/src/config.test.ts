@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertAiReady, DEV_AUTH_SECRET, llmFor, loadConfig } from "./config.js";
+import { assertAiReady, DEV_AUTH_SECRET, llmFor, loadConfig, transcriberFor } from "./config.js";
 
 const base = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", EMAIL_MODE: "console" };
 const prod = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", NODE_ENV: "production" };
@@ -68,6 +68,8 @@ describe("configuration", () => {
     await expect(assertAiReady(loadConfig(base), models([]))).resolves.toBeUndefined();
     expect(llmFor(loadConfig(base))).toBeNull();
     expect(llmFor(live)?.model).toBe("mistral-small-latest");
+    expect(transcriberFor(loadConfig(base))).toBeNull();
+    expect(transcriberFor(loadConfig({ ...base, GLADIA_API_KEY: "g" }))?.model).toBe("solaria-3");
   });
 });
 
