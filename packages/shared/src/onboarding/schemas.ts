@@ -110,6 +110,8 @@ export const onboardingStateSchema = z.object({
   taxesStale: z.boolean(),
   hasAccountant: z.boolean().nullable(),
   memory: companyMemorySchema.nullable(),
+  /** Bouton « Remplir à partir de 2 anciennes factures » disponible (ADR-024). */
+  memoryImport: z.boolean(),
   /** Signature active (jamais l'image). */
   signature: signatureInfoSchema.nullable(),
 });
