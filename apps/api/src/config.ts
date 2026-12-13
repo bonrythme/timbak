@@ -96,12 +96,17 @@ export function llmFor(config: Config, fakeScript: unknown[] = []): Llm | null {
   return c.mode === "fake" ? createFakeLlm(fakeScript) : c.mode === "live" ? createMistralLlm({ apiKey: c.apiKey, model: c.model }) : null;
 }
 
-/** Au démarrage (API et worker) : refuse de démarrer si le modèle choisi n'est pas servi par l'adresse européenne. */
-export async function assertAiReady(config: Config, fetchFn?: typeof fetch): Promise<void> {
+/**
+ * Au démarrage (API et worker) : refuse de démarrer si Mistral répond nettement que le modèle n'est pas servi par
+ * l'adresse européenne (ou que la clé est refusée). Si Mistral est injoignable, on démarre quand même : l'assistant ne
+ * doit jamais empêcher factures, planning ou envois validés ; chaque appel échouera proprement (INDISPONIBLE).
+ */
+export async function assertAiReady(config: Config, fetchFn?: typeof fetch, warn: (msg: string) => void = (m) => console.warn(m)): Promise<void> {
   const c = config.ai.llm;
   if (c.mode !== "live") return;
-  const ok = await checkMistralModel({ apiKey: c.apiKey, model: c.model, ...(fetchFn ? { fetchFn } : {}) });
-  if (!ok) throw new Error("Le modèle MISTRAL_MODEL n'est pas disponible sur l'adresse européenne de Mistral (ou la clé est refusée).");
+  const status = await checkMistralModel({ apiKey: c.apiKey, model: c.model, ...(fetchFn ? { fetchFn } : {}) });
+  if (status === "ABSENT") throw new Error("Le modèle MISTRAL_MODEL n'est pas disponible sur l'adresse européenne de Mistral (ou la clé est refusée).");
+  if (status === "INJOIGNABLE") warn(JSON.stringify({ assistant: "mistral injoignable au démarrage, modèle non vérifié" }));
 }
 
 /** Transcription de la voix selon la configuration ; `null` = indisponible. */

@@ -61,15 +61,19 @@ export function createMistralLlm(o: { apiKey: string; model: string; fetchFn?: t
   };
 }
 
-/** Vérifie au démarrage que le modèle choisi est bien servi par l'adresse européenne (les modèles varient par région). */
-export async function checkMistralModel(o: { apiKey: string; model: string; fetchFn?: typeof fetch }): Promise<boolean> {
+/**
+ * Vérifie au démarrage que le modèle choisi est bien servi par l'adresse européenne (les modèles varient par région).
+ * `ABSENT` : réponse nette (modèle absent, clé refusée). `INJOIGNABLE` : panne, délai, surcharge — ne dit rien du modèle.
+ */
+export async function checkMistralModel(o: { apiKey: string; model: string; fetchFn?: typeof fetch }): Promise<"OK" | "ABSENT" | "INJOIGNABLE"> {
   const fetchFn = o.fetchFn ?? fetch;
   try {
     const res = await fetchFn(`${MISTRAL_BASE_URL}/models`, { headers: headers(o.apiKey), signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (res.status !== 200) return false;
+    if (res.status === 401 || res.status === 403) return "ABSENT";
+    if (res.status !== 200) return "INJOIGNABLE";
     const body = (await res.json()) as { data?: { id?: unknown; aliases?: unknown }[] };
-    return (body.data ?? []).some((m) => m.id === o.model || (Array.isArray(m.aliases) && m.aliases.includes(o.model)));
+    return (body.data ?? []).some((m) => m.id === o.model || (Array.isArray(m.aliases) && m.aliases.includes(o.model))) ? "OK" : "ABSENT";
   } catch {
-    return false;
+    return "INJOIGNABLE";
   }
 }

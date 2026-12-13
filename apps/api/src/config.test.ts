@@ -66,6 +66,15 @@ describe("configuration", () => {
     await expect(assertAiReady(live, models(["mistral-small-latest"]))).resolves.toBeUndefined();
     await expect(assertAiReady(live, models(["autre"]))).rejects.toThrow(/européenne/);
     await expect(assertAiReady(loadConfig(base), models([]))).resolves.toBeUndefined();
+    // Mistral injoignable au démarrage : on démarre (l'essentiel ne dépend pas de l'assistant), avec un avertissement.
+    const warnings: string[] = [];
+    const down = (async () => { throw new TypeError("fetch failed"); }) as unknown as typeof fetch;
+    await expect(assertAiReady(live, down, (m) => warnings.push(m))).resolves.toBeUndefined();
+    const busy = (async () => new Response(null, { status: 503 })) as unknown as typeof fetch;
+    await expect(assertAiReady(live, busy, (m) => warnings.push(m))).resolves.toBeUndefined();
+    expect(warnings).toHaveLength(2);
+    const refused = (async () => new Response(null, { status: 401 })) as unknown as typeof fetch;
+    await expect(assertAiReady(live, refused)).rejects.toThrow();
     expect(llmFor(loadConfig(base))).toBeNull();
     expect(llmFor(live)?.model).toBe("mistral-small-latest");
     expect(transcriberFor(loadConfig(base))).toBeNull();

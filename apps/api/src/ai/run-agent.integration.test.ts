@@ -1,4 +1,4 @@
-import { aiUsage, pendingActions, withOrgContext, recordAiUsage } from "@timbak/db";
+import { aiUsage, pendingActions, withOrgContext, recordAiUsage, type Db } from "@timbak/db";
 import { appDb, ownerDb, seedOrg, type SeededOrg } from "@timbak/db/testing";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
@@ -162,5 +162,41 @@ describe("exécuteur d'agent borné", () => {
     expect(await optional.transcribe({ audio: new Uint8Array(10), mimeType: "audio/webm", durationSeconds: 5 })).toEqual({ ok: false, reason: "BUDGET" });
     expect(t.calls).toBe(1);
   });
-});
 
+  it("compteur en panne : le résultat déjà payé est rendu quand même (tâche essentielle), sans contenu dans le journal", async () => {
+    const o = await fresh();
+    const broken = { transaction: () => Promise.reject(new Error("base indisponible")) } as unknown as Db;
+    const issues: string[] = [];
+    const t = createFakeTranscriber("Chantier terminé");
+    const m = meteredTranscriber({ db: broken, now: () => NOW, transcriber: t, log: (e, f) => issues.push(JSON.stringify({ e, ...f })) }, { orgId: o.orgId, task: { name: "vocal", essential: true } });
+    expect(await m.transcribe({ audio: new Uint8Array(10), mimeType: "audio/webm", durationSeconds: 3 })).toEqual({ ok: true, text: "Chantier terminé", audioSeconds: 3 });
+    expect(issues.join()).toContain("compteur");
+    expect(issues.join()).not.toContain("Chantier");
+  });
+
+  it("un outil qui échoue (base indisponible) arrête proprement l'exécution : INDISPONIBLE, jamais d'exception", async () => {
+    const o = await fresh();
+    const broken = { transaction: () => Promise.reject(new Error("base indisponible")) } as unknown as Db;
+    const llm = createFakeLlm([draftStep(), finalStep]);
+    const r = await runAgent({ db: broken, llm, now: () => NOW }, { orgId: o.orgId, task: { ...DEMO_DRAFT_EMAIL, essential: true } });
+    expect(r).toMatchObject({ ok: false, reason: "INDISPONIBLE", drafts: [] });
+  });
+
+  it("deux exécutions facultatives simultanées à 99 % : les deux passent (léger dépassement toléré), la suivante est refusée ; l'essentiel passe toujours", async () => {
+    const o = await fresh();
+    // Plafond 400 c (1 salarié) ; 99 % = 396 c ≈ 6 M jetons de sortie (396 000 mc).
+    await withOrgContext(app.db, { orgId: o.orgId, role: "SYSTEM" }, (tx) =>
+      recordAiUsage(tx, { orgId: o.orgId, provider: "MISTRAL", model: "mistral-small-latest", task: "test", inputTokens: 0, outputTokens: 6_000_000, audioSeconds: 0, priceVersion: "2026-12-13" }),
+    );
+    expect((await getBudget(app.db, o.orgId, NOW)).state).toBe("ALERTE");
+    // Chaque appel simulé coûte 100 jetons d'entrée + 20 de sortie ; on force le dépassement avec une grosse consommation.
+    const big = (n: number) => ({ ...createFakeLlm([finalStep]), complete: async () => ({ ok: true as const, json: finalStep, usage: { inputTokens: 0, outputTokens: n } }) });
+    const r = await Promise.all([1, 2].map(() => runAgent({ db: app.db, llm: big(100_000), now: () => NOW }, { orgId: o.orgId, task: DEMO_DRAFT_EMAIL })));
+    expect(r.map((x) => x.ok)).toEqual([true, true]);
+    expect((await getBudget(app.db, o.orgId, NOW)).state).toBe("DEPASSE");
+    const next = deps([finalStep]);
+    expect(await runAgent(next.d, { orgId: o.orgId, task: DEMO_DRAFT_EMAIL })).toMatchObject({ ok: false, reason: "BUDGET" });
+    const essential = await Promise.all([1, 2].map(() => runAgent(deps([finalStep]).d, { orgId: o.orgId, task: { ...DEMO_DRAFT_EMAIL, name: "essentielle", essential: true } })));
+    expect(essential.every((x) => x.ok)).toBe(true);
+  });
+});

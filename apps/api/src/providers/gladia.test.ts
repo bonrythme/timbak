@@ -53,7 +53,8 @@ describe("module Gladia", () => {
 
   it("suppression même en échec : erreur de lecture, statut error, délai dépassé", async () => {
     const cases: [Partial<Record<"get", (n: number) => Response>>, string][] = [
-      [{ get: () => errorResponse(500) }, "INDISPONIBLE"],
+      [{ get: () => errorResponse(500) }, "DELAI"],
+      [{ get: () => errorResponse(401) }, "REFUS"],
       [{ get: () => json(200, { status: "error", error_code: 500 }) }, "INDISPONIBLE"],
       [{ get: () => json(200, { status: "processing" }) }, "DELAI"],
     ];
@@ -100,5 +101,9 @@ describe("module Gladia", () => {
   it("une suppression qui échoue ne change pas le résultat et ne lève pas", async () => {
     const g = gladia({ delete: () => errorResponse(500) });
     expect((await make(g).transcribe(audio)).ok).toBe(true);
+  });
+  it("une micro-coupure pendant l'attente ne perd pas le vocal (on réessaie jusqu'au délai)", async () => {
+    const g = gladia({ get: (n) => (n === 1 ? errorResponse(502) : n === 2 ? json(200, { status: "processing" }) : json(200, { status: "done", result: { transcription: { full_transcript: "ok" } } })) });
+    expect(await make(g).transcribe(audio)).toMatchObject({ ok: true, text: "ok" });
   });
 });

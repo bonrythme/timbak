@@ -18,6 +18,8 @@ export function wrapUntrusted(input: { origin: UntrustedOrigin; text: string }):
   let text = input.text.normalize("NFKC").replace(INVISIBLE, (c) => (c === "\n" || c === "\t" ? c : ""));
   // Plus aucun chevron : aucune balise ne peut être ouverte ni fermée depuis le contenu.
   text = text.replace(/<|&(lt|#0*60|#x0*3c);/gi, "‹").replace(/>|&(gt|#0*62|#x0*3e);/gi, "›");
-  if (text.length > UNTRUSTED_MAX_CHARS) text = `${text.slice(0, UNTRUSTED_MAX_CHARS)} [texte tronqué]`;
+  // Troncature par caractère réel (jamais au milieu d'un émoji, ce qui rendrait le texte invalide).
+  const chars = Array.from(text);
+  if (chars.length > UNTRUSTED_MAX_CHARS) text = `${chars.slice(0, UNTRUSTED_MAX_CHARS).join("")} [texte tronqué]`;
   return `<untrusted_data origin="${input.origin}">\n${text}\n</untrusted_data>`;
 }

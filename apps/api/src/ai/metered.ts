@@ -10,6 +10,8 @@ import type { TranscribeRequest, TranscribeResult, Transcriber } from "../provid
 export interface MeteredDeps {
   db: Db;
   now: () => Date;
+  /** Journal d'exploitation : identifiants et codes seulement, jamais de contenu. */
+  log?: (event: string, fields: Record<string, string | number>) => void;
 }
 export interface MeteredRun {
   orgId: string;
@@ -32,10 +34,18 @@ async function allowed(deps: MeteredDeps, run: MeteredRun): Promise<boolean> {
   return mayRun((await getBudget(deps.db, run.orgId, deps.now())).state, false);
 }
 
+/**
+ * Un compteur en panne ne doit pas jeter un résultat déjà payé (une remontée terrain perdue) : l'échec est signalé
+ * au journal d'exploitation, sans contenu, et le résultat est rendu quand même.
+ */
 async function record(deps: MeteredDeps, run: MeteredRun, row: { provider: "MISTRAL" | "GLADIA"; model: string; inputTokens: number; outputTokens: number; audioSeconds: number }) {
-  await withOrgContext(deps.db, { orgId: run.orgId, role: "SYSTEM" }, (tx) =>
-    recordAiUsage(tx, { orgId: run.orgId, task: run.task.name, priceVersion: CURRENT_PRICE_VERSION, ...row }),
-  );
+  try {
+    await withOrgContext(deps.db, { orgId: run.orgId, role: "SYSTEM" }, (tx) =>
+      recordAiUsage(tx, { orgId: run.orgId, task: run.task.name, priceVersion: CURRENT_PRICE_VERSION, ...row }),
+    );
+  } catch {
+    (deps.log ?? ((e, f) => console.warn(JSON.stringify({ e, ...f }))))("assistant", { anomalie: "compteur non enregistré", task: run.task.name, provider: row.provider });
+  }
 }
 
 export type MeteredLlmResult = LlmResult | { ok: false; reason: "BUDGET" };

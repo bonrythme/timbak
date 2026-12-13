@@ -69,10 +69,12 @@ describe("module Mistral", () => {
 
   it("checkMistralModel : vrai si le modèle est servi par l'adresse européenne", async () => {
     const f = fakeFetch(() => new Response(JSON.stringify({ data: [{ id: "mistral-small-2603", aliases: ["mistral-small-latest"] }] }), { status: 200 }));
-    expect(await checkMistralModel({ apiKey: "k", model: "mistral-small-latest", fetchFn: f.fn })).toBe(true);
-    expect(await checkMistralModel({ apiKey: "k", model: "mistral-small-2603", fetchFn: f.fn })).toBe(true);
-    expect(await checkMistralModel({ apiKey: "k", model: "autre", fetchFn: f.fn })).toBe(false);
+    expect(await checkMistralModel({ apiKey: "k", model: "mistral-small-latest", fetchFn: f.fn })).toBe("OK");
+    expect(await checkMistralModel({ apiKey: "k", model: "mistral-small-2603", fetchFn: f.fn })).toBe("OK");
+    expect(await checkMistralModel({ apiKey: "k", model: "autre", fetchFn: f.fn })).toBe("ABSENT");
     expect(f.calls[0]!.url).toBe("https://api.eu.mistral.ai/v1/models");
-    expect(await checkMistralModel({ apiKey: "k", model: "m", fetchFn: fakeFetch(() => errorResponse(401)).fn })).toBe(false);
+    expect(await checkMistralModel({ apiKey: "k", model: "m", fetchFn: fakeFetch(() => errorResponse(401)).fn })).toBe("ABSENT");
+    for (const status of [429, 500, 503]) expect(await checkMistralModel({ apiKey: "k", model: "m", fetchFn: fakeFetch(() => errorResponse(status)).fn })).toBe("INJOIGNABLE");
+    expect(await checkMistralModel({ apiKey: "k", model: "m", fetchFn: fakeFetch(() => { throw new TypeError("fetch failed"); }).fn })).toBe("INJOIGNABLE");
   });
 });

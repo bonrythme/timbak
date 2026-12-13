@@ -28,8 +28,8 @@ export function createGladiaTranscriber(o: {
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = o.now ?? Date.now;
   const headers = { "x-gladia-key": o.apiKey, accept: "application/json" };
-  const call = (path: string, init: RequestInit = {}) =>
-    fetchFn(`${GLADIA_BASE_URL}${path}`, { ...init, headers: { ...headers, ...(init.headers as Record<string, string> | undefined) }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  const call = (path: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS) =>
+    fetchFn(`${GLADIA_BASE_URL}${path}`, { ...init, headers: { ...headers, ...(init.headers as Record<string, string> | undefined) }, signal: AbortSignal.timeout(Math.max(1, timeoutMs)) });
   const failure = (status: number): "REFUS" | "INDISPONIBLE" => (status >= 400 && status < 500 && status !== 408 && status !== 429 ? "REFUS" : "INDISPONIBLE");
 
   async function upload(req: { audio: Uint8Array; mimeType: string }): Promise<{ audioUrl: string } | { reason: "REFUS" | "INDISPONIBLE" }> {
@@ -66,11 +66,16 @@ export function createGladiaTranscriber(o: {
       await sleep(POLL_EVERY_MS);
       let body: { status?: unknown; result?: { metadata?: { billing_time?: unknown }; transcription?: { full_transcript?: unknown } } };
       try {
-        const res = await call(`/v2/pre-recorded/${id}`);
-        if (res.status !== 200) return { ok: false, reason: failure(res.status) };
+        // Jamais au-delà du délai total, même si une requête traîne.
+        const res = await call(`/v2/pre-recorded/${id}`, {}, Math.min(REQUEST_TIMEOUT_MS, deadline - now()));
+        if (res.status !== 200) {
+          // Refus net (clé, tâche inconnue) : on s'arrête. Micro-coupure ou surcharge : on réessaie jusqu'au délai.
+          if (failure(res.status) === "REFUS") return { ok: false, reason: "REFUS" };
+          continue;
+        }
         body = (await res.json()) as typeof body;
       } catch {
-        return { ok: false, reason: "INDISPONIBLE" };
+        continue;
       }
       const billed = body.result?.metadata?.billing_time;
       const audioSeconds = Math.ceil(typeof billed === "number" && billed > 0 ? billed : announced);

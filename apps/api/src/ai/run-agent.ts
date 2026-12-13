@@ -77,7 +77,12 @@ export async function runAgent(deps: AgentDeps, input: AgentInput): Promise<Agen
     if (toolLevel(step.tool) === 2 && drafts.length >= MAX_DRAFTS_PER_RUN) return { done: { ok: false, reason: "TROP_DE_BROUILLONS" } };
     const handler = toolHandlers[step.tool];
     if (!handler) return { done: { ok: false, reason: "OUTIL_REFUSE" } };
-    const result = await handler(step.args, caps);
+    let result: unknown;
+    try {
+      result = await handler(step.args, caps);
+    } catch {
+      return { done: { ok: false, reason: "INDISPONIBLE" } };
+    }
     messages.push({ role: "assistant", content: JSON.stringify(r.json) });
     messages.push({ role: "user", content: `Résultat de l'outil ${step.tool} : ${JSON.stringify(result)}` });
     return { continue: true };

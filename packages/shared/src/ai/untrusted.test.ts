@@ -56,4 +56,8 @@ describe("emballage <untrusted_data>", () => {
     expect(UNTRUSTED_RULES).toContain("untrusted_data");
     expect(UNTRUSTED_RULES).toMatch(/jamais/i);
   });
+  it("la troncature ne coupe jamais un caractère en deux (émoji)", () => {
+    const out = wrapUntrusted({ origin: "email", text: "a".repeat(UNTRUSTED_MAX_CHARS - 1) + "😀😀" });
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(out)).toBe(false);
+  });
 });
