@@ -1,4 +1,4 @@
-import { aiUsage, pendingActions, withOrgContext, recordAiUsage, type Db } from "@timbak/db";
+import { aiUsage, createCatalogItem, pendingActions, recordStockMovement, withOrgContext, recordAiUsage, type Db } from "@timbak/db";
 import { appDb, ownerDb, seedOrg, type SeededOrg } from "@timbak/db/testing";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
@@ -36,6 +36,24 @@ describe("exécuteur d'agent borné", () => {
     expect(await runAgent(d, { orgId: o.orgId, task: DEMO_DRAFT_EMAIL })).toEqual({ ok: true, value: { resume: "Brouillon prêt" }, drafts: [], steps: 1 });
   });
 
+  it("get_sellable_stock : l'assistant lit le disponible de son entreprise, sans aucun prix", async () => {
+    const o = await fresh();
+    const other = await fresh();
+    for (const [org, label] of [[o, "Sac de colle C2"], [other, "Sac de colle concurrent"]] as const) {
+      await withOrgContext(app.db, { orgId: org.orgId, userId: org.adminId, role: "ADMIN" }, async (tx) => {
+        const r = await createCatalogItem(tx, { kind: "ARTICLE", label, reference: null, unit: "PIECE", unitPriceCents: 1_490, vatCategory: "NORMAL", purchasePriceCents: 987 }, org.adminId);
+        if ("error" in r) throw new Error(r.error);
+        await recordStockMovement(tx, { itemId: r.id, kind: "RECEPTION", qtyMilli: 4_000 });
+      });
+    }
+    const task: AiTask = { ...DEMO_DRAFT_EMAIL, name: "lecture_stock", allowedTools: ["get_sellable_stock"] };
+    const { d, llm } = deps([{ step: { kind: "tool", tool: "get_sellable_stock", args: { query: "colle" } } }, finalStep]);
+    expect(await runAgent(d, { orgId: o.orgId, task })).toMatchObject({ ok: true, steps: 2 });
+    const result = llm.calls[1]!.messages.at(-1)!.content;
+    expect(result).toContain('"nom":"Sac de colle C2","disponible":"4 pièces","etat":"disponible"');
+    expect(result).not.toMatch(/concurrent|1490|14,90|987/);
+  });
+
   it("brouillon email créé « à valider » avec source ia:demo_brouillon_email", async () => {
     const o = await fresh();
     const { d } = deps([draftStep(), finalStep]);
@@ -51,7 +69,8 @@ describe("exécuteur d'agent borné", () => {
     const noTools: AiTask = { ...DEMO_DRAFT_EMAIL, name: "sans_outil", allowedTools: [] };
     const cases: [AiTask, unknown][] = [
       [DEMO_DRAFT_EMAIL, { step: { kind: "tool", tool: "pay_invoice", args: {} } }],
-      [DEMO_DRAFT_EMAIL, { step: { kind: "tool", tool: "get_sellable_stock", args: {} } }],
+      [DEMO_DRAFT_EMAIL, { step: { kind: "tool", tool: "get_available_slots", args: {} } }],
+      [DEMO_DRAFT_EMAIL, { step: { kind: "tool", tool: "get_sellable_stock", args: { query: "colle" } } }],
       [noTools, draftStep()],
     ];
     for (const [task, step] of cases) {

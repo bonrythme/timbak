@@ -42,8 +42,8 @@ describe("registre des outils (CLAUDE.md §6)", () => {
     for (const t of AI_TOOLS) expect(Object.isFrozen(t)).toBe(true);
   });
 
-  it("seul create_draft_email est branché ; les autres indiquent leur tranche", () => {
-    expect(connectedTools()).toEqual(["create_draft_email"]);
+  it("branchés : get_sellable_stock (T2.1) et create_draft_email ; les autres indiquent leur tranche", () => {
+    expect(connectedTools()).toEqual(["get_sellable_stock", "create_draft_email"]);
     for (const t of AI_TOOLS.filter((x) => x.status === "PREVU")) expect(t.plannedIn).toMatch(/^T\d\.\d$/);
   });
 });
@@ -57,7 +57,17 @@ describe("schéma d'étape envoyé à l'assistant", () => {
   });
 
   it("refuse de construire un schéma avec un outil non branché", () => {
-    expect(() => buildStepSchema(["get_sellable_stock"], finalSchema)).toThrow();
+    expect(() => buildStepSchema(["get_available_slots"], finalSchema)).toThrow();
+  });
+});
+
+describe("get_sellable_stock", () => {
+  it("arguments : une recherche de 1 à 80 caractères, rien d'autre", () => {
+    const allowed: ToolName[] = ["get_sellable_stock"];
+    expect(parseStep({ step: { kind: "tool", tool: "get_sellable_stock", args: { query: "colle" } } }, allowed, finalZod)).toEqual({ kind: "tool", tool: "get_sellable_stock", args: { query: "colle" } });
+    expect(parseStep({ step: { kind: "tool", tool: "get_sellable_stock", args: {} } }, allowed, finalZod).kind).toBe("invalide");
+    expect(parseStep({ step: { kind: "tool", tool: "get_sellable_stock", args: { query: "x".repeat(81) } } }, allowed, finalZod).kind).toBe("invalide");
+    expect(parseStep({ step: { kind: "tool", tool: "get_sellable_stock", args: { query: "colle", prix: true } } }, allowed, finalZod).kind).toBe("invalide");
   });
 });
 
@@ -69,7 +79,7 @@ describe("lecture d'une étape", () => {
   });
   it("refuse un outil hors liste, un outil prévu, des arguments invalides, une clé en trop", () => {
     expect(parseStep({ step: { kind: "tool", tool: "pay_invoice", args: {} } }, allowed, finalZod).kind).toBe("invalide");
-    expect(parseStep({ step: { kind: "tool", tool: "get_sellable_stock", args: {} } }, ["get_sellable_stock" as ToolName], finalZod).kind).toBe("invalide");
+    expect(parseStep({ step: { kind: "tool", tool: "get_available_slots", args: {} } }, ["get_available_slots" as ToolName], finalZod).kind).toBe("invalide");
     expect(parseStep({ step: { kind: "tool", tool: "create_draft_email", args: { ...email, to: "pas-une-adresse" } } }, allowed, finalZod).kind).toBe("invalide");
     expect(parseStep({ step: { kind: "tool", tool: "create_draft_email", args: { ...email, bcc: "x@y.fr" } } }, allowed, finalZod).kind).toBe("invalide");
     expect(parseStep({ step: { kind: "final", final: { resume: "ok", extra: 1 } } }, allowed, finalZod).kind).toBe("invalide");

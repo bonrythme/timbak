@@ -4,11 +4,14 @@ export interface Scheduled {
   id: string;
   /** Heure locale (ms) de fin du délai d'annulation, à partir de la réponse du serveur. */
   deadline: number;
+  /** Texte du bandeau (« Envoi programmé » par défaut). */
+  label?: string;
 }
 
 /**
  * Bandeau [Annuler] (CLAUDE.md §7, charte : « Action programmée • [Annuler (5s)] »), fixé en bas d'écran,
- * un par envoi en attente. Le délai réel est tenu par le serveur ; ce compte à rebours n'est qu'un affichage.
+ * un par envoi en attente. Pour un envoi, le délai réel est tenu par le serveur ; pour une saisie de stock (T2.1),
+ * c'est l'écran qui attend la fin du délai avant d'enregistrer.
  */
 export function BandeauAnnuler(props: { scheduled: Scheduled[]; message: { text: string; tone: "ok" | "info" } | null; onCancel: (id: string) => void; onElapsed: (id: string) => void }) {
   const [now, setNow] = useState(() => Date.now());
@@ -33,7 +36,7 @@ export function BandeauAnnuler(props: { scheduled: Scheduled[]; message: { text:
             role="status"
             className="flex w-full max-w-md items-center justify-between gap-4 rounded-[16px] border border-status-pending/40 bg-chrome-surface px-4 py-2 shadow-lg"
           >
-            <p className="text-base text-text-primary">Envoi programmé</p>
+            <p className="text-base text-text-primary">{s.label ?? "Envoi programmé"}</p>
             <button
               type="button"
               onClick={() => props.onCancel(s.id)}

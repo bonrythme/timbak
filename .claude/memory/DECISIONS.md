@@ -217,3 +217,18 @@
   - **À confirmer au premier essai réel** : réaction de l'API à des pages inexistantes (PDF d'une page). En attendant, si la demande `pages: [0,1,2]` est refusée (400/422), un seul nouvel essai avec la page 0. Nom et adresse du client ne sont écartés que par la consigne au modèle (le code écarte emails et longs numéros).
 - **Raison :** fiche produit §2.4 (« ou import de 2 anciennes factures/devis PDF ») avec la règle de Nicolas « l'IA propose uniquement, le dirigeant valide avant enregistrement ». Conception : `docs/superpowers/specs/2026-12-13-import-factures-memoire-design.md`.
 - **Reporté (accord de Nicolas) :** écran « Ma façon de travailler » dans les réglages pour revoir la Mémoire après l'inscription, avec le même import.
+
+### ADR-025 : Catalogue unique et stock vendable tenu par un historique en ajout seulement (T2.1)
+- **Date :** 2026-12-13
+- **Décision :**
+  - **Un seul catalogue** (`catalog_items`) pour les articles comptés en stock et les prestations sans stock (choix de Nicolas). Fiche : nom (unique sans casse parmi les fiches actives), référence facultative, unité (`PIECE`, `HEURE`, `JOUR`, `M2`, `M3`, `METRE`, `KG`, `LITRE`, `FORFAIT`), prix de vente HT et prix d'achat facultatif en centimes, **catégorie** de TVA (le taux n'est jamais stocké : il est relu dans `tax_rates` au moment du devis). Jamais supprimée : archivée, réactivable. Type et unité figés dès qu'un mouvement existe (déclencheur).
+  - **Quantités en millièmes d'unité, entiers** (1,5 m² = 1 500) ; pièce et forfait : nombres entiers seulement.
+  - **Historique `stock_movements` en ajout seulement** (déclencheur actif même en réplication) : réception, recompte, réservation, libération, sortie réservée, sortie directe. Signes contrôlés par la base, même table que `deltaSignsValid` de `@timbak/shared`. La règle de chaque mouvement (dont l'écart d'un recompte) est calculée par `movementDeltas` dans `@timbak/shared`, sur le solde lu sous verrou de la fiche (`SELECT … FOR UPDATE`).
+  - **Soldes `stock_levels`** écrits uniquement par un déclencheur d'ajout appartenant au rôle sans connexion `timbak_stock` (non exempté de RLS) ; l'API n'a que la lecture. Réservé jamais négatif (contrôle). Stock physique négatif permis (« Stock à vérifier ») : une erreur de comptage ne bloque jamais une facture.
+  - **Stock vendable = en stock − réservé** (`sellable`). **Réserver au-delà du stock est permis** et affiché en ambre « À commander : N » (choix de Nicolas) ; une libération ou une sortie réservée supérieure au réservé est toujours refusée.
+  - **Accès :** RLS forcée sur les 3 tables, bonne entreprise **et** rôle `ADMIN` ou `SYSTEM`. Le salarié n'a aucun accès en T2.1 (403 sur les routes, 0 ligne en base) ; un schéma de sortie sans prix viendra avec le Mode Terrain.
+  - **Réservation et sortie** prêtes côté serveur (`reserveStock`, `releaseStock`, `issueStock`), sans route : T2.2 et T2.3 les brancheront.
+  - **Assistant :** `get_sellable_stock` (niveau 1) branché, lecture seule, sans aucun prix ; aucune tâche ne l'autorise encore. Matrice inchangée.
+  - **Écrans :** « Mon catalogue » depuis l'accueil ; réception et recompte passent par le bandeau [Annuler] de 5 s (délai tenu par l'écran : rien n'est enregistré avant) ; catalogue vide → « Reprendre mes prestations » de la Mémoire, recopie sans IA, au clic.
+  - **Aucune dépendance, aucun service externe.** Migration `0009_catalog.sql`.
+- **Raison :** fiche produit §3.B (stock vendable, feu orange) et CLAUDE.md §4 ; une trace complète de chaque chiffre de stock, sans calcul hors de `packages/shared`. Conception : `docs/superpowers/specs/2026-12-13-T2.1-catalogue-stock-design.md`, validée par Nicolas le 2026-12-13.

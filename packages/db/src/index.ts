@@ -13,3 +13,20 @@ export {
 } from "./auth-store.js";
 export * from "./pending-actions.js";
 export { countActiveFieldUsers, listAiUsageSince, recordAiUsage, type AiUsageInput, type AiUsageRow } from "./ai-usage.js";
+export {
+  createCatalogItem,
+  getCatalogItem,
+  issueStock,
+  listCatalog,
+  listStockMovements,
+  recordStockMovement,
+  releaseStock,
+  reserveStock,
+  searchStockArticles,
+  setCatalogItemArchived,
+  updateCatalogItem,
+  type CatalogRow,
+  type RecordMovementError,
+  type StockMovementRow,
+  type StockSource,
+} from "./catalog.js";

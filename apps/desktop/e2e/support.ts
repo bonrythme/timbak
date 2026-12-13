@@ -169,3 +169,17 @@ export function seedAiSpend(adminEmail: string, centimes: number): void {
   const args = ["--filter", "@timbak/api", "--silent", "dev:ia", "--", "--email", adminEmail, "--spend", String(centimes)];
   execFileSync("pnpm", args, { encoding: "utf8", env: { ...process.env, DATABASE_URL: process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak" } });
 }
+
+/** Réserve une quantité d'un article (comme le fera un devis signé en T2.2), par la base de développement. */
+export function seedReservation(adminEmail: string, itemLabel: string, qtyMilli: number): void {
+  const url = process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak";
+  const e = adminEmail.replace(/'/g, "''");
+  const l = itemLabel.replace(/'/g, "''");
+  const script = `BEGIN;
+SELECT set_config('app.org_id', (SELECT organization_id::text FROM users WHERE email = '${e}'), true);
+INSERT INTO stock_movements (organization_id, item_id, kind, physical_delta_milli, reserved_delta_milli)
+  SELECT organization_id, id, 'RESERVATION', 0, ${Math.trunc(qtyMilli)} FROM catalog_items
+  WHERE label = '${l}' AND organization_id = (SELECT organization_id FROM users WHERE email = '${e}');
+COMMIT;`;
+  execFileSync("psql", [url, "-v", "ON_ERROR_STOP=1", "-q", "-c", script], { encoding: "utf8" });
+}
