@@ -5,6 +5,12 @@ import { ownerDb } from "./test-helpers.js";
 const owner = ownerDb();
 afterAll(() => owner.close());
 
+/**
+ * Tables de référence communes à toutes les entreprises (ADR-020) : pas d'`organization_id`,
+ * mais l'API n'y a QUE le droit de lecture. Toute autre table reste soumise à la règle complète.
+ */
+const REFERENCE_TABLES = ["tax_rates"];
+
 /** Garde-fou pour toute table présente et future (CLAUDE.md §3 règle 1). */
 describe("garde-fou RLS", () => {
   it("toute table métier a la RLS activée, forcée, et au moins une politique", async () => {
@@ -31,7 +37,7 @@ describe("garde-fou RLS", () => {
               where col.table_schema = 'public' and col.table_name = c.relname and col.column_name = 'organization_id') as nullable
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind = 'r' and c.relname <> 'organizations'`);
-    for (const r of rows) expect({ table: r.table, nullable: r.nullable }).toEqual({ table: r.table, nullable: "NO" });
+    for (const r of rows.filter((x) => !REFERENCE_TABLES.includes(x.table))) expect({ table: r.table, nullable: r.nullable }).toEqual({ table: r.table, nullable: "NO" });
   });
 
   it("le rôle de l'API n'est ni administrateur ni exempté de RLS", async () => {
@@ -46,7 +52,7 @@ describe("garde-fou RLS", () => {
       select tablename as table, policyname as policy, qual, with_check as check
       from pg_policies where schemaname = 'public' and 'timbak_app' = any(roles)`);
     expect(rows.length).toBeGreaterThanOrEqual(5);
-    for (const r of rows) {
+    for (const r of rows.filter((x) => !REFERENCE_TABLES.includes(x.table))) {
       expect({ policy: `${r.table}.${r.policy}`, qual: r.qual?.includes("app.org_id"), check: r.check?.includes("app.org_id") }).toEqual({
         policy: `${r.table}.${r.policy}`,
         qual: true,
@@ -58,6 +64,28 @@ describe("garde-fou RLS", () => {
       sql`select count(*)::int as n from pg_policies where schemaname = 'public' and 'public' = any(roles)`,
     );
     expect(open[0]?.n).toBe(0);
+  });
+
+  it("seules organizations et les tables de référence n'ont pas d'organization_id", async () => {
+    const rows = await owner.db.execute<{ table: string }>(sql`
+      select c.relname as table from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind = 'r'
+        and not exists (select 1 from information_schema.columns col
+                        where col.table_schema = 'public' and col.table_name = c.relname and col.column_name = 'organization_id')`);
+    expect(rows.map((r) => r.table).sort()).toEqual(["organizations", ...REFERENCE_TABLES].sort());
+  });
+
+  it("sur les tables de référence, l'API a seulement le droit de lecture", async () => {
+    for (const table of REFERENCE_TABLES) {
+      const grants = await owner.db.execute<{ privilege: string }>(sql`
+        select privilege_type as privilege from information_schema.role_table_grants
+        where table_schema = 'public' and table_name = ${table} and grantee = 'timbak_app'`);
+      expect({ table, privileges: grants.map((g) => g.privilege).sort() }).toEqual({ table, privileges: ["SELECT"] });
+      const policies = await owner.db.execute<{ cmd: string }>(sql`
+        select cmd from pg_policies where schemaname = 'public' and tablename = ${table} and 'timbak_app' = any(roles)`);
+      expect(policies.length).toBeGreaterThan(0);
+      expect({ table, cmds: [...new Set(policies.map((p) => p.cmd))] }).toEqual({ table, cmds: ["SELECT"] });
+    }
   });
 
   it("le rôle de l'API n'hérite d'aucun autre rôle", async () => {
