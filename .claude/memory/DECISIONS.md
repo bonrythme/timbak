@@ -1,0 +1,134 @@
+# DECISIONS.md — Journal des Décisions d'Architecture (ADR)
+
+> **Règle pour Claude :** Ce fichier consigne les décisions tranchées et non négociables du projet TIMBAK. Ne jamais proposer de refactorer ou de remplacer un choix listé ici sans demande explicite du fondateur.
+
+---
+
+## 1. Architecture & Stack Technique
+
+### ADR-001 : Réécriture en Monorepo 100 % TypeScript Strict
+- **Date :** 2026-12-12
+- **Décision :** Monorepo `pnpm workspaces` (`apps/desktop`, `apps/mobile`, `apps/api`, `packages/shared`, `packages/db`) en TypeScript strict. Tous les schémas **Zod** et DTOs partagés vivent dans `packages/shared`.
+- **Raison :** Maximiser la fiabilité de la génération de code par Claude via le typage statique de bout en bout.
+
+### ADR-002 : Applications Hybrides (Tauri v2 + Capacitor)
+- **Date :** 2026-12-12
+- **Décision :** Desktop via **Tauri v2** (installeur léger, auto-updater, **zéro logique métier en Rust**) et Mobile « Mode Terrain » via **Capacitor**. Interface 100 % partagée en React + Tailwind CSS + shadcn/ui. Stockage hors-ligne en **SQLite local** (plugins officiels).
+- **Raison :** Évite de maintenir deux bases UI (contrairement à Expo/React Native) tout en offrant une installation simple pour des néophytes.
+
+### ADR-003 : Backend & Infrastructure VPS Europe
+- **Date :** 2026-12-12
+- **Décision :** **Node.js 22 LTS** + **Fastify** + **Zod** + **BullMQ (Redis)** + **PostgreSQL 16** (Drizzle ORM), hébergés sur VPS Europe (Hetzner ou Scaleway) orchestré via **Coolify**.
+- **Raison :** Coût fixe maîtrisé (~40–80 €/mois pour 460 clients TPE), souveraineté des données UE et contrôle total sur PostgreSQL.
+
+### ADR-004 : Liste fermée des sous-traitants (Souveraineté UE)
+- **Date :** 2026-12-12
+- **Décision :**
+  - **Données métier (UE uniquement) :** Mistral AI (LLM & Vision/OCR), Gladia (STT voix), Brevo (emails), SuperPDP (Factur-X / PA), Bridge (agrégation bancaire DSP2 en V2).
+  - **Abonnement SaaS dirigeant (US, zéro donnée client final) :** Stripe Billing.
+- **Raison :** Garantir la conformité RGPD sur les vocaux salariés, photos clients et pièces comptables.
+
+---
+
+## 2. Fiscalité, Facturation & Hors-ligne
+
+### ADR-005 : Périmètre Fiscal V1 & Table `tax_rates` Versionnée
+- **Date :** 2026-12-12
+- **Décision :**
+  - **Micro-entreprises :** URSSAF sur CA, livre des recettes, suivi des seuils TVA.
+  - **TPE (1 à 10 salariés) :** Facturation, stock, planning, **dossiers administratifs**, **signature dirigeant**, remontées terrain. *Hors périmètre V1 : paie, DSN, bilan.*
+  - **Taux fiscaux :** Jamais déduits de l'API INSEE (qui ne fournit que l'identité et le code NAF). Stockés en **points de base entiers** (`850` = 8,50 %, `2000` = 20,00 %) dans `tax_rates`, versionnés par `territory` (`FR_METRO`, `REUNION`, `GUADELOUPE`, `MARTINIQUE`, `GUYANE`, `MAYOTTE`), `activity_type` et `effective_from`, et confirmés par le dirigeant à l'onboarding.
+
+### ADR-006 : Arrondi de la TVA (Norme EN 16931 / Factur-X)
+- **Date :** 2026-12-12
+- **Décision :** Tous les montants sont stockés en **centimes entiers** (`integer`). La TVA est calculée et arrondie **sur la somme des montants HT par taux de TVA** (règle du demi-entier supérieur, *round half up*), et non ligne par ligne.
+- **Raison :** Conformité stricte BOFiP et EN 16931 / Factur-X (évite les rejets de 1–2 centimes par les Plateformes Agréées).
+
+### ADR-007 : Immutabilité des Factures & Numérotation Serveur Uniquement
+- **Date :** 2026-12-12
+- **Décision :**
+  - Trigger PostgreSQL interdisant `UPDATE` et `DELETE` sur toute facture `ISSUED` (correction par **avoir** uniquement) + `audit_logs` en *append-only*.
+  - Hors-ligne, l'application crée uniquement des brouillons locaux (`local_draft_id`). Le numéro séquentiel sans trou est attribué **exclusivement par le serveur** via `SELECT ... FOR UPDATE` à l'émission.
+
+### ADR-008 : Stratégie Hybride de Résolution des Conflits Hors-ligne
+- **Date :** 2026-12-12
+- **Décision :**
+  1. **Remontées terrain (photos, vocaux, notes de mission) :** *Append-only* avec UUID généré côté client (zéro conflit possible).
+  2. **Brouillons (devis, factures non émises, fiches clients) :** *Last-Write-Wins (LWW)* basé sur `updated_at`.
+  3. **Factures émises & numérotation :** Serveur uniquement (en ligne).
+- **Raison :** Évite la complexité d'un moteur CRDT tout en garantissant l'intégrité des remontées multi-salariés.
+
+---
+
+## 3. Sécurité, Cœur IA & Coûts
+
+### ADR-009 : Isolation Multi-Tenant & RBAC Côté Serveur
+- **Date :** 2026-12-12
+- **Décision :** **PostgreSQL Row Level Security (RLS)** activé sur toutes les tables métier via `organization_id` + couche d'accès `withOrgContext(orgId)` + test d'intégration d'isolation obligatoire par module. Pour le rôle `FIELD` (salarié terrain), filtrage serveur strict via `FieldMissionDTO` (aucun champ financier ni signature dirigeant sérialisés).
+
+### ADR-010 : Cœur IA Borné, Anti-Prompt Injection & Délai d'Annulation (5 s)
+- **Date :** 2026-12-12
+- **Décision :**
+  - Tout contenu externe (email, PDF, vocal, photo) est encapsulé dans `<untrusted_data>` comme donnée pure.
+  - Aucune action externe directe : passage obligatoire par `pending_actions` (`PENDING_APPROVAL`). En V1 : **1 clic d'approbation par envoi** (pas de série automatique).
+  - `POST /actions/:id/approve` planifie un job BullMQ avec `delay: 5000` ; `POST /actions/:id/cancel` annule le job avant exécution réelle (bandeau `[Annuler]` de 5 s).
+
+### ADR-011 : Plafond Mensuel IA par Organisation (en Euros)
+- **Date :** 2026-12-12
+- **Décision :** Suivi d'un budget mensuel estimé en **centimes d'euros** (unifiant LLM, Vision et STT Gladia) en plus de `max_steps: 4` par exécution :
+  - **Micro-entreprise (solo) :** `300` centimes (3,00 € HT / mois) de coût API brut.
+  - **TPE avec équipe :** `300 + (100 * nombre_salariés_actifs)` centimes / mois.
+  - **Dégradation douce :** Alerte admin à 80 % ; à 100 %, désactivation des briefings proactifs auto **sans jamais bloquer** la facturation, le planning ou les remontées terrain.
+
+---
+
+## 4. Exploitation, Sauvegardes, Produit & RGPD
+
+### ADR-012 : Sauvegardes PostgreSQL & Tests de Restauration
+- **Date :** 2026-12-12
+- **Décision :**
+  - `pg_dump` quotidien chiffré vers stockage S3 UE (rétention 30 jours).
+  - **Test mensuel automatisé (le 1er du mois) :** restauration dans un conteneur PostgreSQL éphémère, vérification du comptage des tables critiques (`invoices`, `organizations`, `audit_logs`), destruction du conteneur et alerte OK/KO.
+  - **Test manuel trimestriel :** restauration complète sur staging selon `docs/ops-backup.md`.
+
+### ADR-013 : Conservation des Médias & Procédure d'Effacement RGPD
+- **Date :** 2026-12-12
+- **Décision :**
+  - **Factures, avoirs, livre des recettes :** conservés **10 ans** (Code de commerce, art. L123-22). Intouchables face à une demande d'effacement (RGPD art. 17.3.b).
+  - **Vocaux bruts des salariés (audio) :** supprimés automatiquement de S3 **90 jours** après transcription (seule la transcription texte structurée est conservée).
+  - **Photos preuves & dossiers administratifs :** supprimés automatiquement **3 ans** après clôture de la mission (après notification au dirigeant).
+  - **Demande d'effacement RGPD (client) :** anonymisation des colonnes CRM dans `clients` (`Client anonymisé #ID`, suppression email/téléphone/notes) sans altérer les pièces comptables archivées.
+
+### ADR-014 : Module Générique « Dossiers administratifs » (Zéro Biais Métier)
+- **Date :** 2026-12-12
+- **Décision :** Le module de collecte de pièces clients s'appelle **« Dossiers administratifs »** (et jamais « Dossiers primes »). Il repose sur un moteur générique de checklists dynamiques adaptées à la prestation (contrats signés, cahiers des charges, pièces d'identité/justificatifs, attestations, déclarations ou dossiers d'aides), un lien de dépôt sécurisé sans compte, un contrôle qualité Mistral Vision et un export ZIP normé.
+- **Raison :** Éviter tout biais sectoriel et couvrir l'ensemble des démarches administratives courantes des indépendants, artisans et TPE.
+
+### ADR-015 : Réglages Obligatoires des Sous-traitants UE (Zéro Entraînement)
+- **Date :** 2026-12-12
+- **Décision :** Tout sous-traitant de données métier (Mistral AI, Gladia, Brevo, SuperPDP) doit être configuré avec :
+  1. Hébergement et traitement **strictement en Union Européenne** (endpoints UE).
+  2. **Opt-out explicite** de l'entraînement des modèles IA sur les données clients (Mistral AI & Gladia).
+  3. **Un seul module isolé** par fournisseur dans `apps/api/src/providers/` avec réponses simulées (*mocks*) dans Vitest.
+- **Raison :** Conformité RGPD stricte et découplage technique total vis-à-vis des fournisseurs.
+
+### ADR-016 : Signature du Dirigeant & Tampon d'Entreprise (Zéro Fournisseur Tiers)
+- **Date :** 2026-12-12
+- **Décision :**
+  - **Capture unique :** le dirigeant (`ADMIN`) enregistre sa signature manuscrite (au doigt sur Mobile, à la souris/trackpad sur Desktop, ou par photo sur feuille blanche avec nettoyage du fond). TIMBAK génère en parallèle un **tampon d'entreprise** automatique (raison sociale, adresse, SIRET).
+  - **Double usage :** apposition automatique en 1 clic sur les PDF générés par TIMBAK (devis, bons de commande, contrats, attestations) et pose libre par clic sur tout **PDF externe importé** (contrats fournisseurs, formulaires administratifs, conventions).
+  - **Sécurité & Niveau 3 :** accès strictement réservé au rôle `ADMIN` (isolé par RLS, jamais exposé à `FIELD`). **Interdit à l'IA** : seul le clic explicite du dirigeant déclenche l'incrustation.
+  - **Valeur probante & coût nul :** incrustation PDF par code TypeScript déterministe côté serveur (0 € de coût API, aucun sous-traitant tiers), avec trace dans `audit_logs` (*append-only*) consignant l'utilisateur, l'horodatage exact et l'empreinte `SHA-256` du PDF signé (signature électronique simple, Code civil art. 1367).
+- **Raison :** Supprimer la boucle « imprimer → signer → scanner → renvoyer » sans alourdir la stack ni les coûts variables.
+
+### ADR-017 : Module « Analyse d'activité & Rentabilité » (Pilotage de Gestion V1)
+- **Date :** 2026-12-13
+- **Décision :**
+  - **Positionnement :** Pilotage analytique de gestion (rentabilité par client et par type de mission, répartition des frais saisis, taux de transformation des devis, évolution mensuelle). Jamais présenté comme un bilan comptable officiel ni un conseil fiscal réglementé.
+  - **Calculs 100 % déterministes :** Tous les indicateurs sont calculés en centimes entiers dans `packages/shared/src/analytics/` (testés sous Vitest). Mistral AI n'effectue aucun calcul : il reçoit uniquement les résultats agrégés + le contexte dynamique de l'organisation (`legal_form`, `naf_code`, `has_accountant`) pour produire au maximum 3 constats calmes en sortie structurée Zod.
+  - **Sécurité & Export :** Réservé exclusivement au rôle `ADMIN` (isolé par RLS). Export PDF/CSV prêt à transmettre à l'expert-comptable si `has_accountant = true`.
+- **Raison :** Offrir au dirigeant une lecture immédiate de sa rentabilité sans jargon comptable, tout en respectant la frontière légale de l'expertise comptable et la règle « zéro calcul IA ».
+### ADR-018 : Écrans partagés dans un paquet dédié `packages/ui`
+- **Date :** 2026-12-13
+- **Décision :** Les écrans React communs au Desktop et au Mobile vivent dans un 6e paquet du monorepo, `packages/ui` (`@timbak/ui`). `apps/desktop` (Tauri v2) et `apps/mobile` (Capacitor) ne sont que des emballages qui affichent ces écrans. Complète ADR-001 (liste des paquets) et ADR-002 (interface 100 % partagée). La feuille de styles reste dans `packages/shared/styles/timbak.css`, comme le prévoit la charte graphique.
+- **Raison :** Aucune application ne dépend de l'autre et chaque écran n'existe qu'à un seul endroit. Choix validé par Nicolas le 2026-12-13.
