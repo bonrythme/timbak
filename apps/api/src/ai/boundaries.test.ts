@@ -38,3 +38,16 @@ describe("frontières des fournisseurs de l'assistant", () => {
     }
   });
 });
+
+/** Signature et tampon du dirigeant : niveau 3, hors de portée de l'assistant (CLAUDE.md §6, ADR-016, ADR-026). */
+describe("signature des devis hors de portée de l'assistant", () => {
+  it("aucun fichier de l'assistant ne connaît la signature, le PDF ou les fonctions de devis", () => {
+    for (const f of all.filter((x) => x.path.startsWith("apps/api/src/ai/") || x.path.startsWith("packages/shared/src/ai/"))) {
+      expect({ file: f.path, bad: /signQuote|leaderSignatures|leader_signatures|buildQuotePdf|acceptQuote|quote-pdf/.test(f.text) }).toEqual({ file: f.path, bad: false });
+    }
+  });
+  it("seul routes/quotes.ts appelle signQuote, et seul pdf/quote-pdf.ts importe la bibliothèque PDF", () => {
+    expect(all.filter((f) => /\bsignQuote\(/.test(f.text) && !f.path.startsWith("packages/db/")).map((f) => f.path)).toEqual(["apps/api/src/routes/quotes.ts"]);
+    expect(all.filter((f) => /from\s+["']@cantoo\/pdf-lib["']/.test(f.text)).map((f) => f.path)).toEqual(["apps/api/src/pdf/quote-pdf.ts"]);
+  });
+});

@@ -247,10 +247,12 @@ export async function saveDraft(tx: Tx, id: string, input: QuoteDraftInput): Pro
   return "OK";
 }
 
-export async function deleteDraft(tx: Tx, id: string): Promise<"OK" | "INTROUVABLE" | "PAS_UN_BROUILLON"> {
+/** Abandon d'un brouillon. Un brouillon qui corrige un devis signé ne s'abandonne pas : l'ancien reste « Remplacé ». */
+export async function deleteDraft(tx: Tx, id: string): Promise<"OK" | "INTROUVABLE" | "PAS_UN_BROUILLON" | "CORRECTION"> {
   const [q] = await tx.select({ status: quotes.status }).from(quotes).where(eq(quotes.id, id)).for("update");
   if (!q) return "INTROUVABLE";
   if (q.status !== "BROUILLON") return "PAS_UN_BROUILLON";
+  if ((await tx.select({ id: quotes.id }).from(quotes).where(eq(quotes.replacedByQuoteId, id)).limit(1)).length > 0) return "CORRECTION";
   await tx.delete(quotes).where(eq(quotes.id, id));
   return "OK";
 }

@@ -1,0 +1,228 @@
+import {
+  acceptQuote,
+  cancelQuote,
+  correctQuote,
+  createClient,
+  createDraft,
+  deleteDraft,
+  getQuote,
+  getQuotePdf,
+  getQuoteSettings,
+  listClients,
+  listQuotes,
+  putQuoteSettings,
+  refuseQuote,
+  saveDraft,
+  setClientArchived,
+  signQuote,
+  updateClient,
+  withOrgContext,
+  type Db,
+  type OrgContext,
+  type Role,
+  type SignDeps,
+  type Tx,
+} from "@timbak/db";
+import {
+  acceptResultDtoSchema,
+  clientDtoSchema,
+  clientInputSchema,
+  parisDate,
+  quoteDetailDtoSchema,
+  quoteDraftInputSchema,
+  quoteListDtoSchema,
+  quoteSettingsSchema,
+} from "@timbak/shared";
+import type { FastifyInstance, FastifyReply } from "fastify";
+import { z } from "zod";
+import { authOf, type AuthContext } from "../auth/plugin.js";
+
+/**
+ * Devis et clients (T2.2, ADR-026). Dirigeant uniquement ; la base le garantit aussi (RLS entreprise + rôle).
+ * Tous les montants viennent de `@timbak/shared` (règle 4). La signature et le tampon ne sont apposés que par
+ * `POST /quotes/:id/sign`, appelé par le dirigeant connecté : aucun outil de l'assistant n'y a accès (niveau 3).
+ */
+const ADMIN_ONLY: { access: "auth"; roles: Role[] } = { access: "auth", roles: ["ADMIN"] };
+const ctxOf = (a: AuthContext): OrgContext => ({ orgId: a.orgId, userId: a.userId, role: a.role });
+const idParams = z.object({ id: z.uuid() });
+const listQuery = z.object({ archived: z.enum(["0", "1"]).optional() });
+
+export interface QuoteDeps {
+  db: Db;
+  now: () => Date;
+  buildPdf: SignDeps["buildPdf"];
+}
+
+const STATUS: Record<string, number> = {
+  INTROUVABLE: 404,
+  CLIENT_INTROUVABLE: 400,
+  ARTICLE_INTROUVABLE: 400,
+  TOTAL_TROP_GRAND: 400,
+  PAS_UN_BROUILLON: 409,
+  CORRECTION: 409,
+  STATUT_INCOMPATIBLE: 409,
+  SIGNATURE_MANQUANTE: 409,
+  TAUX_A_CONFIRMER: 409,
+  TVA_INDISPONIBLE: 409,
+  SANS_CLIENT: 409,
+  SANS_LIGNE: 409,
+  IDENTITE_MANQUANTE: 409,
+};
+const fail = (reply: FastifyReply, error: string) => reply.code(STATUS[error] ?? 400).send({ error });
+
+export function quoteRoutes(app: FastifyInstance, deps: QuoteDeps): void {
+  const run = <T>(auth: AuthContext, fn: (tx: Tx) => Promise<T>) => withOrgContext<T>(deps.db, ctxOf(auth), fn);
+  const today = () => parisDate(deps.now());
+  const idOf = (params: unknown, reply: FastifyReply): string | null => {
+    const p = idParams.safeParse(params);
+    if (!p.success) {
+      void reply.code(404).send({ error: "INTROUVABLE" });
+      return null;
+    }
+    return p.data.id;
+  };
+
+  // ------------------------------------------------------------ Clients
+
+  app.get("/clients", { config: ADMIN_ONLY }, async (request, reply) => {
+    const q = listQuery.safeParse(request.query);
+    if (!q.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
+    const rows = await run(authOf(request), (tx) => listClients(tx, { archived: q.data.archived === "1" }));
+    return { clients: rows.map((c) => clientDtoSchema.parse(c)) };
+  });
+
+  app.post("/clients", { config: ADMIN_ONLY }, async (request, reply) => {
+    const body = clientInputSchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
+    const auth = authOf(request);
+    const c = await run(auth, (tx) => createClient(tx, body.data, auth.userId));
+    return reply.code(201).send(clientDtoSchema.parse(c));
+  });
+
+  app.put("/clients/:id", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const body = clientInputSchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
+    const c = await run(authOf(request), (tx) => updateClient(tx, id, body.data));
+    return c ? clientDtoSchema.parse(c) : fail(reply, "INTROUVABLE");
+  });
+
+  for (const [path, archived] of [
+    ["archive", true],
+    ["restore", false],
+  ] as const) {
+    app.post(`/clients/:id/${path}`, { config: ADMIN_ONLY }, async (request, reply) => {
+      const id = idOf(request.params, reply);
+      if (!id) return reply;
+      const c = await run(authOf(request), (tx) => setClientArchived(tx, id, archived));
+      return c ? clientDtoSchema.parse(c) : fail(reply, "INTROUVABLE");
+    });
+  }
+
+  // ------------------------------------------------------------ Réglages des devis
+
+  app.get("/quote-settings", { config: ADMIN_ONLY }, async (request) => quoteSettingsSchema.parse(await run(authOf(request), getQuoteSettings)));
+
+  app.put("/quote-settings", { config: ADMIN_ONLY }, async (request, reply) => {
+    const body = quoteSettingsSchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
+    await run(authOf(request), (tx) => putQuoteSettings(tx, body.data));
+    return body.data;
+  });
+
+  // ------------------------------------------------------------ Devis
+
+  const detail = async (auth: AuthContext, id: string) => {
+    const q = await run(auth, (tx) => getQuote(tx, id, today()));
+    return q ? quoteDetailDtoSchema.parse(q) : null;
+  };
+
+  app.get("/quotes", { config: ADMIN_ONLY }, async (request) => quoteListDtoSchema.parse({ quotes: await run(authOf(request), (tx) => listQuotes(tx, today())) }));
+
+  app.post("/quotes", { config: ADMIN_ONLY }, async (request, reply) => {
+    const body = quoteDraftInputSchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
+    const auth = authOf(request);
+    const r = await run(auth, (tx) => createDraft(tx, body.data, auth.userId));
+    if ("error" in r) return fail(reply, r.error);
+    return reply.code(201).send(await detail(auth, r.id));
+  });
+
+  app.get("/quotes/:id", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    return (await detail(authOf(request), id)) ?? fail(reply, "INTROUVABLE");
+  });
+
+  app.put("/quotes/:id", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const body = quoteDraftInputSchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
+    const auth = authOf(request);
+    const r = await run(auth, (tx) => saveDraft(tx, id, body.data));
+    return r === "OK" ? await detail(auth, id) : fail(reply, r);
+  });
+
+  /** Abandon d'un brouillon (POST : seules GET, POST et PUT sont ouvertes aux écrans). */
+  app.post("/quotes/:id/discard", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const r = await run(authOf(request), (tx) => deleteDraft(tx, id));
+    return r === "OK" ? reply.code(204).send() : fail(reply, r);
+  });
+
+  /** Niveau 3 : seul le clic du dirigeant connecté signe et tamponne (ADR-016). */
+  app.post("/quotes/:id/sign", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const auth = authOf(request);
+    const r = await run(auth, (tx) => signQuote(tx, id, { now: deps.now(), buildPdf: deps.buildPdf }));
+    if ("error" in r) return fail(reply, r.error);
+    request.log.info({ quoteId: id }, "devis signé");
+    return await detail(auth, id);
+  });
+
+  app.post("/quotes/:id/accept", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const r = await run(authOf(request), (tx) => acceptQuote(tx, id));
+    return "error" in r ? fail(reply, r.error) : acceptResultDtoSchema.parse(r);
+  });
+
+  for (const [path, fn] of [
+    ["refuse", refuseQuote],
+    ["cancel", cancelQuote],
+  ] as const) {
+    app.post(`/quotes/:id/${path}`, { config: ADMIN_ONLY }, async (request, reply) => {
+      const id = idOf(request.params, reply);
+      if (!id) return reply;
+      const auth = authOf(request);
+      const r = await run(auth, (tx) => fn(tx, id));
+      return r === "OK" ? await detail(auth, id) : fail(reply, r);
+    });
+  }
+
+  app.post("/quotes/:id/correct", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const auth = authOf(request);
+    const r = await run(auth, (tx) => correctQuote(tx, id, auth.userId));
+    if ("error" in r) return fail(reply, r.error);
+    return reply.code(201).send(await detail(auth, r.id));
+  });
+
+  /** Le PDF tel qu'il a été signé : ses octets sont ceux dont l'empreinte est au journal. */
+  app.get("/quotes/:id/pdf", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const doc = await run(authOf(request), (tx) => getQuotePdf(tx, id));
+    if (!doc) return fail(reply, "INTROUVABLE");
+    return reply
+      .header("content-type", "application/pdf")
+      .header("content-disposition", `attachment; filename="${doc.number}.pdf"`)
+      .header("cache-control", "no-store")
+      .send(doc.pdf);
+  });
+}
