@@ -9,7 +9,7 @@ function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const p = join(dir, name);
     if (name === "node_modules" || name === "dist" || name.startsWith(".")) return [];
-    return statSync(p).isDirectory() ? sources(p) : /\.(ts|tsx|mjs)$/.test(name) && !/\.test\.tsx?$/.test(name) ? [p] : [];
+    return statSync(p).isDirectory() ? sources(p) : /\.(ts|tsx|mjs)$/.test(name) && !/\.(test|spec)\.tsx?$/.test(name) ? [p] : [];
   });
 }
 const all = [...sources(join(ROOT, "apps")), ...sources(join(ROOT, "packages"))].map((p) => ({ path: relative(ROOT, p).replaceAll("\\", "/"), text: readFileSync(p, "utf8") }));
