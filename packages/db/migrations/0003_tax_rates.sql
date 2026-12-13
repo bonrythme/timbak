@@ -17,8 +17,11 @@ CREATE TABLE "tax_rates" (
 	CONSTRAINT "tax_rates_version_unique" UNIQUE("tax","territory","activity_type","period","effective_from"),
 	CONSTRAINT "tax_rates_bp_range" CHECK ("tax_rates"."rate_bp" IS NULL OR "tax_rates"."rate_bp" BETWEEN 0 AND 10000),
 	CONSTRAINT "tax_rates_activity_matches_tax" CHECK ((tax = 'TVA' AND activity_type IN ('NORMAL', 'INTERMEDIAIRE', 'REDUIT', 'PARTICULIER', 'DOM_1_75', 'DOM_1_05')) OR (tax = 'URSSAF_MICRO' AND activity_type IN ('VENTE', 'SERVICES_BIC', 'LIBERAL_BNC', 'LIBERAL_CIPAV')) OR (tax = 'VL_MICRO' AND activity_type IN ('VENTE', 'SERVICES_BIC', 'LIBERAL_BNC', 'LIBERAL_CIPAV')) OR (tax = 'CFP_MICRO' AND activity_type IN ('ARTISAN', 'COMMERCANT', 'LIBERAL'))),
-	CONSTRAINT "tax_rates_source_https" CHECK ("tax_rates"."source_url" LIKE 'https://%')
+	CONSTRAINT "tax_rates_source_https" CHECK ("tax_rates"."source_url" ~ '^https://[^/[:space:]]+\.[^/[:space:]]+'),
+	CONSTRAINT "tax_rates_label_not_blank" CHECK (btrim("tax_rates"."label") <> ''),
+	CONSTRAINT "tax_rates_period_matches" CHECK (("tax_rates"."period" <> 'ALL') = ("tax_rates"."tax" = 'URSSAF_MICRO' AND "tax_rates"."territory" IN ('REUNION', 'GUADELOUPE', 'MARTINIQUE', 'GUYANE')))
 );
+
 --> statement-breakpoint
 -- T0.3 : table de référence commune à toutes les entreprises (ADR-020). Pas d'organization_id :
 -- elle ne contient aucune donnée d'entreprise. L'API (`timbak_app`) peut seulement la lire.
@@ -43,6 +46,11 @@ CREATE TRIGGER tax_rates_no_update_delete BEFORE UPDATE OR DELETE ON tax_rates
 --> statement-breakpoint
 CREATE TRIGGER tax_rates_no_truncate BEFORE TRUNCATE ON tax_rates
   FOR EACH STATEMENT EXECUTE FUNCTION tax_rates_append_only();
+--> statement-breakpoint
+-- Toujours actifs, même en mode réplication (session_replication_role = replica).
+ALTER TABLE tax_rates ENABLE ALWAYS TRIGGER tax_rates_no_update_delete;
+--> statement-breakpoint
+ALTER TABLE tax_rates ENABLE ALWAYS TRIGGER tax_rates_no_truncate;
 --> statement-breakpoint
 -- Taux 2026 vérifiés le 13/12/2026 et validés par Nicolas : identiques à TAX_RATES_2026
 -- (packages/shared/src/tax-rates/seed-2026.ts), ce que vérifie tax-rates.integration.test.ts.

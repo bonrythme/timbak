@@ -156,4 +156,6 @@
   - **Outre-mer :** `period` (`DOM_P1`, `DOM_P2`, `DOM_P3`) porte les taux réduits du micro-entrepreneur selon son ancienneté (règle URSSAF, hors Mayotte), calculée par `urssafPeriod` dans `packages/shared`.
   - **Traçabilité :** chaque ligne porte sa source officielle (`source_url`) et sa date de vérification (`verified_on`). Taux 2026 vérifiés le 2026-12-13 et validés par Nicolas.
   - **Confirmation par le dirigeant :** dans une table propre à chaque entreprise, cloisonnée par RLS (T1.1).
+  - **Mise à jour annuelle :** les taux sont revérifiés sur les sources officielles avant chaque 1er janvier ; chaque taux servi porte sa date de vérification pour que l'écran l'affiche.
+  - **Limite connue, à trancher avant T2.3 :** une ligne ajoutée plus tard avec une date d'effet passée changerait les recalculs antérieurs. Un document émis ne doit donc pas dépendre d'une relecture de la table (choix à faire par Nicolas).
 - **Raison :** les taux sont la loi, identiques pour tous ; une seule mise à jour, aucun écart possible entre entreprises, et un ancien calcul reste reproductible. Choix validés par Nicolas le 2026-12-13.

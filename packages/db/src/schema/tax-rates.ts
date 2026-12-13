@@ -36,7 +36,13 @@ export const taxRates = pgTable(
   (t) => [
     check("tax_rates_bp_range", sql`${t.rateBp} IS NULL OR ${t.rateBp} BETWEEN 0 AND 10000`),
     check("tax_rates_activity_matches_tax", sql.raw(allowedPairs)),
-    check("tax_rates_source_https", sql`${t.sourceUrl} LIKE 'https://%'`),
+    check("tax_rates_source_https", sql`${t.sourceUrl} ~ '^https://[^/[:space:]]+\\.[^/[:space:]]+'`),
+    check("tax_rates_label_not_blank", sql`btrim(${t.label}) <> ''`),
+    // Périodes outre-mer : seulement pour les cotisations URSSAF des DROM hors Mayotte, et obligatoires pour elles.
+    check(
+      "tax_rates_period_matches",
+      sql`(${t.period} <> 'ALL') = (${t.tax} = 'URSSAF_MICRO' AND ${t.territory} IN ('REUNION', 'GUADELOUPE', 'MARTINIQUE', 'GUYANE'))`,
+    ),
     unique("tax_rates_version_unique").on(t.tax, t.territory, t.activityType, t.period, t.effectiveFrom),
   ],
 );

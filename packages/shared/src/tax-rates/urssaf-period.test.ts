@@ -39,5 +39,8 @@ describe("urssafPeriod", () => {
     expect(isoDateSchema.safeParse("2026-1-5").success).toBe(false);
     expect(isoDateSchema.safeParse("2028-02-29").success).toBe(true);
     expect(isoDateSchema.safeParse("2027-02-29").success).toBe(false);
+    expect(isoDateSchema.safeParse("0000-01-01").success).toBe(false);
+    expect(isoDateSchema.safeParse("1999-12-31").success).toBe(false);
+    expect(isoDateSchema.safeParse("2000-01-01").success).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 {
-  "id": "7f502d48-c3bd-46d9-8d9b-453c1ec890b9",
+  "id": "caf910d5-0d15-453f-944e-e56e9b6a5a31",
   "prevId": "005f5fda-bb23-477b-b46c-0e327ae97e47",
   "version": "7",
   "dialect": "postgresql",
@@ -451,7 +451,15 @@
         },
         "tax_rates_source_https": {
           "name": "tax_rates_source_https",
-          "value": "\"tax_rates\".\"source_url\" LIKE 'https://%'"
+          "value": "\"tax_rates\".\"source_url\" ~ '^https://[^/[:space:]]+\\.[^/[:space:]]+'"
+        },
+        "tax_rates_label_not_blank": {
+          "name": "tax_rates_label_not_blank",
+          "value": "btrim(\"tax_rates\".\"label\") <> ''"
+        },
+        "tax_rates_period_matches": {
+          "name": "tax_rates_period_matches",
+          "value": "(\"tax_rates\".\"period\" <> 'ALL') = (\"tax_rates\".\"tax\" = 'URSSAF_MICRO' AND \"tax_rates\".\"territory\" IN ('REUNION', 'GUADELOUPE', 'MARTINIQUE', 'GUYANE'))"
         }
       },
       "isRLSEnabled": false

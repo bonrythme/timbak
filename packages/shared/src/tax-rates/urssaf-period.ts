@@ -1,6 +1,4 @@
-import { isoDateSchema, type Period, type Territory } from "./schemas.js";
-
-const DOM_REDUCED: readonly Territory[] = ["REUNION", "GUADELOUPE", "MARTINIQUE", "GUYANE"];
+import { DOM_REDUCED_TERRITORIES, isoDateSchema, type Period, type Territory } from "./schemas.js";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -14,7 +12,7 @@ export function urssafPeriod(territory: Territory, activityStart: string, date: 
   const start = isoDateSchema.parse(activityStart);
   const day = isoDateSchema.parse(date);
   if (day < start) throw new RangeError("La date demandée précède le début d'activité.");
-  if (!DOM_REDUCED.includes(territory)) return "ALL";
+  if (!DOM_REDUCED_TERRITORIES.includes(territory)) return "ALL";
 
   const year = Number(start.slice(0, 4));
   const startQuarter = year * 4 + Math.floor((Number(start.slice(5, 7)) - 1) / 3);

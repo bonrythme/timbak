@@ -41,6 +41,21 @@ describe("GET /tax-rates", () => {
     expect(body.rates).toHaveLength(23);
   });
 
+  it("chaque taux indique sa source et sa date de vérification", async () => {
+    const t = testServer(app.db);
+    const body = taxRatesResponseSchema.parse((await get(t, "/tax-rates?territory=FR_METRO&date=2026-12-13", await newAdmin(t))).json());
+    expect(body.rates.length).toBeGreaterThan(0);
+    for (const r of body.rates) {
+      expect(r.verifiedOn).toBe("2026-12-13");
+      expect(r.sourceUrl).toMatch(/^https:\/\//);
+    }
+  });
+
+  it("une année impossible pour la base donne un refus, pas une erreur", async () => {
+    const t = testServer(app.db);
+    expect((await get(t, "/tax-rates?territory=REUNION&date=0000-01-01", await newAdmin(t))).statusCode).toBe(400);
+  });
+
   it("le 1er janvier 2027, le taux de 1,75 % a disparu", async () => {
     const t = testServer(app.db);
     const body = (await get(t, "/tax-rates?territory=REUNION&date=2027-01-01", await newAdmin(t))).json();

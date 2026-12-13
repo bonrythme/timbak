@@ -40,6 +40,8 @@ export function taxRateRoutes(app: FastifyInstance, deps: { db: Db }): void {
         rateBp: r.rateBp!,
         effectiveFrom: r.effectiveFrom,
         label: r.label,
+        sourceUrl: r.sourceUrl,
+        verifiedOn: r.verifiedOn,
       })),
     };
     return taxRatesResponseSchema.parse(body);

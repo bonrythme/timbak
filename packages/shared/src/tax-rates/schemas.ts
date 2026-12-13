@@ -18,14 +18,19 @@ export const ACTIVITY_TYPES_BY_TAX = {
 export const ACTIVITY_TYPES = [...new Set(Object.values(ACTIVITY_TYPES_BY_TAX).flat())] as [ActivityType, ...ActivityType[]];
 
 export type Territory = (typeof TERRITORIES)[number];
+/** Territoires où le micro-entrepreneur a des taux URSSAF réduits par période (DROM hors Mayotte). */
+export const DOM_REDUCED_TERRITORIES: readonly Territory[] = ["REUNION", "GUADELOUPE", "MARTINIQUE", "GUYANE"];
 export type TaxKind = (typeof TAX_KINDS)[number];
 export type Period = (typeof PERIODS)[number];
 export type ActivityType = (typeof ACTIVITY_TYPES_BY_TAX)[TaxKind][number];
 
-/** Date calendaire `AAAA-MM-JJ`, sans heure ni fuseau, qui existe vraiment (pas de 30 février). */
+/**
+ * Date calendaire `AAAA-MM-JJ`, sans heure ni fuseau, qui existe vraiment (pas de 30 février),
+ * à partir de l'an 2000 (une année absurde comme 0000 serait refusée par PostgreSQL avec une erreur interne).
+ */
 export const isoDateSchema = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "date attendue au format AAAA-MM-JJ")
+  .regex(/^(2\d{3})-\d{2}-\d{2}$/, "date attendue au format AAAA-MM-JJ, à partir de 2000")
   .refine((v) => {
     const d = new Date(`${v}T00:00:00Z`);
     return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
@@ -45,11 +50,15 @@ export const taxRateSchema = z
     effectiveFrom: isoDateSchema,
     /** `null` : ce taux ne s'applique plus à partir de `effectiveFrom`. */
     rateBp: basisPointsSchema.nullable(),
-    label: z.string().min(1),
+    label: z.string().trim().min(1),
     sourceUrl: z.string().url().startsWith("https://"),
     verifiedOn: isoDateSchema,
   })
-  .refine((r) => (ACTIVITY_TYPES_BY_TAX[r.tax] as readonly string[]).includes(r.activityType), "code d'activité incompatible avec l'impôt");
+  .refine((r) => (ACTIVITY_TYPES_BY_TAX[r.tax] as readonly string[]).includes(r.activityType), "code d'activité incompatible avec l'impôt")
+  .refine(
+    (r) => (r.period !== "ALL") === (r.tax === "URSSAF_MICRO" && DOM_REDUCED_TERRITORIES.includes(r.territory)),
+    "période outre-mer réservée aux cotisations URSSAF des DROM hors Mayotte",
+  );
 
 export type TaxRate = z.infer<typeof taxRateSchema>;
 
@@ -67,6 +76,9 @@ export const taxRatesResponseSchema = z.object({
       rateBp: basisPointsSchema,
       effectiveFrom: isoDateSchema,
       label: z.string(),
+      /** Pour afficher « vérifié le … » : un taux n'est jamais présenté comme sûr sans sa date de vérification. */
+      sourceUrl: z.string(),
+      verifiedOn: isoDateSchema,
     }),
   ),
 });

@@ -81,10 +81,26 @@ describe("garde-fou RLS", () => {
         select privilege_type as privilege from information_schema.role_table_grants
         where table_schema = 'public' and table_name = ${table} and grantee = 'timbak_app'`);
       expect({ table, privileges: grants.map((g) => g.privilege).sort() }).toEqual({ table, privileges: ["SELECT"] });
+      // Droits effectifs, y compris ceux donnés à PUBLIC ou hérités.
+      const [eff] = await owner.db.execute<{ ins: boolean; upd: boolean; del: boolean; trn: boolean }>(sql`
+        select has_table_privilege('timbak_app', ${table}, 'INSERT') as ins, has_table_privilege('timbak_app', ${table}, 'UPDATE') as upd,
+               has_table_privilege('timbak_app', ${table}, 'DELETE') as del, has_table_privilege('timbak_app', ${table}, 'TRUNCATE') as trn`);
+      expect({ table, ...eff }).toEqual({ table, ins: false, upd: false, del: false, trn: false });
       const policies = await owner.db.execute<{ cmd: string }>(sql`
         select cmd from pg_policies where schemaname = 'public' and tablename = ${table} and 'timbak_app' = any(roles)`);
       expect(policies.length).toBeGreaterThan(0);
       expect({ table, cmds: [...new Set(policies.map((p) => p.cmd))] }).toEqual({ table, cmds: ["SELECT"] });
+    }
+  });
+
+  it("les tables de référence refusent modification et suppression, même en mode réplication", async () => {
+    for (const table of REFERENCE_TABLES) {
+      // tgtype : bit 3 = DELETE, bit 4 = UPDATE, bit 5 = TRUNCATE ; tgenabled 'A' = toujours actif.
+      const rows = await owner.db.execute<{ upd: boolean; del: boolean; trn: boolean }>(sql`
+        select bool_or(tgtype & 16 > 0 and tgenabled = 'A') as upd, bool_or(tgtype & 8 > 0 and tgenabled = 'A') as del,
+               bool_or(tgtype & 32 > 0 and tgenabled = 'A') as trn
+        from pg_trigger where tgrelid = ${table}::regclass and not tgisinternal`);
+      expect({ table, ...rows[0] }).toEqual({ table, upd: true, del: true, trn: true });
     }
   });
 

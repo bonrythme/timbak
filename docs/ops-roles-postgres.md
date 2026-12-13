@@ -20,7 +20,7 @@ L'isolation entre entreprises repose sur trois rôles. Aucun mot de passe n'est 
 
 ## Table des taux fiscaux (T0.3, ADR-020)
 
-`tax_rates` est commune à toutes les entreprises et en lecture seule pour `timbak_app`. Personne ne peut modifier ni supprimer une ligne (déclencheur). Pour un changement de loi : ajouter les nouvelles lignes datées dans `packages/shared/src/tax-rates/` **et** dans une nouvelle migration, puis `pnpm db:migrate`.
+`tax_rates` est commune à toutes les entreprises et en lecture seule pour `timbak_app`. Personne ne peut modifier ni supprimer une ligne (déclencheur). Pour un changement de loi : ajouter les nouvelles lignes datées dans `packages/shared/src/tax-rates/` **et** dans une nouvelle migration, puis `pnpm db:migrate`. **Avant chaque 1er janvier**, revérifier tous les taux sur les sources officielles et ajouter les lignes de l'année (le test d'égalité base/code devra alors couvrir toutes les années semées).
 
 ## Sauvegardes (ADR-012)
 
