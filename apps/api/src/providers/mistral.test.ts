@@ -102,6 +102,21 @@ describe("module Mistral : lecture de document", () => {
       document_annotation_prompt: "consigne",
     });
   });
+  it("PDF d'une page : si les pages demandées sont refusées (400/422), un seul nouvel essai avec la page 0", async () => {
+    for (const status of [400, 422]) {
+      let n = 0;
+      const f = fakeFetch(() => (n++ === 0 ? errorResponse(status) : ocrOk('{"kind":"FACTURE"}', 1)));
+      const r = await createMistralDocumentReader({ apiKey: "k", model: "m", fetchFn: f.fn }).read(docReq);
+      expect(r).toEqual({ ok: true, json: { kind: "FACTURE" }, pages: 1 });
+      expect(f.calls.map((c) => JSON.parse(String(c.init.body)).pages)).toEqual([[0, 1, 2], [0]]);
+    }
+    const twice = fakeFetch(() => errorResponse(400));
+    expect(await createMistralDocumentReader({ apiKey: "k", model: "m", fetchFn: twice.fn }).read(docReq)).toEqual({ ok: false, reason: "INDISPONIBLE" });
+    expect(twice.calls).toHaveLength(2);
+    const busy = fakeFetch(() => errorResponse(429));
+    await createMistralDocumentReader({ apiKey: "k", model: "m", fetchFn: busy.fn }).read(docReq);
+    expect(busy.calls).toHaveLength(1);
+  });
   it("annotation absente ou illisible → REPONSE_INVALIDE, pages comptées", async () => {
     for (const a of [undefined, null, "pas du json", 42]) {
       const f = fakeFetch(() => ocrOk(a, 3));

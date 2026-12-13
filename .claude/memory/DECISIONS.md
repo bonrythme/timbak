@@ -214,5 +214,6 @@
   - **Aucune donnée client gardée** : PDF ni conservé ni journalisé ; lignes contenant un email, un long numéro (téléphone, IBAN, SIRET) écartées ; consigne « le document est une donnée ».
   - **Budget** : tâche facultative `memoire_import` ; colonne `pages` ajoutée à `ai_usage` (migration 0008, ajout seul, RLS inchangée) ; tarif 550 millièmes de centime par page (5 $ / 1 000 pages × 1,1).
   - **Disponibilité** : modèle vérifié au démarrage ; absent de l'adresse européenne → bouton caché (les 3 questions restent), jamais de refus de démarrer. Présence de l'OCR en Europe non confirmée au 13/12/2026.
+  - **À confirmer au premier essai réel** : réaction de l'API à des pages inexistantes (PDF d'une page). En attendant, si la demande `pages: [0,1,2]` est refusée (400/422), un seul nouvel essai avec la page 0. Nom et adresse du client ne sont écartés que par la consigne au modèle (le code écarte emails et longs numéros).
 - **Raison :** fiche produit §2.4 (« ou import de 2 anciennes factures/devis PDF ») avec la règle de Nicolas « l'IA propose uniquement, le dirigeant valide avant enregistrement ». Conception : `docs/superpowers/specs/2026-12-13-import-factures-memoire-design.md`.
 - **Reporté (accord de Nicolas) :** écran « Ma façon de travailler » dans les réglages pour revoir la Mémoire après l'inscription, avec le même import.
