@@ -1,6 +1,11 @@
+import { createBrevoSender } from "./providers/brevo.js";
+import { createConsoleSender, type EmailSender } from "./providers/email.js";
+
 /** Configuration de l'API, lue depuis les variables d'environnement (jamais depuis un fichier commité). */
 export interface Config {
   appDatabaseUrl: string;
+  /** Redis de la file des actions validées (BullMQ, ADR-022). Obligatoire pour l'API et le worker. */
+  redisUrl: string;
   authSecret: string;
   brevoApiKey: string | null;
   emailFrom: string;
@@ -29,6 +34,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (!consoleEmail && authSecret === DEV_AUTH_SECRET) throw new Error("AUTH_SECRET de développement réservé à EMAIL_MODE=console.");
   const appDatabaseUrl = env["APP_DATABASE_URL"];
   if (!appDatabaseUrl) throw new Error("APP_DATABASE_URL est obligatoire.");
+  const redisUrl = env["REDIS_URL"]?.trim();
+  if (!redisUrl) throw new Error("REDIS_URL est obligatoire.");
   const sireneMode = env["SIRENE_MODE"];
   if (sireneMode === "fake" && isProduction) throw new Error("SIRENE_MODE=fake est interdit en production.");
   const sireneKey = env["SIRENE_API_KEY"]?.trim() || null;
@@ -36,6 +43,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   return {
     sirene,
     appDatabaseUrl,
+    redisUrl,
     authSecret,
     brevoApiKey,
     emailFrom: env["EMAIL_FROM"] ?? "no-reply@timbak.local",
@@ -48,4 +56,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     // Nombre de proxys de confiance devant l'API (1 derrière Coolify) : ne jamais faire confiance à toute la chaîne.
     trustProxy: /^\d+$/.test(env["TRUST_PROXY"] ?? "") ? Number(env["TRUST_PROXY"]) : false,
   };
+}
+
+/** Mode console seulement si EMAIL_MODE=console (développement ; refusé en production par loadConfig). */
+export function emailSenderFor(config: Config): EmailSender {
+  return config.consoleEmail || !config.brevoApiKey
+    ? createConsoleSender((line) => console.log(line), process.env["DEV_EMAIL_OUTBOX"])
+    : createBrevoSender({ apiKey: config.brevoApiKey, from: config.emailFrom });
 }

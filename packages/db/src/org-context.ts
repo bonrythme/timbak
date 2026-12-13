@@ -4,11 +4,13 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 export type Db = PostgresJsDatabase;
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export type Role = "ADMIN" | "FIELD";
+/** Rôle déclaré à PostgreSQL : un utilisateur (`ADMIN`, `FIELD`) ou une tâche de fond (`SYSTEM`, jamais une personne — ADR-022). */
+export type ContextRole = Role | "SYSTEM";
 
 export interface OrgContext {
   orgId: string;
   userId?: string;
-  role?: Role;
+  role?: ContextRole;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -1,4 +1,5 @@
 import type {
+  ActionList,
   CompanyIdentity,
   CompanyMemory,
   ConfirmedRate,
@@ -6,6 +7,7 @@ import type {
   Me,
   OnboardingState,
   PairingCodeResponse,
+  PendingActionDto,
   SaveSignatureRequest,
   SessionResponse,
   SignatureInfo,
@@ -107,6 +109,14 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     deferSignature: () => call<void>("POST", "/onboarding/signature/later", {}),
     signatureBlob: () => blob("/company/signature"),
     stampBlob: () => blob("/company/stamp"),
+    // Actions à valider (T1.2) : dirigeant uniquement.
+    actions: () => call<ActionList>("GET", "/actions"),
+    action: (id: string) => call<PendingActionDto>("GET", `/actions/${id}`),
+    approveAction: (id: string, payloadSha256: string) => call<{ executeAt: string }>("POST", `/actions/${id}/approve`, { payloadSha256 }),
+    cancelAction: (id: string) => call<{ status: "PENDING_APPROVAL" }>("POST", `/actions/${id}/cancel`, {}),
+    rejectAction: (id: string) => call<{ status: "REJECTED" }>("POST", `/actions/${id}/reject`, {}),
+    adjustAction: (id: string, subject: string, text: string) => call<PendingActionDto>("PUT", `/actions/${id}`, { subject, text }),
+    prepareAgain: (id: string) => call<{ id: string }>("POST", `/actions/${id}/prepare-again`, {}),
   };
 }
 

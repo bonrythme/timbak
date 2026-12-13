@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { OUTBOX } from "../playwright.config.js";
@@ -123,4 +124,21 @@ export async function photoPng(page: Page, withInk: boolean): Promise<Buffer> {
     return c.toDataURL("image/png").split(",")[1]!;
   }, withInk);
   return Buffer.from(b64, "base64");
+}
+
+/** Ajoute une action « email » à valider pour ce dirigeant (script de développement, écrit directement en base). */
+export function seedAction(adminEmail: string, text?: string): string {
+  const args = ["--filter", "@timbak/api", "--silent", "dev:action", "--", "--email", adminEmail, ...(text ? ["--text", text] : [])];
+  const out = execFileSync("pnpm", args, { encoding: "utf8", env: { ...process.env, DATABASE_URL: process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak" } });
+  return (JSON.parse(out.trim().split("\n").at(-1)!) as { id: string }).id;
+}
+
+/** Emails d'actions validées écrits par l'API de développement dans la boîte d'envoi. */
+export async function sentEmails(): Promise<{ to: string; subject: string; text: string }[]> {
+  const content = await readFile(OUTBOX, "utf8").catch(() => "");
+  return content
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as { kind?: string; to: string; subject: string; text: string })
+    .filter((m) => m.kind === "email");
 }

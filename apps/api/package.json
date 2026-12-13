@@ -4,16 +4,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch --env-file=../../.env src/index.ts",
+    "dev": "node scripts/dev.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "worker": "tsx --env-file=../../.env src/worker.ts",
+    "dev:action": "tsx scripts/dev-action.ts"
   },
   "dependencies": {
     "@fastify/cors": "11.4.3",
     "@timbak/db": "workspace:*",
     "@timbak/shared": "workspace:*",
+    "bullmq": "6.7.14",
     "drizzle-orm": "0.45.4",
     "fastify": "5.12.9",
+    "ioredis": "6.1.1",
     "zod": "4.6.7"
   },
   "devDependencies": {

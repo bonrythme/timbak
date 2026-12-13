@@ -1,0 +1,69 @@
+import { z } from "zod";
+import { ACTION_STATUSES } from "./transitions.js";
+
+/** Délai d'annulation après « Valider » (CLAUDE.md §6, ADR-010). Unique constante, jamais réglable. */
+export const CANCEL_WINDOW_MS = 5000;
+/** Une action « en cours » depuis plus longtemps devient « envoi non confirmé » (jamais renvoyée seule). */
+export const STUCK_EXECUTING_MS = 600_000;
+/** Une action validée dont le réveil n'est pas venu depuis plus longtemps est replanifiée. */
+export const LOST_WAKEUP_MS = 60_000;
+
+export const ACTION_KINDS = ["EMAIL"] as const;
+export type ActionKind = (typeof ACTION_KINDS)[number];
+export const ACTION_OUTCOMES = ["REFUSE", "ERREUR", "INCERTAIN"] as const;
+export type ActionOutcome = (typeof ACTION_OUTCOMES)[number];
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/;
+// eslint-disable-next-line no-control-regex
+const CONTROL_EXCEPT_LINES = /[\u0000-\u0008\u000b-\u001f\u007f]/;
+const line = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .refine((v) => v.trim().length > 0, "vide")
+    .refine((v) => !CONTROL.test(v), "caractère interdit");
+
+export const emailSubjectSchema = line(200);
+export const emailTextSchema = z
+  .string()
+  .max(20_000)
+  .refine((v) => v.trim().length > 0, "vide")
+  .refine((v) => !CONTROL_EXCEPT_LINES.test(v), "caractère interdit");
+
+/** Contenu exact d'un email à valider. Le texte est du texte brut : jamais interprété comme du HTML. */
+export const emailPayloadSchema = z
+  .object({
+    to: z.email().max(254),
+    toName: line(100).optional(),
+    subject: emailSubjectSchema,
+    text: emailTextSchema,
+  })
+  .strict();
+export type EmailPayload = z.infer<typeof emailPayloadSchema>;
+
+export const actionPayloadSchemas = { EMAIL: emailPayloadSchema } as const satisfies Record<ActionKind, z.ZodType>;
+export type ActionPayload = EmailPayload;
+
+/** Ce que voit le dirigeant (jamais renvoyé à un salarié). */
+export const pendingActionDtoSchema = z
+  .object({
+    id: z.uuid(),
+    kind: z.enum(ACTION_KINDS),
+    payload: emailPayloadSchema,
+    payloadSha256: z.string().regex(/^[0-9a-f]{64}$/),
+    status: z.enum(ACTION_STATUSES),
+    executeAt: z.string().nullable(),
+    outcome: z.enum(ACTION_OUTCOMES).nullable(),
+    createdAt: z.string(),
+  })
+  .strict();
+export type PendingActionDto = z.infer<typeof pendingActionDtoSchema>;
+
+export const actionListSchema = z.object({ toApprove: z.array(pendingActionDtoSchema), failed: z.array(pendingActionDtoSchema) }).strict();
+export type ActionList = z.infer<typeof actionListSchema>;
+export const approveRequestSchema = z.object({ payloadSha256: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+export const approveResponseSchema = z.object({ executeAt: z.string() }).strict();
+export const adjustRequestSchema = z.object({ subject: emailSubjectSchema, text: emailTextSchema }).strict();
+export const ACTION_ERRORS = ["CONTENU_MODIFIE", "DEJA_TRAITEE", "TROP_TARD", "ENVOI_INDISPONIBLE", "INTROUVABLE"] as const;
+export type ActionError = (typeof ACTION_ERRORS)[number];

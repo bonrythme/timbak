@@ -1,6 +1,10 @@
-import type { Me, OnboardingState } from "@timbak/shared";
-import { useEffect, useMemo, useState } from "react";
-import { createApiClient, type TokenStorage } from "./api/client.js";
+import type { Me, OnboardingState, PendingActionDto } from "@timbak/shared";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, createApiClient, type TokenStorage } from "./api/client.js";
+import { BandeauAnnuler, type Scheduled } from "./components/BandeauAnnuler.js";
+import { ActionsListe } from "./screens/actions/ActionsListe.js";
+import { AjusterEmail } from "./screens/actions/AjusterEmail.js";
+import { VerifierAvantEnvoi } from "./screens/actions/VerifierAvantEnvoi.js";
 import { Accueil } from "./screens/Accueil.js";
 import { CodeAcces } from "./screens/CodeAcces.js";
 import { Connexion } from "./screens/Connexion.js";
@@ -14,7 +18,10 @@ type View =
   | { name: "inscription" }
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" }
-  | { name: "accueil"; me: Me; onboarding: OnboardingState | null }
+  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number }
+  | { name: "actions" }
+  | { name: "verifier"; id: string }
+  | { name: "ajuster"; action: PendingActionDto }
   | { name: "equipe"; me: Me };
 
 export interface AppProps {
@@ -26,14 +33,51 @@ export interface AppProps {
 export function App({ apiUrl, storage }: AppProps) {
   const api = useMemo(() => createApiClient(apiUrl, storage ?? window.localStorage), [apiUrl, storage]);
   const [view, setView] = useState<View>({ name: "chargement" });
+  // Envois validés en délai d'annulation (bandeau), et message bref après coup.
+  const [scheduled, setScheduled] = useState<Scheduled[]>([]);
+  const [message, setMessage] = useState<{ text: string; tone: "ok" | "info" } | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const messageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  function flash(text: string, tone: "ok" | "info") {
+    setMessage({ text, tone });
+    clearTimeout(messageTimer.current);
+    messageTimer.current = setTimeout(() => setMessage(null), 3000);
+  }
+
+  function onApproved(action: PendingActionDto) {
+    // Compte à rebours local de 5 s à partir de la réponse (l'horloge de l'appareil peut différer du serveur).
+    setScheduled((list) => [...list.filter((s) => s.id !== action.id), { id: action.id, deadline: Date.now() + 5000 }]);
+    setView({ name: "actions" });
+  }
+
+  async function cancelScheduled(id: string) {
+    setScheduled((list) => list.filter((s) => s.id !== id));
+    try {
+      await api.cancelAction(id);
+      flash("Envoi annulé.", "info");
+    } catch (e) {
+      flash(e instanceof ApiError && e.code === "TROP_TARD" ? "Trop tard, c'est déjà parti." : "Une erreur est survenue. Réessayez.", "info");
+    }
+    setRefreshKey((n) => n + 1);
+  }
+
+  function elapsed(id: string) {
+    setScheduled((list) => list.filter((s) => s.id !== id));
+    flash("Envoyé.", "ok");
+    setRefreshKey((n) => n + 1);
+  }
 
   /** Après la connexion : le dirigeant passe par le parcours d'inscription tant qu'il n'est pas terminé. */
   async function enter() {
     try {
       const me = await api.me();
-      if (me.role !== "ADMIN") return setView({ name: "accueil", me, onboarding: null });
+      if (me.role !== "ADMIN") return setView({ name: "accueil", me, onboarding: null, actionsToApprove: 0 });
       const onboarding = await api.onboarding();
-      setView(onboarding.completed ? { name: "accueil", me: await api.me(), onboarding } : { name: "parcours", me });
+      if (!onboarding.completed) return setView({ name: "parcours", me });
+      const actions = await api.actions().catch(() => null);
+      const actionsToApprove = actions?.toApprove.filter((a) => a.status === "PENDING_APPROVAL").length ?? 0;
+      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove });
     } catch {
       setView({ name: "connexion" });
     }
@@ -44,6 +88,14 @@ export function App({ apiUrl, storage }: AppProps) {
     else setView({ name: "connexion" });
   }, [api]);
 
+  return (
+    <>
+      {screen()}
+      <BandeauAnnuler scheduled={scheduled} message={message} onCancel={(id) => void cancelScheduled(id)} onElapsed={elapsed} />
+    </>
+  );
+
+  function screen() {
   switch (view.name) {
     case "chargement":
       return <main className="min-h-screen" aria-busy="true" />;
@@ -75,6 +127,8 @@ export function App({ apiUrl, storage }: AppProps) {
         <Accueil
           me={view.me}
           onboarding={view.onboarding}
+          actionsToApprove={view.actionsToApprove}
+          onActions={() => setView({ name: "actions" })}
           onConfirmTaxes={() => setView({ name: "parcours", me: view.me, only: "TAXES" })}
           onSignature={() => setView({ name: "parcours", me: view.me, only: "SIGNATURE" })}
           onTeam={() => setView({ name: "equipe", me: view.me })}
@@ -83,5 +137,20 @@ export function App({ apiUrl, storage }: AppProps) {
       );
     case "equipe":
       return <Equipe api={api} onBack={() => void enter()} />;
+    case "actions":
+      return <ActionsListe api={api} refreshKey={refreshKey} onOpen={(id) => setView({ name: "verifier", id })} onBack={() => void enter()} />;
+    case "verifier":
+      return (
+        <VerifierAvantEnvoi
+          api={api}
+          id={view.id}
+          onApproved={onApproved}
+          onAdjust={(action) => setView({ name: "ajuster", action })}
+          onDone={() => setView({ name: "actions" })}
+        />
+      );
+    case "ajuster":
+      return <AjusterEmail api={api} action={view.action} onSaved={() => setView({ name: "verifier", id: view.action.id })} onCancel={() => setView({ name: "verifier", id: view.action.id })} />;
+  }
   }
 }

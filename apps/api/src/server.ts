@@ -2,10 +2,12 @@ import cors from "@fastify/cors";
 import type { Db } from "@timbak/db";
 import type { Server } from "node:http";
 import Fastify, { type FastifyError, type FastifyHttpOptions, type FastifyInstance, type FastifyServerOptions } from "fastify";
+import type { ActionScheduler } from "./actions/scheduler.js";
 import { registerAuth } from "./auth/plugin.js";
 import type { Config } from "./config.js";
 import type { EmailSender } from "./providers/email.js";
 import type { CompanyDirectory } from "./providers/sirene.js";
+import { actionRoutes } from "./routes/actions.js";
 import { authRoutes } from "./routes/auth.js";
 import { meRoutes } from "./routes/me.js";
 import { onboardingRoutes } from "./routes/onboarding.js";
@@ -18,6 +20,8 @@ export interface ServerDeps {
   config: Pick<Config, "authSecret" | "appOrigins"> & Partial<Pick<Config, "trustProxy">>;
   email: EmailSender;
   directory: CompanyDirectory;
+  /** Réveils différés des actions validées (BullMQ en production, mémoire dans les tests). */
+  scheduler: ActionScheduler;
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
@@ -57,6 +61,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   taxRateRoutes(app, { db: deps.db });
   onboardingRoutes(app, { db: deps.db, directory: deps.directory, now });
   signatureRoutes(app, { db: deps.db, now });
+  actionRoutes(app, { db: deps.db, scheduler: deps.scheduler, now });
 
   return app;
 }

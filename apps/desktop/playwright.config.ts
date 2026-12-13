@@ -16,7 +16,8 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: "pnpm --filter @timbak/api exec tsx src/index.ts",
+      // API + worker des actions validées (T1.2) ; Redis local requis (docker compose ou redis-server).
+      command: "pnpm --filter @timbak/api exec tsx src/worker.ts & pnpm --filter @timbak/api exec tsx src/index.ts",
       url: "http://localhost:3000/health",
       reuseExistingServer: !process.env["CI"],
       env: {
@@ -25,6 +26,7 @@ export default defineConfig({
         APP_ORIGINS: "http://localhost:1420,http://localhost:5174",
         EMAIL_MODE: "console",
         SIRENE_MODE: "fake",
+        REDIS_URL: process.env["REDIS_URL"] ?? "redis://localhost:6379",
         DEV_EMAIL_OUTBOX: OUTBOX,
         PORT: "3000",
       },
