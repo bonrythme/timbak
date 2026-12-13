@@ -109,7 +109,7 @@ export async function reachMemoryStepViaApi(page: Page, request: APIRequestConte
   await page.reload();
 }
 
-/** PDF minimal portant la réponse simulée du lecteur de documents (`MISTRAL_MODE=fake`, marqueur du faux lecteur). */
+/** PDF minimal portant la réponse simulée du lecteur de documents (assistant simulé de développement, marqueur du faux lecteur). */
 export function fakeInvoicePdf(name: string, annotation: object): { name: string; mimeType: string; buffer: Buffer } {
   return { name, mimeType: "application/pdf", buffer: Buffer.from(`%PDF-1.4\nTIMBAK-FAKE-ANNOTATION:${JSON.stringify(annotation)}\n%%EOF\n`, "utf8") };
 }
