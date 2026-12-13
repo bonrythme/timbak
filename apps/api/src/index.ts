@@ -1,7 +1,19 @@
+import { createDb } from "@timbak/db";
+import { loadConfig } from "./config.js";
+import { createBrevoSender } from "./providers/brevo.js";
+import { createConsoleSender } from "./providers/email.js";
 import { buildServer } from "./server.js";
 
+const config = loadConfig(process.env);
+const { db } = createDb(config.appDatabaseUrl);
+// Mode console seulement si EMAIL_MODE=console (développement ; refusé en production par loadConfig).
+const email =
+  config.consoleEmail || !config.brevoApiKey
+    ? createConsoleSender((line) => console.log(line), process.env["DEV_EMAIL_OUTBOX"])
+    : createBrevoSender({ apiKey: config.brevoApiKey, from: config.emailFrom });
+
+const server = buildServer({ db, config, email, logger: { level: config.isProduction ? "info" : "warn" } });
 const port = Number(process.env["PORT"] ?? 3000);
-const server = buildServer();
 
 server.listen({ port, host: "0.0.0.0" }).catch((error: unknown) => {
   console.error(error);

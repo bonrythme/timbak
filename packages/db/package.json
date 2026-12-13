@@ -4,12 +4,16 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/test-helpers.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "db:dev-roles": "node scripts/dev-roles.mjs",
+    "db:generate": "drizzle-kit generate",
+    "db:reset-dev": "bash scripts/reset-dev.sh"
   },
   "dependencies": {
     "drizzle-orm": "0.45.4",

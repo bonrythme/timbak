@@ -1,0 +1,90 @@
+import { sql } from "drizzle-orm";
+import { afterAll, describe, expect, it } from "vitest";
+import { ownerDb } from "./test-helpers.js";
+
+const owner = ownerDb();
+afterAll(() => owner.close());
+
+/** Garde-fou pour toute table présente et future (CLAUDE.md §3 règle 1). */
+describe("garde-fou RLS", () => {
+  it("toute table métier a la RLS activée, forcée, et au moins une politique", async () => {
+    const rows = await owner.db.execute<{ table: string; rls: boolean; forced: boolean; policies: number }>(sql`
+      select c.relname as table, c.relrowsecurity as rls, c.relforcerowsecurity as forced,
+             (select count(*)::int from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname) as policies
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind = 'r'`);
+    expect(rows.length).toBeGreaterThanOrEqual(5);
+    for (const r of rows) {
+      expect({ table: r.table, rls: r.rls, forced: r.forced, hasPolicy: r.policies > 0 }).toEqual({
+        table: r.table,
+        rls: true,
+        forced: true,
+        hasPolicy: true,
+      });
+    }
+  });
+
+  it("toute table hors organizations porte un organization_id obligatoire", async () => {
+    const rows = await owner.db.execute<{ table: string; nullable: string | null }>(sql`
+      select c.relname as table,
+             (select is_nullable from information_schema.columns col
+              where col.table_schema = 'public' and col.table_name = c.relname and col.column_name = 'organization_id') as nullable
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind = 'r' and c.relname <> 'organizations'`);
+    for (const r of rows) expect({ table: r.table, nullable: r.nullable }).toEqual({ table: r.table, nullable: "NO" });
+  });
+
+  it("le rôle de l'API n'est ni administrateur ni exempté de RLS", async () => {
+    const rows = await owner.db.execute<{ rolsuper: boolean; rolbypassrls: boolean }>(
+      sql`select rolsuper, rolbypassrls from pg_roles where rolname = 'timbak_app'`,
+    );
+    expect(rows[0]).toEqual({ rolsuper: false, rolbypassrls: false });
+  });
+
+  it("toute politique pour l'API filtre sur l'entreprise déclarée", async () => {
+    const rows = await owner.db.execute<{ table: string; policy: string; qual: string | null; check: string | null }>(sql`
+      select tablename as table, policyname as policy, qual, with_check as check
+      from pg_policies where schemaname = 'public' and 'timbak_app' = any(roles)`);
+    expect(rows.length).toBeGreaterThanOrEqual(5);
+    for (const r of rows) {
+      expect({ policy: `${r.table}.${r.policy}`, qual: r.qual?.includes("app.org_id"), check: r.check?.includes("app.org_id") }).toEqual({
+        policy: `${r.table}.${r.policy}`,
+        qual: true,
+        check: true,
+      });
+    }
+    // Aucune politique ouverte à tous les rôles.
+    const open = await owner.db.execute<{ n: number }>(
+      sql`select count(*)::int as n from pg_policies where schemaname = 'public' and 'public' = any(roles)`,
+    );
+    expect(open[0]?.n).toBe(0);
+  });
+
+  it("le rôle de l'API n'hérite d'aucun autre rôle", async () => {
+    const rows = await owner.db.execute<{ n: number }>(sql`
+      select count(*)::int as n from pg_auth_members m join pg_roles r on r.oid = m.member where r.rolname = 'timbak_app'`);
+    expect(rows[0]?.n).toBe(0);
+  });
+
+  it("les fonctions de connexion appartiennent à timbak_auth et fixent leur search_path", async () => {
+    const rows = await owner.db.execute<{ fn: string; owner: string; definer: boolean; config: string[] | null }>(sql`
+      select p.proname as fn, pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig as config
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'auth_private'`);
+    expect(rows.length).toBe(5);
+    for (const r of rows) {
+      expect({ fn: r.fn, owner: r.owner, definer: r.definer, searchPath: r.config?.some((c) => c.startsWith("search_path=")) }).toEqual({
+        fn: r.fn,
+        owner: "timbak_auth",
+        definer: true,
+        searchPath: true,
+      });
+    }
+  });
+
+  it("le rôle de l'API ne possède aucune table", async () => {
+    const rows = await owner.db.execute<{ n: number }>(
+      sql`select count(*)::int as n from pg_tables where schemaname = 'public' and tableowner = 'timbak_app'`,
+    );
+    expect(rows[0]?.n).toBe(0);
+  });
+});

@@ -1,0 +1,80 @@
+import type { Me, PairingCodeResponse, SessionResponse, TeamMember } from "@timbak/shared";
+
+export const TOKEN_KEY = "timbak.session";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(code);
+  }
+}
+
+export type TokenStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/**
+ * Seul accès des écrans à l'API. Garde le jeton de session (ADR-019 : stockage simple de l'application
+ * en T0.2), l'envoie dans `Authorization` et l'oublie dès que le serveur répond 401.
+ */
+export function createApiClient(baseUrl: string, storage: TokenStorage) {
+  async function call<T>(method: "GET" | "POST", path: string, body?: object): Promise<T> {
+    const token = storage.getItem(TOKEN_KEY);
+    const headers: Record<string, string> = {};
+    if (body) headers["content-type"] = "application/json";
+    if (token) headers["authorization"] = `Bearer ${token}`;
+    let res: Response;
+    try {
+      res = await fetch(`${baseUrl}${path}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
+    } catch {
+      throw new ApiError(0, "RESEAU");
+    }
+    if (res.status === 401 && token) storage.removeItem(TOKEN_KEY);
+    if (res.status === 204) return undefined as T;
+    const data: unknown = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const code = typeof data === "object" && data !== null && "error" in data ? String(data.error) : "ERREUR";
+      throw new ApiError(res.status, code);
+    }
+    return data as T;
+  }
+
+  const keep = (s: SessionResponse) => {
+    storage.setItem(TOKEN_KEY, s.token);
+  };
+
+  return {
+    hasSession: () => storage.getItem(TOKEN_KEY) !== null,
+    signup: (organizationName: string, displayName: string, email: string) =>
+      call<{ ok: true }>("POST", "/auth/signup", { organizationName, displayName, email }),
+    requestCode: (email: string) => call<{ ok: true }>("POST", "/auth/login/request", { email }),
+    verifyCode: async (email: string, code: string) => keep(await call<SessionResponse>("POST", "/auth/login/verify", { email, code })),
+    pair: async (code: string) => keep(await call<SessionResponse>("POST", "/auth/pair", { code })),
+    logout: async () => {
+      try {
+        await call<void>("POST", "/auth/logout", {});
+      } finally {
+        storage.removeItem(TOKEN_KEY);
+      }
+    },
+    me: () => call<Me>("GET", "/me"),
+    team: () => call<TeamMember[]>("GET", "/team"),
+    addFieldUser: (displayName: string) => call<PairingCodeResponse>("POST", "/team/field-users", { displayName }),
+    newPairingCode: (userId: string) => call<PairingCodeResponse>("POST", `/team/${userId}/pairing-code`, {}),
+    disable: (userId: string) => call<void>("POST", `/team/${userId}/disable`, {}),
+  };
+}
+
+export type ApiClient = ReturnType<typeof createApiClient>;
+
+/** Message simple pour le dirigeant ou le salarié, sans jargon. */
+export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" = "general"): string {
+  if (!(error instanceof ApiError)) return "Une erreur est survenue. Réessayez.";
+  if (error.status === 0) return "Impossible de joindre Timbak. Vérifiez votre connexion internet.";
+  if (error.status === 429) return "Trop d'essais. Réessayez dans un quart d'heure.";
+  if (error.status === 401 && context === "connexion") return "Le code n'est pas bon ou a expiré. Demandez-en un nouveau.";
+  if (error.status === 401 && context === "acces")
+    return "Ce code d'accès n'est pas bon ou a expiré. Demandez-en un nouveau à votre responsable.";
+  if (error.status === 400) return "Vérifiez les informations saisies.";
+  return "Une erreur est survenue. Réessayez.";
+}

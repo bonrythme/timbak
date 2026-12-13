@@ -1,7 +1,9 @@
+import type { Db } from "@timbak/db";
 import { afterAll, describe, expect, it } from "vitest";
-import { buildServer } from "./server.js";
+import { testServer } from "./test-support.js";
 
-const server = buildServer();
+// Aucune requête ne touche la base dans ces tests.
+const { server } = testServer({} as Db);
 
 afterAll(async () => {
   await server.close();
@@ -17,5 +19,43 @@ describe("API Timbak", () => {
   it("répond 404 sur une route inconnue", async () => {
     const res = await server.inject({ method: "GET", url: "/inconnu" });
     expect(res.statusCode).toBe(404);
+  });
+
+  it("refuse une route protégée sans jeton, sans toucher la base", async () => {
+    const res = await server.inject({ method: "GET", url: "/me" });
+    expect(res.statusCode).toBe(401);
+    const bad = await server.inject({ method: "GET", url: "/me", headers: { authorization: "Bearer trop-court" } });
+    expect(bad.statusCode).toBe(401);
+  });
+});
+
+describe("erreurs internes", () => {
+  it("ne renvoient ni requête ni paramètre au client, ni dans les journaux", async () => {
+    const failing = {
+      execute: async () => {
+        throw new Error("Failed query: select auth_private.signup($1) params: parametre-secret@exemple.fr", {
+          cause: { code: "22021" },
+        });
+      },
+    } as unknown as Db;
+    const t = testServer(failing);
+    const res = await t.server.inject({
+      method: "POST",
+      url: "/auth/signup",
+      payload: { organizationName: "Org", displayName: "P", email: "parametre-secret@exemple.fr" },
+    });
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toEqual({ error: "ERREUR" });
+    const logs = t.logs.join("\n");
+    expect(logs).toContain("22021");
+    expect(logs).not.toContain("parametre-secret");
+    expect(logs).not.toContain("Failed query");
+    await t.server.close();
+  });
+
+  it("un JSON mal formé reçoit une réponse sobre", async () => {
+    const res = await server.inject({ method: "POST", url: "/auth/login/request", payload: "{pas du json", headers: { "content-type": "application/json" } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: "DONNEES_INVALIDES" });
   });
 });

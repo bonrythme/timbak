@@ -9,7 +9,7 @@ test("l'écran d'accueil s'affiche sans erreur", async ({ page }) => {
 
   await page.goto("/");
 
-  await expect(page.getByRole("heading", { name: "Timbak" })).toBeVisible();
+  await expect(page.getByText("Timbak", { exact: true })).toBeVisible();
   const fond = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   expect(fond).toBe("rgb(19, 19, 20)");
   const taille = await page.evaluate(() => getComputedStyle(document.body).fontSize);

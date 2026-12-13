@@ -11,8 +11,9 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "test:e2e": "pnpm -r --if-present test:e2e",
-    "db:migrate": "pnpm --filter @timbak/db db:migrate"
+    "test:e2e": "pnpm -r --workspace-concurrency=1 --if-present test:e2e",
+    "db:migrate": "pnpm --filter @timbak/db db:migrate",
+    "db:dev-roles": "pnpm --filter @timbak/db db:dev-roles"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
