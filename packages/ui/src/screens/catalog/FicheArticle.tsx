@@ -26,7 +26,7 @@ export function FicheArticle(props: {
   const [reference, setReference] = useState(it?.reference ?? "");
   const [unit, setUnit] = useState<StockUnit>(it?.unit ?? "PIECE");
   const [price, setPrice] = useState(priceInput(it?.unitPriceCents ?? null));
-  const [vat, setVat] = useState<VatCategory>(it?.vatCategory ?? "NORMAL");
+  const [vat, setVat] = useState<VatCategory | "">(it?.vatCategory ?? "NORMAL");
   const [purchase, setPurchase] = useState(priceInput(it?.purchasePriceCents ?? null));
   const [vatInfo, setVatInfo] = useState<VatCategoriesDto | null>(null);
   const [busy, setBusy] = useState(false);
@@ -34,7 +34,11 @@ export function FicheArticle(props: {
   const frozen = it?.hasMovements === true;
 
   useEffect(() => {
-    props.api.vatCategories().then(setVatInfo, () => setVatInfo(null));
+    props.api.vatCategories().then((info) => {
+      setVatInfo(info);
+      // Catégorie absente du territoire (ou disparue) : jamais affichée comme une autre ; le dirigeant choisit.
+      setVat((v) => (info.options.some((o) => o.category === v) ? v : ""));
+    }, () => setVatInfo(null));
   }, [props.api]);
 
   async function save(e: FormEvent) {
@@ -43,6 +47,8 @@ export function FicheArticle(props: {
     const purchaseCents = purchase.trim() ? parseEuros(purchase) : null;
     if (!label.trim()) return setError("Donnez un nom.");
     if (cents === null || (purchase.trim() && purchaseCents === null)) return setError("Écrivez les prix en euros, par exemple 90 ou 14,90.");
+    if (cents > 1_000_000 * 100 || (purchaseCents ?? 0) > 1_000_000 * 100) return setError("Un prix ne peut pas dépasser 1 000 000 €.");
+    if (vat === "") return setError("Choisissez le taux de TVA.");
     const input: CatalogItemInput = { kind, label: label.trim(), reference: reference.trim() || null, unit, unitPriceCents: cents, vatCategory: vat, purchasePriceCents: purchaseCents };
     setBusy(true);
     setError(null);
@@ -123,8 +129,9 @@ export function FicheArticle(props: {
           {vatInfo?.chargesVat !== false && (
             <Label className="flex flex-col gap-2">
               TVA
-              <select className={selectClass} value={vat} onChange={(e) => setVat(e.target.value as VatCategory)}>
-                {(vatInfo?.options ?? [{ category: vat, rateBp: 0, label: "TVA" }]).map((o) => (
+              <select className={selectClass} value={vat} onChange={(e) => setVat(e.target.value as VatCategory | "")}>
+                {vat === "" && <option value="">Taux à choisir</option>}
+                {(vatInfo?.options ?? (vat ? [{ category: vat, rateBp: 0, label: "TVA" }] : [])).map((o) => (
                   <option key={o.category} value={o.category}>
                     {vatInfo ? `${o.label} — ${formatBasisPoints(o.rateBp)}` : o.label}
                   </option>

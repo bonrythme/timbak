@@ -22,6 +22,7 @@ export {
   recordStockMovement,
   releaseStock,
   reserveStock,
+  searchStockArticles,
   setCatalogItemArchived,
   updateCatalogItem,
   type CatalogRow,

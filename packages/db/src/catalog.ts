@@ -33,7 +33,13 @@ export interface CatalogRow {
   level: StockLevel | null;
 }
 
+/** Plafond de fiches actives par entreprise (MAX_CATALOG_ITEMS de @timbak/shared) : refusé avec un message, jamais coupé en silence. */
 const MAX_ITEMS = 500;
+
+async function catalogFull(tx: Tx): Promise<boolean> {
+  const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(catalogItems).where(isNull(catalogItems.archivedAt));
+  return (r?.n ?? 0) >= MAX_ITEMS;
+}
 const UNIQUE_VIOLATION = "23505";
 
 function isUniqueViolation(e: unknown): boolean {
@@ -116,7 +122,10 @@ async function guardedUnique<T>(tx: Tx, fn: (sp: Tx) => Promise<T>): Promise<T |
   }
 }
 
-export async function createCatalogItem(tx: Tx, input: CatalogItemInput, userId: string): Promise<{ id: string } | { error: "NOM_EN_DOUBLE" }> {
+export async function createCatalogItem(tx: Tx, input: CatalogItemInput, userId: string): Promise<{ id: string } | { error: "NOM_EN_DOUBLE" | "CATALOGUE_PLEIN" }> {
+  // Verrou de l'entreprise : deux créations simultanées ne dépassent pas le plafond ensemble.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('catalog:' || current_setting('app.org_id', true)))`);
+  if (await catalogFull(tx)) return { error: "CATALOGUE_PLEIN" };
   if (await labelTaken(tx, input.label, null)) return { error: "NOM_EN_DOUBLE" };
   const orgId = sql<string>`nullif(current_setting('app.org_id', true), '')::uuid`;
   const r = await guardedUnique(tx, async (sp) => {
@@ -132,21 +141,25 @@ export async function createCatalogItem(tx: Tx, input: CatalogItemInput, userId:
 
 export async function updateCatalogItem(tx: Tx, id: string, input: CatalogItemInput): Promise<"OK" | "INTROUVABLE" | "NOM_EN_DOUBLE" | "TYPE_FIGE"> {
   const [cur] = await tx
-    .select({ kind: catalogItems.kind, unit: catalogItems.unit, archivedAt: catalogItems.archivedAt, hasMovements: hasMovementsSql })
+    .select({ kind: catalogItems.kind, unit: catalogItems.unit, archivedAt: catalogItems.archivedAt })
     .from(catalogItems)
     .where(eq(catalogItems.id, id))
     .for("update");
   if (!cur) return "INTROUVABLE";
-  if (cur.hasMovements && (cur.kind !== input.kind || cur.unit !== input.unit)) return "TYPE_FIGE";
+  // Lu après le verrou, dans une requête à part : voit un premier mouvement validé pendant l'attente.
+  const [mv] = await tx.select({ x: sql<number>`1` }).from(stockMovements).where(eq(stockMovements.itemId, id)).limit(1);
+  if (mv && (cur.kind !== input.kind || cur.unit !== input.unit)) return "TYPE_FIGE";
   if (cur.archivedAt === null && (await labelTaken(tx, input.label, id))) return "NOM_EN_DOUBLE";
   const r = await guardedUnique(tx, (sp) => sp.update(catalogItems).set({ ...input, updatedAt: sql`now()` }).where(eq(catalogItems.id, id)));
   return r === "NOM_EN_DOUBLE" ? r : "OK";
 }
 
-export async function setCatalogItemArchived(tx: Tx, id: string, archived: boolean): Promise<"OK" | "INTROUVABLE" | "NOM_EN_DOUBLE"> {
+export async function setCatalogItemArchived(tx: Tx, id: string, archived: boolean): Promise<"OK" | "INTROUVABLE" | "NOM_EN_DOUBLE" | "CATALOGUE_PLEIN"> {
+  if (!archived) await tx.execute(sql`select pg_advisory_xact_lock(hashtext('catalog:' || current_setting('app.org_id', true)))`);
   const [cur] = await tx.select({ label: catalogItems.label, archivedAt: catalogItems.archivedAt }).from(catalogItems).where(eq(catalogItems.id, id)).for("update");
   if (!cur) return "INTROUVABLE";
   if ((cur.archivedAt !== null) === archived) return "OK";
+  if (!archived && (await catalogFull(tx))) return "CATALOGUE_PLEIN";
   if (!archived && (await labelTaken(tx, cur.label, id))) return "NOM_EN_DOUBLE";
   const r = await guardedUnique(tx, (sp) =>
     sp
@@ -155,6 +168,16 @@ export async function setCatalogItemArchived(tx: Tx, id: string, archived: boole
       .where(eq(catalogItems.id, id)),
   );
   return r === "NOM_EN_DOUBLE" ? r : "OK";
+}
+
+/** Articles actifs comptés en stock dont le nom contient `query` (sans casse), 10 au plus. Lecture seule (get_sellable_stock). */
+export async function searchStockArticles(tx: Tx, query: string): Promise<CatalogRow[]> {
+  const pattern = `%${query.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const rows = await selectRows(tx)
+    .where(and(isNull(catalogItems.archivedAt), eq(catalogItems.kind, "ARTICLE"), sql`lower(${catalogItems.label}) like ${pattern}`))
+    .orderBy(asc(sql`lower(${catalogItems.label})`))
+    .limit(10);
+  return rows.map(toRow);
 }
 
 export type StockSource = { kind: "DEVIS" | "FACTURE"; id: string };

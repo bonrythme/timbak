@@ -1,6 +1,6 @@
 import type { CompanyMemory } from "@timbak/shared";
 import { useEffect, useState } from "react";
-import { errorMessage, type ApiClient } from "../../api/client.js";
+import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { CheckboxOption } from "../../components/shadcn/checkbox.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
@@ -17,9 +17,16 @@ export function ReprendreMemoire(props: { api: ApiClient; onDone: () => void; on
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     props.api.onboarding().then((o) => {
-      const list = o.memory?.offers ?? [];
+      // Doublons (sans casse) retirés ; une prestation sans prix n'est pas cochée d'office.
+      const seen = new Set<string>();
+      const list = (o.memory?.offers ?? []).filter((x) => {
+        const k = x.label.trim().toLocaleLowerCase("fr");
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
       setOffers(list);
-      setChecked(list.map(() => true));
+      setChecked(list.map((x) => x.usualPriceCents !== null));
     }, (e) => setError(errorMessage(e)));
   }, [props.api]);
 
@@ -29,7 +36,12 @@ export function ReprendreMemoire(props: { api: ApiClient; onDone: () => void; on
     try {
       for (const [i, o] of offers.entries()) {
         if (!checked[i]) continue;
-        await props.api.createItem({ kind: "PRESTATION", label: o.label, reference: null, unit: "FORFAIT", unitPriceCents: o.usualPriceCents ?? 0, vatCategory: "NORMAL", purchasePriceCents: null });
+        try {
+          await props.api.createItem({ kind: "PRESTATION", label: o.label, reference: null, unit: "FORFAIT", unitPriceCents: o.usualPriceCents ?? 0, vatCategory: "NORMAL", purchasePriceCents: null });
+        } catch (err) {
+          // Déjà dans le catalogue (nouvel essai après une coupure) : on passe à la suivante.
+          if (!(err instanceof ApiError && err.code === "NOM_EN_DOUBLE")) throw err;
+        }
       }
       props.onDone();
     } catch (err) {
@@ -45,8 +57,8 @@ export function ReprendreMemoire(props: { api: ApiClient; onDone: () => void; on
       <div className="flex flex-col gap-2">
         {offers.map((o, i) => (
           <CheckboxOption
-            key={o.label}
-            label={o.usualPriceCents === null ? `${o.label} — prix à compléter` : `${o.label} — ${formatCents(o.usualPriceCents)}`}
+            key={i}
+            label={o.usualPriceCents === null ? `${o.label} — sans prix (0 €, à compléter ensuite)` : `${o.label} — ${formatCents(o.usualPriceCents)}`}
             checked={checked[i] ?? false}
             onCheckedChange={(v) => setChecked(checked.map((c, j) => (j === i ? v === true : c)))}
           />

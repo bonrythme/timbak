@@ -137,6 +137,40 @@ describe("catalogue : routes du dirigeant", () => {
     await t.server.close();
   });
 
+  it("catégorie de TVA absente du territoire : refusée (400 TVA_INDISPONIBLE)", async () => {
+    const t = testServer(app.db);
+    const admin = await newAdmin(t);
+    const r = await req(t, "POST", "/catalog", admin, { ...radiateur, vatCategory: "DOM_1_05" });
+    expect([r.statusCode, r.json()]).toEqual([400, { error: "TVA_INDISPONIBLE" }]);
+    const id = (await req(t, "POST", "/catalog", admin, radiateur)).json().id as string;
+    expect((await req(t, "PUT", `/catalog/${id}`, admin, { ...radiateur, vatCategory: "DOM_1_75" })).json()).toEqual({ error: "TVA_INDISPONIBLE" });
+    await t.server.close();
+  });
+
+  it("500 fiches actives au plus : la 501e est refusée avec un message, jamais coupée en silence", async () => {
+    const t = testServer(app.db);
+    const admin = await newAdmin(t);
+    const me = (await req(t, "GET", "/me", admin)).json();
+    await owner.db.execute(sql`insert into catalog_items (organization_id, kind, label, unit, unit_price_cents, vat_category, created_by)
+      select ${me.organization.id}::uuid, 'PRESTATION', 'Fiche ' || g, 'FORFAIT', 100, 'NORMAL', ${me.user.id}::uuid from generate_series(1, 500) g`);
+    const r = await req(t, "POST", "/catalog", admin, radiateur);
+    expect([r.statusCode, r.json()]).toEqual([409, { error: "CATALOGUE_PLEIN" }]);
+    const first = (await req(t, "GET", "/catalog", admin)).json().items[0].id as string;
+    await req(t, "POST", `/catalog/${first}/archive`, admin);
+    expect((await req(t, "POST", "/catalog", admin, radiateur)).statusCode).toBe(201);
+    expect((await req(t, "POST", `/catalog/${first}/restore`, admin)).json()).toEqual({ error: "CATALOGUE_PLEIN" });
+    await t.server.close();
+  });
+
+  it("aucun mouvement sur un article retiré", async () => {
+    const t = testServer(app.db);
+    const admin = await newAdmin(t);
+    const id = (await req(t, "POST", "/catalog", admin, radiateur)).json().id as string;
+    await req(t, "POST", `/catalog/${id}/archive`, admin);
+    expect((await req(t, "POST", `/catalog/${id}/reception`, admin, { quantity: "2" })).json()).toEqual({ error: "ARTICLE_RETIRE" });
+    await t.server.close();
+  });
+
   it("catégories de TVA : métropole par défaut tant que les taux ne sont pas confirmés", async () => {
     const t = testServer(app.db);
     const admin = await newAdmin(t);

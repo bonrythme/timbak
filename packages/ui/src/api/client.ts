@@ -164,10 +164,14 @@ export function errorMessage(error: unknown, context: "connexion" | "acces" | "g
   if (error.status === 401 && context === "connexion") return "Le code n'est pas bon ou a expiré. Demandez-en un nouveau.";
   if (error.status === 401 && context === "acces")
     return "Ce code d'accès n'est pas bon ou a expiré. Demandez-en un nouveau à votre responsable.";
+  if (error.code === "UNITE_ENTIERE") return "Cette unité se compte en nombres entiers.";
+  if (error.code === "TVA_INDISPONIBLE") return "Ce taux de TVA n'existe pas dans votre territoire. Choisissez-en un autre.";
+  if (error.code === "CATALOGUE_PLEIN") return "Votre catalogue compte déjà 500 fiches. Retirez-en une pour en ajouter.";
+  if (error.code === "ARTICLE_RETIRE") return "Cet article a été retiré du catalogue : rien n'a été enregistré.";
+  if (error.code === "SOLDE_HORS_BORNES") return "Quantité trop grande : rien n'a été enregistré.";
   if (error.status === 400) return "Vérifiez les informations saisies.";
   if (error.code === "NOM_EN_DOUBLE") return "Ce nom existe déjà dans votre catalogue.";
   if (error.code === "TYPE_FIGE") return "Cet article a déjà du stock enregistré : son type et son unité ne changent plus.";
-  if (error.code === "UNITE_ENTIERE") return "Cette unité se compte en nombres entiers.";
   if (error.status === 404) return "Introuvable. Il a peut-être été retiré.";
   if (error.status === 409) return "Les taux viennent de changer. Vérifiez la nouvelle liste avant de confirmer.";
   return "Une erreur est survenue. Réessayez.";

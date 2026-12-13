@@ -104,6 +104,7 @@ ALTER TABLE stock_movements ENABLE ALWAYS TRIGGER stock_movements_no_change;--> 
 ALTER TABLE stock_movements ENABLE ALWAYS TRIGGER stock_movements_no_truncate;--> statement-breakpoint
 CREATE TRIGGER catalog_items_no_truncate BEFORE TRUNCATE ON catalog_items
   FOR EACH STATEMENT EXECUTE FUNCTION stock_movements_append_only();--> statement-breakpoint
+ALTER TABLE catalog_items ENABLE ALWAYS TRIGGER catalog_items_no_truncate;--> statement-breakpoint
 -- Un mouvement ne vise qu'un article compté en stock, et respecte les unités entières (pièce, forfait).
 CREATE FUNCTION stock_movements_check_item() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE

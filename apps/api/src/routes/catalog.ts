@@ -12,6 +12,7 @@ import {
   type Db,
   type OrgContext,
   type Role,
+  type Tx,
 } from "@timbak/db";
 import {
   catalogItemAdminDtoSchema,
@@ -58,7 +59,23 @@ export function toAdminDto(r: CatalogRow): CatalogItemAdminDto {
   });
 }
 
-const STATUS_OF = { INTROUVABLE: 404, NOM_EN_DOUBLE: 409, TYPE_FIGE: 409 } as const;
+const STATUS_OF = { INTROUVABLE: 404, NOM_EN_DOUBLE: 409, TYPE_FIGE: 409, CATALOGUE_PLEIN: 409 } as const;
+
+/** Territoire confirmé (métropole tant que rien n'est confirmé) et catégories de TVA qui y ont un taux aujourd'hui. */
+async function vatContext(tx: Tx, today: string) {
+  const [settings] = await tx
+    .select({ territory: organizationTaxSettings.territory, chargesVat: organizationTaxSettings.chargesVat })
+    .from(organizationTaxSettings)
+    .orderBy(desc(organizationTaxSettings.confirmedAt))
+    .limit(1);
+  const territory: Territory = settings?.territory ?? "FR_METRO";
+  const rates = await loadRates(tx, territory, today);
+  const options = VAT_CATEGORIES.flatMap((category) => {
+    const r = findRate(rates, { tax: "TVA", territory, activityType: category, period: "ALL", date: today });
+    return r && r.rateBp !== null ? [{ category, rateBp: r.rateBp, label: r.label }] : [];
+  });
+  return { settings, options };
+}
 
 export function catalogRoutes(app: FastifyInstance, deps: CatalogDeps): void {
   const run = <T>(auth: AuthContext, fn: Parameters<typeof withOrgContext<T>>[2]) => withOrgContext<T>(deps.db, ctxOf(auth), fn);
@@ -81,17 +98,7 @@ export function catalogRoutes(app: FastifyInstance, deps: CatalogDeps): void {
   app.get("/catalog/vat-categories", { config: ADMIN_ONLY }, async (request) => {
     const today = todayInParis(deps.now());
     return run(authOf(request), async (tx) => {
-      const [settings] = await tx
-        .select({ territory: organizationTaxSettings.territory, chargesVat: organizationTaxSettings.chargesVat })
-        .from(organizationTaxSettings)
-        .orderBy(desc(organizationTaxSettings.confirmedAt))
-        .limit(1);
-      const territory: Territory = settings?.territory ?? "FR_METRO";
-      const rates = await loadRates(tx, territory, today);
-      const options = VAT_CATEGORIES.flatMap((category) => {
-        const r = findRate(rates, { tax: "TVA", territory, activityType: category, period: "ALL", date: today });
-        return r && r.rateBp !== null ? [{ category, rateBp: r.rateBp, label: r.label }] : [];
-      });
+      const { settings, options } = await vatContext(tx, today);
       return vatCategoriesDtoSchema.parse({ confirmed: Boolean(settings), chargesVat: settings ? settings.chargesVat === "YES" : true, options });
     });
   });
@@ -101,11 +108,12 @@ export function catalogRoutes(app: FastifyInstance, deps: CatalogDeps): void {
     if (!parsed.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
     const auth = authOf(request);
     const out = await run(auth, async (tx) => {
+      if (!(await vatContext(tx, todayInParis(deps.now()))).options.some((o) => o.category === parsed.data.vatCategory)) return { error: "TVA_INDISPONIBLE" } as const;
       const r = await createCatalogItem(tx, parsed.data, auth.userId);
       return "error" in r ? r : await getCatalogItem(tx, r.id);
     });
     if (!out) throw new Error("fiche créée introuvable");
-    if ("error" in out) return reply.code(409).send(out);
+    if ("error" in out) return reply.code(out.error === "TVA_INDISPONIBLE" ? 400 : 409).send(out);
     return reply.code(201).send(toAdminDto(out));
   });
 
@@ -115,9 +123,13 @@ export function catalogRoutes(app: FastifyInstance, deps: CatalogDeps): void {
     const parsed = catalogItemUpdateSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
     const out = await run(authOf(request), async (tx) => {
+      // Une fiche ancienne garde sa catégorie même si elle a disparu ; une nouvelle catégorie doit exister aujourd'hui.
+      const before = await getCatalogItem(tx, id);
+      if (before && before.vatCategory !== parsed.data.vatCategory && !(await vatContext(tx, todayInParis(deps.now()))).options.some((o) => o.category === parsed.data.vatCategory)) return "TVA_INDISPONIBLE" as const;
       const r = await updateCatalogItem(tx, id, parsed.data);
       return r === "OK" ? await getCatalogItem(tx, id) : r;
     });
+    if (out === "TVA_INDISPONIBLE") return reply.code(400).send({ error: out });
     if (typeof out === "string") return reply.code(STATUS_OF[out]).send({ error: out });
     return toAdminDto(out!);
   });
@@ -146,6 +158,7 @@ export function catalogRoutes(app: FastifyInstance, deps: CatalogDeps): void {
         const item = await getCatalogItem(tx, id);
         if (!item) return { status: 404, error: "INTROUVABLE" } as const;
         if (item.kind !== "ARTICLE") return { status: 400, error: "PAS_UN_ARTICLE" } as const;
+        if (item.archived) return { status: 409, error: "ARTICLE_RETIRE" } as const;
         const qty = parseQuantity(text, item.unit);
         if (typeof qty !== "number") return { status: 400, error: qty.error } as const;
         const r = await recordStockMovement(tx, { itemId: id, kind, qtyMilli: qty, note: parsed.data.note ?? null });
