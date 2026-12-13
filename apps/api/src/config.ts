@@ -1,3 +1,6 @@
+import { createBrevoSender } from "./providers/brevo.js";
+import { createConsoleSender, type EmailSender } from "./providers/email.js";
+
 /** Configuration de l'API, lue depuis les variables d'environnement (jamais depuis un fichier commité). */
 export interface Config {
   appDatabaseUrl: string;
@@ -53,4 +56,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     // Nombre de proxys de confiance devant l'API (1 derrière Coolify) : ne jamais faire confiance à toute la chaîne.
     trustProxy: /^\d+$/.test(env["TRUST_PROXY"] ?? "") ? Number(env["TRUST_PROXY"]) : false,
   };
+}
+
+/** Mode console seulement si EMAIL_MODE=console (développement ; refusé en production par loadConfig). */
+export function emailSenderFor(config: Config): EmailSender {
+  return config.consoleEmail || !config.brevoApiKey
+    ? createConsoleSender((line) => console.log(line), process.env["DEV_EMAIL_OUTBOX"])
+    : createBrevoSender({ apiKey: config.brevoApiKey, from: config.emailFrom });
 }

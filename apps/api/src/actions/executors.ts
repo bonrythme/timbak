@@ -10,8 +10,8 @@ export interface ExecutorDeps {
 }
 /** Ce que le serveur ajoute au contenu validé (jamais modifiable par l'IA) : nom de l'entreprise, adresse de réponse. */
 export interface ExecutionContext {
-  fromName?: string;
-  replyTo?: string;
+  fromName?: string | undefined;
+  replyTo?: string | undefined;
 }
 type Executor = (payload: unknown, deps: ExecutorDeps, context: ExecutionContext) => Promise<SendResult>;
 
