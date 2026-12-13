@@ -102,7 +102,7 @@ export const quoteDraftInputSchema = z
   .strict();
 export type QuoteDraftInput = z.infer<typeof quoteDraftInputSchema>;
 
-export const SIGN_BLOCKERS = ["SIGNATURE_MANQUANTE", "TAUX_A_CONFIRMER", "SANS_CLIENT", "SANS_LIGNE", "IDENTITE_MANQUANTE"] as const;
+export const SIGN_BLOCKERS = ["SIGNATURE_MANQUANTE", "TAUX_A_CONFIRMER", "TVA_INDISPONIBLE", "SANS_CLIENT", "SANS_LIGNE", "IDENTITE_MANQUANTE"] as const;
 export type SignBlocker = (typeof SIGN_BLOCKERS)[number];
 
 const cents = z.number().int().min(0);
