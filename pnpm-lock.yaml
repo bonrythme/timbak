@@ -125,6 +125,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@timbak/shared':
+        specifier: workspace:*
+        version: link:../shared
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(postgres@4.3.0)
