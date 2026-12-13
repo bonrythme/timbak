@@ -2,6 +2,7 @@
 -- L'API se connecte avec le rôle `timbak_app` : ni administrateur, ni exempté de RLS, ni propriétaire des tables.
 -- Une ligne n'est visible et modifiable que si son entreprise est celle déclarée pour la transaction
 -- (`set_config('app.org_id', ..., true)` posé par `withOrgContext`). Sans déclaration : rien n'est visible.
+-- Les migrations s'exécutent avec un utilisateur administrateur PostgreSQL (docs/ops-roles-postgres.md).
 
 DO $$
 BEGIN

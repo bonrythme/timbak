@@ -1,6 +1,7 @@
 import cors from "@fastify/cors";
 import type { Db } from "@timbak/db";
-import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
+import type { Server } from "node:http";
+import Fastify, { type FastifyError, type FastifyHttpOptions, type FastifyInstance, type FastifyServerOptions } from "fastify";
 import { registerAuth } from "./auth/plugin.js";
 import type { Config } from "./config.js";
 import type { EmailSender } from "./providers/email.js";
@@ -17,7 +18,13 @@ export interface ServerDeps {
 }
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
-  const app = Fastify({ logger: deps.logger ?? false, trustProxy: deps.config.trustProxy ?? false });
+  // Faire confiance à exactement N proxys (1 derrière Coolify), jamais à toute la chaîne X-Forwarded-For.
+  const hops = deps.config.trustProxy ?? false;
+  const options: FastifyHttpOptions<Server> = {
+    logger: deps.logger ?? false,
+    trustProxy: hops === false ? false : (_address: string, hop: number) => hop < hops,
+  };
+  const app: FastifyInstance = Fastify(options);
   const now = deps.now ?? (() => new Date());
 
   void app.register(cors, {
@@ -26,6 +33,17 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     allowedHeaders: ["authorization", "content-type"],
   });
   registerAuth(app, { db: deps.db, now });
+
+  // Aucune erreur interne (requête SQL, paramètres, pile d'appels) ne part vers le client ni dans les journaux.
+  app.setErrorHandler((error: FastifyError, request, reply) => {
+    const status = typeof error.statusCode === "number" && error.statusCode < 500 ? error.statusCode : 500;
+    if (status >= 500) {
+      const cause = (error as { cause?: { code?: unknown } }).cause;
+      request.log.error({ errorName: error.name, sqlState: typeof cause?.code === "string" ? cause.code : undefined }, "erreur interne");
+      return reply.code(500).send({ error: "ERREUR" });
+    }
+    return reply.code(status).send({ error: "DONNEES_INVALIDES" });
+  });
 
   app.get("/health", { config: { access: "public" } }, async () => ({ status: "ok" as const }));
   authRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, email: deps.email, now });

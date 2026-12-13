@@ -79,6 +79,18 @@ describe("codes de connexion du dirigeant", () => {
     expect(await requestLoginCode(app.db, { email, codeHash: h("c5"), expiresAt: inMin(10, t2), now: t2 })).toEqual({ issued: true });
   });
 
+  it("au plus 10 envois par 24 heures", async () => {
+    const email = uniqueEmail();
+    await signup(app.db, { orgName: "Org", displayName: "Paul", email });
+    const t = now();
+    let issued = 0;
+    for (let i = 0; i < 12; i++) {
+      const at = inMin(16 * i, t); // un envoi toutes les 16 minutes : jamais bloqué par la règle du quart d'heure
+      if ((await requestLoginCode(app.db, { email, codeHash: h(`d${i}`), expiresAt: inMin(10, at), now: at })).issued) issued++;
+    }
+    expect(issued).toBe(10);
+  });
+
   it("5 mauvais essais bloquent le code, même le bon ensuite", async () => {
     const email = uniqueEmail();
     await signup(app.db, { orgName: "Org", displayName: "Paul", email });

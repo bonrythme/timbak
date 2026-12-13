@@ -2,6 +2,7 @@
 -- Les fonctions appartiennent à `timbak_auth` (ne peut pas se connecter, non exempté de RLS) : ce rôle a
 -- ses propres politiques RLS, explicites ci-dessous. L'API (`timbak_app`) peut seulement les exécuter.
 -- Elles ne reçoivent jamais un code ou un jeton en clair, seulement des empreintes.
+-- Chaque jointure vérifie aussi que l'utilisateur appartient à la même entreprise que la ligne lue.
 
 DO $$
 BEGIN
@@ -12,8 +13,6 @@ END
 $$;
 --> statement-breakpoint
 ALTER ROLE timbak_auth NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
---> statement-breakpoint
-GRANT timbak_auth TO CURRENT_USER;
 --> statement-breakpoint
 GRANT USAGE ON SCHEMA public TO timbak_auth;
 --> statement-breakpoint
@@ -81,8 +80,11 @@ BEGIN
   END IF;
   -- Sérialise les demandes simultanées pour un même dirigeant (le plafond de 3 reste exact).
   PERFORM pg_advisory_xact_lock(hashtextextended('login_code:' || v_user.id::text, 0));
+  -- 3 codes par quart d'heure et 10 par 24 h (au plus 50 essais par jour sur 1 million de codes possibles).
   IF (SELECT count(*) FROM public.login_codes
-       WHERE user_id = v_user.id AND created_at > p_now - interval '15 minutes') >= 3 THEN
+       WHERE user_id = v_user.id AND created_at > p_now - interval '15 minutes') >= 3
+     OR (SELECT count(*) FROM public.login_codes
+       WHERE user_id = v_user.id AND created_at > p_now - interval '24 hours') >= 10 THEN
     RETURN false;
   END IF;
   UPDATE public.login_codes SET consumed_at = p_now WHERE user_id = v_user.id AND consumed_at IS NULL;
@@ -102,7 +104,7 @@ DECLARE
   v_code public.login_codes%ROWTYPE;
 BEGIN
   SELECT c.* INTO v_code
-    FROM public.login_codes c JOIN public.users u ON u.id = c.user_id
+    FROM public.login_codes c JOIN public.users u ON u.id = c.user_id AND u.organization_id = c.organization_id
    WHERE u.email = p_email AND u.role = 'ADMIN' AND u.status = 'ACTIVE'
      AND c.consumed_at IS NULL AND c.expires_at > p_now
    ORDER BY c.created_at DESC
@@ -134,7 +136,7 @@ AS $$
    WHERE p.code_hash = p_code_hash
      AND p.consumed_at IS NULL
      AND p.expires_at > p_now
-     AND u.id = p.user_id AND u.status = 'ACTIVE'
+     AND u.id = p.user_id AND u.organization_id = p.organization_id AND u.status = 'ACTIVE'
   RETURNING p.user_id, p.organization_id;
 $$;
 --> statement-breakpoint
@@ -147,7 +149,7 @@ AS $$
 BEGIN
   RETURN QUERY
   SELECT s.id, u.id, s.organization_id, u.role, u.display_name
-    FROM public.sessions s JOIN public.users u ON u.id = s.user_id
+    FROM public.sessions s JOIN public.users u ON u.id = s.user_id AND u.organization_id = s.organization_id
    WHERE s.token_hash = p_token_hash
      AND s.revoked_at IS NULL
      AND s.expires_at > p_now

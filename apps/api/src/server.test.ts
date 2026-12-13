@@ -28,3 +28,34 @@ describe("API Timbak", () => {
     expect(bad.statusCode).toBe(401);
   });
 });
+
+describe("erreurs internes", () => {
+  it("ne renvoient ni requête ni paramètre au client, ni dans les journaux", async () => {
+    const failing = {
+      execute: async () => {
+        throw new Error("Failed query: select auth_private.signup($1) params: parametre-secret@exemple.fr", {
+          cause: { code: "22021" },
+        });
+      },
+    } as unknown as Db;
+    const t = testServer(failing);
+    const res = await t.server.inject({
+      method: "POST",
+      url: "/auth/signup",
+      payload: { organizationName: "Org", displayName: "P", email: "parametre-secret@exemple.fr" },
+    });
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toEqual({ error: "ERREUR" });
+    const logs = t.logs.join("\n");
+    expect(logs).toContain("22021");
+    expect(logs).not.toContain("parametre-secret");
+    expect(logs).not.toContain("Failed query");
+    await t.server.close();
+  });
+
+  it("un JSON mal formé reçoit une réponse sobre", async () => {
+    const res = await server.inject({ method: "POST", url: "/auth/login/request", payload: "{pas du json", headers: { "content-type": "application/json" } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: "DONNEES_INVALIDES" });
+  });
+});

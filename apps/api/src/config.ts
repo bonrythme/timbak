@@ -6,8 +6,10 @@ export interface Config {
   emailFrom: string;
   appOrigins: string[];
   isProduction: boolean;
+  /** Mode développement explicite (`EMAIL_MODE=console`) : codes affichés dans le terminal au lieu d'être envoyés. */
+  consoleEmail: boolean;
   /** Derrière le proxy de Coolify : lire la vraie adresse du client (limiteur d'essais). */
-  trustProxy: boolean;
+  trustProxy: number | false;
 }
 
 /** Valeur factice de `.env.example` : interdite en production. */
@@ -18,8 +20,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const authSecret = env["AUTH_SECRET"] ?? "";
   if (authSecret.length < 32) throw new Error("AUTH_SECRET doit faire au moins 32 caractères.");
   const brevoApiKey = env["BREVO_API_KEY"]?.trim() || null;
-  if (isProduction && brevoApiKey === null) throw new Error("BREVO_API_KEY est obligatoire en production.");
-  if (isProduction && authSecret === DEV_AUTH_SECRET) throw new Error("AUTH_SECRET de développement interdit en production.");
+  // Le mode développement doit être demandé explicitement : oublier NODE_ENV ne suffit pas à l'activer.
+  const consoleEmail = env["EMAIL_MODE"] === "console";
+  if (consoleEmail && isProduction) throw new Error("EMAIL_MODE=console est interdit en production.");
+  if (!consoleEmail && brevoApiKey === null) throw new Error("BREVO_API_KEY est obligatoire (ou EMAIL_MODE=console en développement).");
+  if (!consoleEmail && authSecret === DEV_AUTH_SECRET) throw new Error("AUTH_SECRET de développement réservé à EMAIL_MODE=console.");
   const appDatabaseUrl = env["APP_DATABASE_URL"];
   if (!appDatabaseUrl) throw new Error("APP_DATABASE_URL est obligatoire.");
   return {
@@ -32,6 +37,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       .map((o) => o.trim())
       .filter((o) => o.length > 0),
     isProduction,
-    trustProxy: env["TRUST_PROXY"] === "true",
+    consoleEmail,
+    // Nombre de proxys de confiance devant l'API (1 derrière Coolify) : ne jamais faire confiance à toute la chaîne.
+    trustProxy: /^\d+$/.test(env["TRUST_PROXY"] ?? "") ? Number(env["TRUST_PROXY"]) : false,
   };
 }

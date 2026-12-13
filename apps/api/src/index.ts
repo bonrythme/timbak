@@ -6,10 +6,11 @@ import { buildServer } from "./server.js";
 
 const config = loadConfig(process.env);
 const { db } = createDb(config.appDatabaseUrl);
-// Sans clé Brevo (développement seulement : loadConfig refuse ce cas en production), le code s'affiche ici.
-const email = config.brevoApiKey
-  ? createBrevoSender({ apiKey: config.brevoApiKey, from: config.emailFrom })
-  : createConsoleSender((line) => console.log(line), process.env["DEV_EMAIL_OUTBOX"]);
+// Mode console seulement si EMAIL_MODE=console (développement ; refusé en production par loadConfig).
+const email =
+  config.consoleEmail || !config.brevoApiKey
+    ? createConsoleSender((line) => console.log(line), process.env["DEV_EMAIL_OUTBOX"])
+    : createBrevoSender({ apiKey: config.brevoApiKey, from: config.emailFrom });
 
 const server = buildServer({ db, config, email, logger: { level: config.isProduction ? "info" : "warn" } });
 const port = Number(process.env["PORT"] ?? 3000);

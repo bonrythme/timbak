@@ -84,6 +84,29 @@ describe("isolation entre entreprises (RLS)", () => {
     ).rejects.toThrow();
   });
 
+  it("une ligne de A ne peut pas viser un utilisateur de B (clés étrangères composées)", async () => {
+    // Même avec la connexion propriétaire (qui ignore la RLS en dev), la base refuse le mélange.
+    await expect(
+      owner.db.insert(sessions).values({ organizationId: A.orgId, userId: B.adminId, tokenHash: randomBytes(32), expiresAt: later() }),
+    ).rejects.toThrow();
+    await expect(
+      owner.db
+        .insert(pairingCodes)
+        .values({ organizationId: A.orgId, userId: A.fieldId, codeHash: randomBytes(32), expiresAt: later(), createdBy: B.adminId }),
+    ).rejects.toThrow();
+    await expect(
+      withOrgContext(app.db, { orgId: A.orgId }, (tx) =>
+        tx.insert(loginCodes).values({ organizationId: A.orgId, userId: B.adminId, codeHash: randomBytes(32), expiresAt: later() }),
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("un email non normalisé est refusé par la base", async () => {
+    await expect(
+      owner.db.insert(users).values({ organizationId: A.orgId, email: " Paul@Exemple.fr", displayName: "P", role: "FIELD" }),
+    ).rejects.toThrow();
+  });
+
   it("déplacer une ligne de A vers B est refusé", async () => {
     await expect(
       withOrgContext(app.db, { orgId: A.orgId }, (tx) => tx.update(users).set({ organizationId: B.orgId }).where(eq(users.id, A.fieldId))),

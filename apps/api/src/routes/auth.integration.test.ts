@@ -21,9 +21,14 @@ const post = (t: T, url: string, payload: object, token?: string) =>
   t.server.inject({ method: "POST", url, payload, headers: token ? { authorization: `Bearer ${token}` } : {} });
 const getMe = (t: T, token: string) => t.server.inject({ method: "GET", url: "/me", headers: { authorization: `Bearer ${token}` } });
 
+async function lastCode(t: T, n: number) {
+  return (await t.waitForEmails(n)).at(-1)!.code;
+}
+
 async function signupAndLogin(t: T, email = uniqueEmail()) {
+  const before = t.email.sent.length;
   await post(t, "/auth/signup", { organizationName: "Menuiserie Paul", displayName: "Paul", email });
-  const code = t.email.sent.at(-1)!.code;
+  const code = await lastCode(t, before + 1);
   const res = await post(t, "/auth/login/verify", { email, code });
   return { email, token: res.json().token as string, res };
 }
@@ -35,6 +40,7 @@ describe("connexion du dirigeant", () => {
     const s = await post(t, "/auth/signup", { organizationName: "Menuiserie Paul", displayName: "Paul", email });
     expect(s.statusCode).toBe(202);
     expect(s.json()).toEqual({ ok: true });
+    await t.waitForEmails(1);
     expect(t.email.sent).toHaveLength(1);
     expect(t.email.sent[0]!.to).toBe(email);
     const v = await post(t, "/auth/login/verify", { email, code: t.email.sent[0]!.code });
@@ -48,14 +54,50 @@ describe("connexion du dirigeant", () => {
     await t.server.close();
   });
 
-  it("inscription avec un email existant : même réponse, aucun email", async () => {
+  it("inscription avec un email existant : même réponse, un code part, l'entreprise ne change pas", async () => {
     const t = testServer(app.db);
     const { email } = await signupAndLogin(t);
     const before = t.email.sent.length;
-    const s = await post(t, "/auth/signup", { organizationName: "Autre", displayName: "X", email });
+    const s = await post(t, "/auth/signup", { organizationName: "Autre nom", displayName: "X", email });
     expect(s.statusCode).toBe(202);
     expect(s.json()).toEqual({ ok: true });
-    expect(t.email.sent.length).toBe(before);
+    const code = await lastCode(t, before + 1);
+    const v = await post(t, "/auth/login/verify", { email, code });
+    const me = await getMe(t, v.json().token);
+    expect(me.json().organization.name).toBe("Menuiserie Paul");
+    expect(me.json().user.displayName).toBe("Paul");
+    await t.server.close();
+  });
+
+  it("le délai de réponse ne trahit pas l'existence d'un compte (envoi après la réponse)", async () => {
+    const t = testServer(app.db, new Date(), { emailDelayMs: 400 });
+    const email = uniqueEmail();
+    const t0 = Date.now();
+    await post(t, "/auth/signup", { organizationName: "Org", displayName: "P", email });
+    expect(Date.now() - t0).toBeLessThan(250);
+    await t.waitForEmails(1);
+    const t1 = Date.now();
+    await post(t, "/auth/login/request", { email });
+    const known = Date.now() - t1;
+    const t2 = Date.now();
+    await post(t, "/auth/login/request", { email: uniqueEmail() });
+    const unknown = Date.now() - t2;
+    expect(known).toBeLessThan(250);
+    expect(unknown).toBeLessThan(250);
+    await t.waitForEmails(2);
+    await t.server.close();
+  });
+
+  it("aucun code ni jeton n'apparaît dans les journaux", async () => {
+    const t = testServer(app.db);
+    const { token, email } = await signupAndLogin(t);
+    await post(t, "/auth/login/request", { email });
+    await t.waitForEmails(2);
+    await getMe(t, token);
+    const all = t.logs.join("\n");
+    expect(all.length).toBeGreaterThan(0);
+    for (const m of t.email.sent) expect(all).not.toContain(m.code);
+    expect(all).not.toContain(token);
     await t.server.close();
   });
 
@@ -71,8 +113,9 @@ describe("connexion du dirigeant", () => {
   it("l'email est retrouvé malgré majuscules et espaces", async () => {
     const t = testServer(app.db);
     const { email } = await signupAndLogin(t);
+    const before = t.email.sent.length;
     await post(t, "/auth/login/request", { email: `  ${email.toUpperCase()} ` });
-    const code = t.email.sent.at(-1)!.code;
+    const code = await lastCode(t, before + 1);
     expect(t.email.sent.at(-1)!.to).toBe(email);
     const v = await post(t, "/auth/login/verify", { email: email.toUpperCase(), code });
     expect(v.statusCode).toBe(200);
@@ -82,8 +125,9 @@ describe("connexion du dirigeant", () => {
   it("mauvais code ou jeton inventé : refusé", async () => {
     const t = testServer(app.db);
     const { email } = await signupAndLogin(t);
+    const before = t.email.sent.length;
     await post(t, "/auth/login/request", { email });
-    const real = t.email.sent.at(-1)!.code;
+    const real = await lastCode(t, before + 1);
     const wrong = real === "000000" ? "111111" : "000000";
     const v = await post(t, "/auth/login/verify", { email, code: wrong });
     expect(v.statusCode).toBe(401);
@@ -133,6 +177,13 @@ describe("connexion du salarié", () => {
     expect(Object.keys(body.organization)).toEqual(["name"]);
     expect(me.body).not.toContain(org.orgId);
     expect((await post(t, "/auth/pair", { code })).statusCode).toBe(401);
+    await t.server.close();
+  });
+
+  it("vérification de code : au-delà de 20 essais en 15 minutes depuis la même adresse, bloqué", async () => {
+    const t = testServer(app.db);
+    for (let i = 0; i < 20; i++) expect((await post(t, "/auth/login/verify", { email: uniqueEmail(), code: "123456" })).statusCode).toBe(401);
+    expect((await post(t, "/auth/login/verify", { email: uniqueEmail(), code: "123456" })).statusCode).toBe(429);
     await t.server.close();
   });
 

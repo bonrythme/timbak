@@ -1,5 +1,5 @@
 {
-  "id": "cb2b3e3f-2119-4316-a4ff-810db5965d61",
+  "id": "8a89c96f-b901-4612-895a-e159466488cf",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -75,14 +75,16 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "login_codes_user_id_users_id_fk": {
-          "name": "login_codes_user_id_users_id_fk",
+        "login_codes_user_same_org_fk": {
+          "name": "login_codes_user_same_org_fk",
           "tableFrom": "login_codes",
           "tableTo": "users",
           "columnsFrom": [
+            "organization_id",
             "user_id"
           ],
           "columnsTo": [
+            "organization_id",
             "id"
           ],
           "onDelete": "no action",
@@ -198,27 +200,31 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "pairing_codes_user_id_users_id_fk": {
-          "name": "pairing_codes_user_id_users_id_fk",
+        "pairing_codes_user_same_org_fk": {
+          "name": "pairing_codes_user_same_org_fk",
           "tableFrom": "pairing_codes",
           "tableTo": "users",
           "columnsFrom": [
+            "organization_id",
             "user_id"
           ],
           "columnsTo": [
+            "organization_id",
             "id"
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "pairing_codes_created_by_users_id_fk": {
-          "name": "pairing_codes_created_by_users_id_fk",
+        "pairing_codes_creator_same_org_fk": {
+          "name": "pairing_codes_creator_same_org_fk",
           "tableFrom": "pairing_codes",
           "tableTo": "users",
           "columnsFrom": [
+            "organization_id",
             "created_by"
           ],
           "columnsTo": [
+            "organization_id",
             "id"
           ],
           "onDelete": "no action",
@@ -310,14 +316,16 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "sessions_user_id_users_id_fk": {
-          "name": "sessions_user_id_users_id_fk",
+        "sessions_user_same_org_fk": {
+          "name": "sessions_user_same_org_fk",
           "tableFrom": "sessions",
           "tableTo": "users",
           "columnsFrom": [
+            "organization_id",
             "user_id"
           ],
           "columnsTo": [
+            "organization_id",
             "id"
           ],
           "onDelete": "no action",
@@ -420,6 +428,14 @@
           "columns": [
             "email"
           ]
+        },
+        "users_org_id_unique": {
+          "name": "users_org_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "id"
+          ]
         }
       },
       "policies": {},
@@ -427,6 +443,10 @@
         "users_admin_has_email": {
           "name": "users_admin_has_email",
           "value": "\"users\".\"role\" <> 'ADMIN' OR \"users\".\"email\" IS NOT NULL"
+        },
+        "users_email_normalized": {
+          "name": "users_email_normalized",
+          "value": "\"users\".\"email\" = lower(btrim(\"users\".\"email\"))"
         }
       },
       "isRLSEnabled": false

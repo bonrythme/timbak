@@ -1,4 +1,4 @@
-import { pgTable, timestamp, uuid } from "drizzle-orm/pg-core";
+import { foreignKey, pgTable, timestamp, uuid } from "drizzle-orm/pg-core";
 import { bytea } from "./bytea.js";
 import { organizations } from "./organizations.js";
 import { users } from "./users.js";
@@ -9,12 +9,12 @@ export const sessions = pgTable("sessions", {
   organizationId: uuid("organization_id")
     .notNull()
     .references(() => organizations.id),
-  userId: uuid("user_id")
-    .notNull()
-    .references(() => users.id),
+  userId: uuid("user_id").notNull(),
   tokenHash: bytea("token_hash").notNull().unique(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   lastUsedAt: timestamp("last_used_at", { withTimezone: true }).notNull().defaultNow(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   revokedAt: timestamp("revoked_at", { withTimezone: true }),
-});
+}, (t) => [
+  foreignKey({ name: "sessions_user_same_org_fk", columns: [t.organizationId, t.userId], foreignColumns: [users.organizationId, users.id] }),
+]);

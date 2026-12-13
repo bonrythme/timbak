@@ -31,9 +31,23 @@ const INVALID = { error: "CODE_INVALIDE" } as const;
 const BAD_INPUT = { error: "DONNEES_INVALIDES" } as const;
 
 export function authRoutes(app: FastifyInstance, deps: AuthRouteDeps): void {
-  const pairLimiter = createRateLimiter({ max: 10, windowMs: 15 * 60_000, now: () => deps.now().getTime() });
+  const clock = () => deps.now().getTime();
+  const pairLimiter = createRateLimiter({ max: 10, windowMs: 15 * 60_000, now: clock });
+  // Par adresse réseau, en plus des plafonds par compte tenus en base (3 / 15 min, 10 / 24 h, 5 essais par code).
+  const requestLimiter = createRateLimiter({ max: 20, windowMs: 15 * 60_000, now: clock });
+  const verifyLimiter = createRateLimiter({ max: 20, windowMs: 15 * 60_000, now: clock });
+  const TOO_MANY = { error: "TROP_D_ESSAIS" } as const;
 
-  /** Envoie un code si l'email est celui d'un dirigeant actif. Ne dit jamais si c'est le cas. */
+  /**
+   * Envoie un code si l'email est celui d'un dirigeant actif. Ne dit jamais si c'est le cas :
+   * l'envoi part après la réponse, pour que le délai de réponse ne trahisse pas l'existence du compte.
+   */
+  function issueLoginCodeInBackground(email: string): void {
+    void issueLoginCode(email).catch((error: unknown) => {
+      app.log.error({ err: error instanceof Error ? error.name : "inconnue" }, "envoi du code de connexion impossible");
+    });
+  }
+
   async function issueLoginCode(email: string): Promise<void> {
     const now = deps.now();
     const code = generateLoginCode();
@@ -43,34 +57,30 @@ export function authRoutes(app: FastifyInstance, deps: AuthRouteDeps): void {
       expiresAt: new Date(now.getTime() + LOGIN_CODE_MINUTES * 60_000),
       now,
     });
-    if (!issued) return;
-    try {
-      await deps.email.sendLoginCode(email, code);
-    } catch (error) {
-      app.log.error({ err: error instanceof Error ? error.message : "inconnue" }, "envoi du code de connexion impossible");
-    }
+    if (issued) await deps.email.sendLoginCode(email, code);
   }
 
   app.post("/auth/signup", { config: { access: "public" } }, async (request, reply) => {
+    if (!requestLimiter.hit(request.ip)) return reply.code(429).send(TOO_MANY);
     const body = signupRequestSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send(BAD_INPUT);
-    const { created } = await signup(deps.db, {
-      orgName: body.data.organizationName,
-      displayName: body.data.displayName,
-      email: body.data.email,
-    });
-    if (created) await issueLoginCode(body.data.email);
+    // Compte existant : rien n'est modifié, mais un code part quand même (le dirigeant qui recommence
+    // son inscription peut se connecter, et la réponse reste identique dans les deux cas).
+    await signup(deps.db, { orgName: body.data.organizationName, displayName: body.data.displayName, email: body.data.email });
+    issueLoginCodeInBackground(body.data.email);
     return reply.code(202).send(ACCEPTED);
   });
 
   app.post("/auth/login/request", { config: { access: "public" } }, async (request, reply) => {
+    if (!requestLimiter.hit(request.ip)) return reply.code(429).send(TOO_MANY);
     const body = loginRequestSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send(BAD_INPUT);
-    await issueLoginCode(body.data.email);
+    issueLoginCodeInBackground(body.data.email);
     return reply.code(202).send(ACCEPTED);
   });
 
   app.post("/auth/login/verify", { config: { access: "public" } }, async (request, reply) => {
+    if (!verifyLimiter.hit(request.ip)) return reply.code(429).send(TOO_MANY);
     const body = loginVerifySchema.safeParse(request.body);
     if (!body.success) return reply.code(401).send(INVALID);
     const now = deps.now();
@@ -84,7 +94,7 @@ export function authRoutes(app: FastifyInstance, deps: AuthRouteDeps): void {
   });
 
   app.post("/auth/pair", { config: { access: "public" } }, async (request, reply) => {
-    if (!pairLimiter.hit(request.ip)) return reply.code(429).send({ error: "TROP_D_ESSAIS" });
+    if (!pairLimiter.hit(request.ip)) return reply.code(429).send(TOO_MANY);
     const body = pairRequestSchema.safeParse(request.body);
     const code = body.success ? normalizePairingCode(body.data.code) : null;
     if (!code) return reply.code(401).send(INVALID);

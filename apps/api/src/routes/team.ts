@@ -97,7 +97,7 @@ export function teamRoutes(app: FastifyInstance, deps: TeamDeps): void {
       const updated = await tx
         .update(users)
         .set({ status: "DISABLED", disabledAt: now })
-        .where(eq(users.id, userId))
+        .where(and(eq(users.id, userId), eq(users.role, "FIELD")))
         .returning({ id: users.id });
       if (updated.length === 0) return false;
       await tx.update(sessions).set({ revokedAt: now }).where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));

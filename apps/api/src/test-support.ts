@@ -1,13 +1,43 @@
+import { Writable } from "node:stream";
 import type { Db } from "@timbak/db";
-import { createFakeSender } from "./providers/email.js";
+import { createFakeSender, type EmailSender } from "./providers/email.js";
 import { buildServer } from "./server.js";
 
 export const TEST_SECRET = "secret-de-test-uniquement-0123456789";
 
-/** Serveur de test : faux expéditeur, horloge réglable. */
-export function testServer(db: Db, start = new Date()) {
+/** Serveur de test : faux expéditeur (éventuellement lent), horloge réglable, journaux capturés. */
+export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: number } = {}) {
   const email = createFakeSender();
+  const sender: EmailSender = opts.emailDelayMs
+    ? {
+        sendLoginCode: async (to, code) => {
+          await new Promise((r) => setTimeout(r, opts.emailDelayMs));
+          await email.sendLoginCode(to, code);
+        },
+      }
+    : email;
   const clock = { now: start };
-  const server = buildServer({ db, config: { authSecret: TEST_SECRET, appOrigins: [] }, email, now: () => clock.now });
-  return { server, email, clock };
+  const logs: string[] = [];
+  const stream = new Writable({
+    write(chunk: Buffer, _enc, done) {
+      logs.push(chunk.toString());
+      done();
+    },
+  });
+  const server = buildServer({
+    db,
+    config: { authSecret: TEST_SECRET, appOrigins: [] },
+    email: sender,
+    now: () => clock.now,
+    logger: { level: "info", stream },
+  });
+
+  /** Attend que le n-ième email soit parti (l'envoi se fait après la réponse). */
+  async function waitForEmails(n: number): Promise<{ to: string; code: string }[]> {
+    for (let i = 0; i < 100 && email.sent.length < n; i++) await new Promise((r) => setTimeout(r, 20));
+    if (email.sent.length < n) throw new Error(`email attendu non envoyé (${email.sent.length}/${n})`);
+    return email.sent;
+  }
+
+  return { server, email, clock, logs, waitForEmails };
 }

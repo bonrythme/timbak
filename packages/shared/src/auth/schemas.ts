@@ -3,9 +3,18 @@ import { emailSchema, loginCodeSchema } from "./codes.js";
 
 // Requêtes ---------------------------------------------------------------
 
+/** Texte saisi par une personne : sans caractères de contrôle (retours à la ligne, octet nul…). */
+const humanText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), "caractère interdit");
+
 export const signupRequestSchema = z.object({
-  organizationName: z.string().trim().min(1).max(120),
-  displayName: z.string().trim().min(1).max(60),
+  organizationName: humanText(120),
+  displayName: humanText(60),
   email: emailSchema,
 });
 
@@ -16,7 +25,7 @@ export const loginVerifySchema = z.object({ email: emailSchema, code: loginCodeS
 /** Le code est normalisé côté serveur (`normalizePairingCode`) : ici on borne seulement la saisie. */
 export const pairRequestSchema = z.object({ code: z.string().min(1).max(20) });
 
-export const createFieldUserSchema = z.object({ displayName: z.string().trim().min(1).max(60) });
+export const createFieldUserSchema = z.object({ displayName: humanText(60) });
 
 // Réponses (les clés inconnues sont retirées par Zod) ----------------------
 

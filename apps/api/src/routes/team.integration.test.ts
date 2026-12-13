@@ -17,8 +17,10 @@ const req = (t: T, method: "GET" | "POST", url: string, token: string, payload?:
 
 async function newAdmin(t: T) {
   const email = `paul-${crypto.randomUUID().slice(0, 8)}@exemple.fr`;
+  const before = t.email.sent.length;
   await t.server.inject({ method: "POST", url: "/auth/signup", payload: { organizationName: "Menuiserie Paul", displayName: "Paul", email } });
-  const res = await t.server.inject({ method: "POST", url: "/auth/login/verify", payload: { email, code: t.email.sent.at(-1)!.code } });
+  const code = (await t.waitForEmails(before + 1)).at(-1)!.code;
+  const res = await t.server.inject({ method: "POST", url: "/auth/login/verify", payload: { email, code } });
   return res.json().token as string;
 }
 

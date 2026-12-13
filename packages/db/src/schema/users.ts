@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, pgEnum, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { check, pgEnum, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { organizations } from "./organizations.js";
 
 export const userRole = pgEnum("user_role", ["ADMIN", "FIELD"]);
@@ -21,5 +21,10 @@ export const users = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
   },
-  (t) => [check("users_admin_has_email", sql`${t.role} <> 'ADMIN' OR ${t.email} IS NOT NULL`)],
+  (t) => [
+    check("users_admin_has_email", sql`${t.role} <> 'ADMIN' OR ${t.email} IS NOT NULL`),
+    check("users_email_normalized", sql`${t.email} = lower(btrim(${t.email}))`),
+    // Cible des clés étrangères composées : une ligne d'une entreprise ne peut viser qu'un utilisateur de la même entreprise.
+    unique("users_org_id_unique").on(t.organizationId, t.id),
+  ],
 );

@@ -34,3 +34,12 @@ describe("code de connexion", () => {
     expect(loginCodeSchema.safeParse("12345a").success).toBe(false);
   });
 });
+
+describe("textes saisis", () => {
+  it("refusent les caractères de contrôle", async () => {
+    const { signupRequestSchema, createFieldUserSchema } = await import("./schemas.js");
+    expect(signupRequestSchema.safeParse({ organizationName: "Org\u0000X", displayName: "P", email: "a@b.fr" }).success).toBe(false);
+    expect(createFieldUserSchema.safeParse({ displayName: "Léa\nX" }).success).toBe(false);
+    expect(createFieldUserSchema.safeParse({ displayName: "  Léa  " }).data).toEqual({ displayName: "Léa" });
+  });
+});

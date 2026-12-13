@@ -6,7 +6,7 @@
 
 * **Phase en cours :** Phase 0 — Fondations & Sécurité
 
-* **Prochaine tranche à lancer :** `T0.2` — Auth, Organisations, Rôles (`ADMIN` / `FIELD`) & PostgreSQL RLS
+* **Prochaine tranche à lancer :** `T0.3` — Table `tax_rates` versionnée (La Réunion + Métropole)
 
 * **Bloqueurs :** Aucun
 
@@ -18,7 +18,7 @@
 
   * Workspaces pnpm (`apps/desktop`, `apps/mobile`, `apps/api`, `packages/shared`, `packages/db`), TypeScript strict, Vitest, Playwright, Docker Compose (PostgreSQL 16 + Redis).
 
-* \[ \] **T0.2 — Auth, Organisations, Rôles (`ADMIN` / `FIELD`) & PostgreSQL RLS** `[Revue indépendante requise]`
+* \[x\] **T0.2 — Auth, Organisations, Rôles (`ADMIN` / `FIELD`) & PostgreSQL RLS** `[Revue indépendante requise]`
 
   * Tables `organizations` et `users`, politiques RLS activées, helper `withOrgContext(orgId)`, test d'intégration prouvant l'isolation stricte entre `orgA` et `orgB`.
 
@@ -115,3 +115,5 @@
 *(À compléter par Claude après chaque tranche terminée : date, tranche, tests validés, remarques.)*
 
 * **2026-12-13 — T0.1 terminée.** Monorepo pnpm (6 paquets : `apps/api`, `apps/desktop`, `apps/mobile`, `packages/shared`, `packages/db`, `packages/ui` — ADR-018), TypeScript 7 strict, Vitest 5, Playwright 1.66, Docker Compose PostgreSQL 16 + Redis 7. Vérifié : `pnpm typecheck` OK, `pnpm test` OK (9 tests), `pnpm test:integration` OK (connexion PostgreSQL 16), `pnpm test:e2e` OK sur Desktop et Mobile (titre affiché, fond `#131314`, police 16 px, zéro erreur console), `scripts/check-strict.sh` OK, `cargo check` de la coquille Tauri OK. Remarques : Vite et tsx ajoutés (validés par Nicolas) ; identifiants `fr.timbak.desktop` et `fr.timbak.mobile` ; projets natifs Android/iOS et installateurs reportés à T3.1/T4.3 ; pas encore de logo officiel (icône vide) ; shadcn/ui sera initialisé dans `packages/ui` à la première carte (T1.1). Pas de revue indépendante requise.
+
+* **2026-12-13 — T0.2 terminée.** Connexion dirigeant par email + code à 6 chiffres (Brevo, module unique), salarié par code d'accès 24 h, sessions opaques 90 jours, écran « Mon équipe » (ADR-019). Tables `organizations`, `users`, `sessions`, `login_codes`, `pairing_codes` avec RLS activée et forcée, rôle API `timbak_app` sans exemption, fonctions pré-connexion `auth_private.*` (rôle `timbak_auth`), clés étrangères composées par entreprise, `withOrgContext`. Vérifié : `pnpm typecheck` OK, `pnpm test` OK (39), `pnpm test:integration` OK (63, dont isolation orgA/orgB et garde-fou RLS), `pnpm test:e2e` OK (Desktop : inscription → connexion → ajout salarié ; Mobile : code d'accès, pas de « Mon équipe »), `check-strict` OK. Revue indépendante (agent Fable) : aucune fuite entre entreprises ; corrigés avant fusion : délai de réponse révélant un compte, erreurs internes renvoyées au client, migrations dépendantes d'un administrateur (documenté), plafond d'essais par compte et par adresse, liens entre entreprises via clés étrangères, nouvelle inscription sans code. Nouvelle dépendance : `@fastify/cors` (validée). Reste à décider plus tard : stockage chiffré du jeton sur l'appareil, QR code (T3.1), nettoyage des comptes non confirmés (T1.2).
