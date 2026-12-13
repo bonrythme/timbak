@@ -34,4 +34,17 @@ describe("stampSvg", () => {
     expect(s).not.toContain("SIRET");
     expect(s).toContain("BAT B");
   });
+
+  it("caractères de contrôle retirés : le tampon reste une image valide", () => {
+    const s = stampSvg({ ...base, addressLine2: "x\u0001y", city: "SAINT\u0000DENIS" });
+    expect(s).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/);
+    expect(s).toContain("x y");
+  });
+  it("une ligne trop large est resserrée pour rester dans le cadre", () => {
+    const s = stampSvg({ ...base, legalName: "W".repeat(32), addressLine1: "M".repeat(44) });
+    const long = [...s.matchAll(/<text([^>]*)>([^<]*)<\/text>/g)].filter((m) => m[2] === "W".repeat(32) || m[2] === "M".repeat(44));
+    expect(long).toHaveLength(2);
+    for (const m of long) expect(m[1]).toMatch(/textLength="330" lengthAdjust="spacingAndGlyphs"/);
+    expect(stampSvg(base)).not.toContain("textLength");
+  });
 });

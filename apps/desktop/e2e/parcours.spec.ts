@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { API, checkReadable, drawSignature, FAKE_SIRETS, FORBIDDEN_WORDS, photoPng, signupAndLogin, uniqueEmail, watchErrors } from "./support.js";
+import { API, checkReadable, drawSignature, FAKE_SIRETS, finishOnboardingViaApi, FORBIDDEN_WORDS, photoPng, signupAndLogin, uniqueEmail, watchErrors } from "./support.js";
 
 test("parcours complet : plombier à La Réunion trouvé dans l'annuaire", async ({ page, request }) => {
   const errors = watchErrors(page);
@@ -118,6 +118,11 @@ test("informations masquées : saisie manuelle, taux confirmés plus tard", asyn
   await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Votre signature" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Plus tard" })).toHaveCount(0);
+  // Changer d'avis : « Retour » ramène à l'accueil sans rien envoyer.
+  await page.getByRole("button", { name: "Retour" }).click();
+  await expect(page.getByText("Enregistrer votre signature")).toBeVisible();
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Votre signature" })).toBeVisible();
   const input = page.getByLabel("Photo de votre signature");
   await input.setInputFiles({ name: "blanche.png", mimeType: "image/png", buffer: await photoPng(page, false) });
   await expect(page.getByText("Nous n'avons pas trouvé de signature sur cette photo.", { exact: false })).toBeVisible();
@@ -148,4 +153,23 @@ test("trop de recherches d'affilée : la saisie manuelle s'ouvre au lieu d'une e
   await expect(page.getByRole("button", { name: "Revenir au numéro SIRET" })).toBeVisible();
   // Seule la réponse 429 attendue apparaît dans la console du navigateur.
   expect(errors.filter((e) => !e.includes("429"))).toEqual([]);
+});
+
+test("photo impossible à traiter sur l'appareil : message, et l'écran reste utilisable", async ({ page }) => {
+  await signupAndLogin(page, "Hugo");
+  await expect(page.getByRole("heading", { name: "Votre entreprise" })).toBeVisible();
+  await finishOnboardingViaApi(page, page.request);
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Votre signature" })).toBeVisible();
+  const png = await photoPng(page, true);
+  // Mémoire saturée simulée : la conversion en image échoue.
+  await page.evaluate(() => {
+    HTMLCanvasElement.prototype.toBlob = function (cb: BlobCallback) {
+      cb(null);
+    };
+  });
+  await page.getByLabel("Photo de votre signature").setInputFiles({ name: "signature.png", mimeType: "image/png", buffer: png });
+  await expect(page.getByText("Une erreur est survenue. Réessayez.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Effacer" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Retour" })).toBeEnabled();
 });

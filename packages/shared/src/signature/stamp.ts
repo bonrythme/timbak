@@ -11,7 +11,9 @@ const NAME_LINE = 32;
 const ADDRESS_LINE = 44;
 
 function xml(v: string): string {
-  return v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]!);
+  // Caractères interdits en XML retirés : sinon l'image entière serait illisible.
+  // eslint-disable-next-line no-control-regex
+  return v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]!);
 }
 
 /** Coupe en lignes de `max` caractères au plus (mots entiers si possible) ; « … » si le texte dépasse. */
@@ -36,6 +38,12 @@ function wrap(text: string, max: number, lines: number): string[] {
   return out;
 }
 
+/** Largeur utile du cadre ; au-delà, la ligne est resserrée (estimation prudente : 0,7 × taille par caractère). */
+const FIT = 330;
+function fit(text: string, fontSize: number): string {
+  return text.length * fontSize * 0.7 > FIT ? ` textLength="${FIT}" lengthAdjust="spacingAndGlyphs"` : "";
+}
+
 const groupSiret = (s: string) => `${s.slice(0, 3)} ${s.slice(3, 6)} ${s.slice(6, 9)} ${s.slice(9)}`;
 
 /** Tampon d'entreprise (SVG 360 × 160), généré à la volée depuis l'identité confirmée. Tout texte est échappé. */
@@ -47,12 +55,12 @@ export function stampSvg(identity: StampIdentity): string {
   const rows: string[] = [];
   let y = 36;
   for (const l of name) {
-    rows.push(`<text x="180" y="${y}" text-anchor="middle" font-size="18" font-weight="700">${xml(l)}</text>`);
+    rows.push(`<text x="180" y="${y}" text-anchor="middle" font-size="18" font-weight="700"${fit(l, 18)}>${xml(l)}</text>`);
     y += 22;
   }
   y += 2;
   for (const l of address) {
-    rows.push(`<text x="180" y="${y}" text-anchor="middle" font-size="13">${xml(l)}</text>`);
+    rows.push(`<text x="180" y="${y}" text-anchor="middle" font-size="13"${fit(l, 13)}>${xml(l)}</text>`);
     y += 17;
   }
   if (identity.siret) rows.push(`<text x="180" y="${Math.min(y + 4, 150)}" text-anchor="middle" font-size="13">${xml(`SIRET ${groupSiret(identity.siret)}`)}</text>`);

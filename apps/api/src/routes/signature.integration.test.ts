@@ -28,7 +28,7 @@ async function newField(t: T, admin: string) {
   return (await t.server.inject({ method: "POST", url: "/auth/pair", payload: { code } })).json().token as string;
 }
 
-/** En-tête PNG + IHDR : ce que vérifie le serveur. `fill` distingue deux images. */
+/** Structure PNG (en-tête, IHDR, IEND) : ce que vérifie le serveur. `fill` distingue deux images. */
 function png(width = 400, height = 150, fill = 1, size = 200): Buffer {
   const b = Buffer.alloc(size, fill);
   b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
@@ -36,6 +36,8 @@ function png(width = 400, height = 150, fill = 1, size = 200): Buffer {
   b.write("IHDR", 12, "ascii");
   b.writeUInt32BE(width, 16);
   b.writeUInt32BE(height, 20);
+  b.set([8, 6, 0, 0, 0], 24);
+  b.set([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82], size - 12);
   return b;
 }
 const body = (image: Buffer, source = "DRAWN") => ({ imagePngBase64: image.toString("base64"), source });
@@ -101,6 +103,7 @@ describe("signature du dirigeant", () => {
       { ...body(png()), extra: true },
       { ...body(png()), source: "SCAN" },
       body(png(400, 150, 1, 204_801)),
+      body(png().subarray(0, 120)),
     ];
     for (const c of cases) expect((await req(t, "PUT", "/company/signature", token, c)).statusCode).toBe(400);
     expect((await req(t, "GET", "/company/signature", token)).statusCode).toBe(404);

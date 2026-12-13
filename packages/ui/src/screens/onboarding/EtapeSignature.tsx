@@ -46,10 +46,16 @@ export function EtapeSignature(props: { api: ApiClient; step: number | null; onD
     if (!f) return;
     setError(null);
     setBusy(true);
-    const clean = await cleanPhoto(f);
-    const encoded = clean ? await encodeSignature(clean) : null;
-    setBusy(false);
-    if (file.current) file.current.value = "";
+    let encoded: Awaited<ReturnType<typeof encodeSignature>> = null;
+    try {
+      const clean = await cleanPhoto(f);
+      encoded = clean ? await encodeSignature(clean) : null;
+    } catch (err) {
+      return setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+      if (file.current) file.current.value = "";
+    }
     if (!encoded) return setError(NO_SIGNATURE_IN_PHOTO);
     if (photo) URL.revokeObjectURL(photo.previewUrl);
     setPhoto(encoded);
@@ -60,19 +66,19 @@ export function EtapeSignature(props: { api: ApiClient; step: number | null; onD
     setBusy(true);
     let source: SignatureSource = "PHOTO";
     let base64 = photo?.base64 ?? null;
-    if (!base64) {
-      source = "DRAWN";
-      const data = pad.current?.imageData();
-      const clean = data ? cleanDrawing(data) : null;
-      const encoded = clean ? await encodeSignature(clean) : null;
-      if (encoded) URL.revokeObjectURL(encoded.previewUrl);
-      base64 = encoded?.base64 ?? null;
-    }
-    if (!base64) {
-      setBusy(false);
-      return setError(TOO_SMALL);
-    }
     try {
+      if (!base64) {
+        source = "DRAWN";
+        const data = pad.current?.imageData();
+        const clean = data ? cleanDrawing(data) : null;
+        const encoded = clean ? await encodeSignature(clean) : null;
+        if (encoded) URL.revokeObjectURL(encoded.previewUrl);
+        base64 = encoded?.base64 ?? null;
+      }
+      if (!base64) {
+        setBusy(false);
+        return setError(TOO_SMALL);
+      }
       await props.api.saveSignature({ imagePngBase64: base64, source });
       props.onDone();
     } catch (err) {
@@ -129,9 +135,13 @@ export function EtapeSignature(props: { api: ApiClient; step: number | null; onD
         <Button disabled={busy || (!hasInk && !photo)} onClick={() => void save()}>
           Enregistrer ma signature
         </Button>
-        {props.step !== null && (
+        {props.step !== null ? (
           <Button variant="link" disabled={busy} onClick={() => void later()}>
             Plus tard
+          </Button>
+        ) : (
+          <Button variant="link" disabled={busy} onClick={props.onDone}>
+            Retour
           </Button>
         )}
       </BottomActions>

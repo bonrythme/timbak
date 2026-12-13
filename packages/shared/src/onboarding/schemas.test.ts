@@ -25,6 +25,7 @@ describe("schémas du parcours", () => {
     expect(companyIdentitySchema.safeParse({ ...identity, legalName: "x".repeat(201) }).success).toBe(false);
     expect(companyIdentitySchema.safeParse({ ...identity, legalName: "A\u0000B" }).success).toBe(false);
     expect(companyIdentitySchema.safeParse({ ...identity, city: "Lyon\n" + "x" }).success).toBe(false);
+    expect(companyIdentitySchema.safeParse({ ...identity, addressLine2: "BAT\u0001B" }).success).toBe(false);
     expect(companyIdentitySchema.safeParse({ ...identity, siret: "73282932000075" }).success).toBe(false);
     expect(companyIdentitySchema.safeParse({ ...identity, nafNomenclature: null }).success).toBe(false);
     expect(companyIdentitySchema.safeParse({ ...identity, siret: null, nafCode: null, nafNomenclature: null, source: "MANUAL" }).success).toBe(true);

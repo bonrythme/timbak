@@ -37,7 +37,14 @@ export const companyIdentitySchema = z
     siret: siretSchema.nullable(),
     legalName: text(200),
     addressLine1: text(200),
-    addressLine2: z.string().trim().max(200).nullable().transform((v) => (v === "" ? null : v)),
+    addressLine2: z
+      .string()
+      .trim()
+      .max(200)
+      // eslint-disable-next-line no-control-regex
+      .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), "caractère interdit")
+      .nullable()
+      .transform((v) => (v === "" ? null : v)),
     postalCode: z.string().regex(/^\d{5}$/),
     city: text(100),
     legalFormCode: z.string().regex(/^\d{4}$/),
