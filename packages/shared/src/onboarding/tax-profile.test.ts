@@ -39,6 +39,8 @@ describe("selectRates", () => {
     expect(pick(rates, "CFP_MICRO", "ARTISAN")?.rateBp).toBe(seed("CFP_MICRO", "FR_METRO", "ARTISAN"));
     expect(rates.filter((r) => r.tax === "TVA").map((r) => r.activityType).sort()).toEqual(["INTERMEDIAIRE", "NORMAL", "PARTICULIER", "REDUIT"]);
     expect(rates).toHaveLength(7);
+    expect(rates.map((r) => r.tax)).toEqual(["URSSAF_MICRO", "CFP_MICRO", "VL_MICRO", "TVA", "TVA", "TVA", "TVA"]);
+    expect(rates.filter((r) => r.tax === "TVA").map((r) => r.activityType)).toEqual(["NORMAL", "INTERMEDIAIRE", "REDUIT", "PARTICULIER"]);
     for (const r of rates) expect(r.verifiedOn).toBe("2026-12-13");
   });
 

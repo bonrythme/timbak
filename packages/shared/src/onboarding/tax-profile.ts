@@ -67,6 +67,8 @@ const toConfirmed = (r: TaxRate): ConfirmedRate => ({
   sourceUrl: r.sourceUrl,
 });
 
+const DISPLAY_ORDER: readonly TaxKind[] = ["URSSAF_MICRO", "CFP_MICRO", "VL_MICRO", "TVA"];
+
 const cannot = (reason: CannotConfirmReason): RateSelection => ({ status: "CANNOT_CONFIRM", reason });
 
 /**
@@ -109,8 +111,9 @@ export function selectRates(rates: readonly TaxRate[], answers: TaxAnswers, date
     }
   }
 
-  const order = (r: TaxRate) => `${TAX_KINDS.indexOf(r.tax)}|${r.activityType}`;
-  return { status: "OK", rates: out.sort((a, b) => order(a).localeCompare(order(b))).map(toConfirmed) };
+  // Ordre d'affichage : cotisations, formation, impôt, puis TVA du taux le plus courant au plus rare.
+  const rank = (r: TaxRate) => DISPLAY_ORDER.indexOf(r.tax);
+  return { status: "OK", rates: out.sort((a, b) => rank(a) - rank(b) || b.rateBp! - a.rateBp!).map(toConfirmed) };
 }
 
 const key = (r: ConfirmedRate) => [r.tax, r.activityType, r.period, r.rateBp, r.effectiveFrom].join("|");

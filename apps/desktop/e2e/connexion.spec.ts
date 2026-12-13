@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { checkReadable, lastCodeFor, uniqueEmail, watchErrors } from "./support.js";
+import { checkReadable, finishOnboardingViaApi, lastCodeFor, uniqueEmail, watchErrors } from "./support.js";
 
-test("le dirigeant crée son compte, se connecte et ajoute un salarié", async ({ page }) => {
+test("le dirigeant crée son compte, se connecte et ajoute un salarié", async ({ page, request }) => {
   const errors = watchErrors(page);
   const email = uniqueEmail("paul");
 
@@ -25,6 +25,9 @@ test("le dirigeant crée son compte, se connecte et ajoute un salarié", async (
   await page.getByLabel("Code reçu par email").fill(code);
   await page.getByRole("button", { name: "Me connecter" }).click();
 
+  // Premier passage : le parcours d'inscription (vérifié dans parcours.spec.ts), terminé ici par l'API.
+  await expect(page.getByRole("heading", { name: "Votre entreprise" })).toBeVisible();
+  await finishOnboardingViaApi(page, request);
   await expect(page.getByRole("heading", { name: "Bonjour Paul" })).toBeVisible();
   await page.getByRole("button", { name: "Mon équipe" }).click();
   await page.getByRole("button", { name: "Ajouter un salarié" }).click();
