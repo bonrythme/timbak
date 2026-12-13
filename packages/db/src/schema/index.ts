@@ -1,6 +1,7 @@
 // Chaque table arrive avec sa politique RLS (migrations/0001_rls.sql) et son test d'isolation.
 export { loginCodes, pairingCodes } from "./auth-codes.js";
-export { organizations } from "./organizations.js";
+export { identitySource, nafNomenclature, organizations, tradePack } from "./organizations.js";
+export { chargesVat, companyMemory, organizationTaxSettings } from "./onboarding.js";
 export { sessions } from "./sessions.js";
 export { taxActivityType, taxKind, taxPeriod, taxRates, territory } from "./tax-rates.js";
 export { userRole, userStatus, users } from "./users.js";
