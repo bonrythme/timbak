@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, photoPng, signupAndLogin, watchErrors } from "./support.js";
+import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, photoPng, signupViaApi, watchErrors } from "./support.js";
 
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T2.2";
 mkdirSync(CAPTURES, { recursive: true });
@@ -8,7 +8,7 @@ const shot = (page: Page, name: string) => page.screenshot({ path: `${CAPTURES}/
 
 test("devis sur mobile : entreprise sans TVA, ligne libre, signer, accord avec [Annuler] en bas, pas de téléchargement", async ({ page, request }) => {
   const errors = watchErrors(page);
-  await signupAndLogin(page, "Jade");
+  await signupViaApi(page, request, "Jade");
   await expect(page.getByText("Étape 1 sur")).toBeVisible();
   await finishOnboardingViaApi(page, request);
   // Taux (sans TVA) et signature par l'API : ce test porte sur les écrans de devis.

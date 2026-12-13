@@ -170,7 +170,7 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     saveQuote: (id: string, input: QuoteDraftInput) => call<QuoteDetailDto>("PUT", `/quotes/${id}`, input),
     discardQuote: (id: string) => call<void>("POST", `/quotes/${id}/discard`, {}),
     /** Signature et tampon apposés par le serveur, à la demande du dirigeant connecté (niveau 3 : jamais l'assistant). */
-    signQuote: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/sign`, {}),
+    signAndStamp: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/sign`, {}),
     acceptQuote: (id: string) => call<AcceptResultDto>("POST", `/quotes/${id}/accept`, {}),
     refuseQuote: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/refuse`, {}),
     cancelQuote: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/cancel`, {}),

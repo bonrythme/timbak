@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, checkReadable, drawSignature, finishOnboardingViaApi, FORBIDDEN_WORDS, signupAndLogin, watchErrors } from "./support.js";
+import { API, checkReadable, drawSignature, finishOnboardingViaApi, FORBIDDEN_WORDS, signupViaApi, watchErrors } from "./support.js";
 
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T2.2";
 mkdirSync(CAPTURES, { recursive: true });
@@ -41,7 +41,7 @@ async function addFromCatalog(page: Page, label: string, qty: string) {
 
 test("devis : client, 2 lignes, blocages, signature, PDF, accord (à commander), annulation, correction, refus", async ({ page, request }) => {
   const errors = watchErrors(page);
-  await signupAndLogin(page, "Paul");
+  await signupViaApi(page, request, "Paul");
   await expect(page.getByText("Étape 1 sur")).toBeVisible();
   await finishOnboardingViaApi(page, request);
   await seedCatalog(page, request);

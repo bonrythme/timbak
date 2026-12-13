@@ -46,7 +46,7 @@ export function DevisApercu(props: { api: ApiClient; id: string; onSigned: (q: Q
     setBusy(true);
     setError(null);
     try {
-      props.onSigned(await props.api.signQuote(q.id));
+      props.onSigned(await props.api.signAndStamp(q.id));
     } catch (e) {
       setError(errorMessage(e));
       // Le blocage a pu changer entre-temps : on relit le devis.

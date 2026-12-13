@@ -167,3 +167,21 @@ export function seedAiSpend(adminEmail: string, centimes: number): void {
   const args = ["--filter", "@timbak/api", "--silent", "dev:ia", "--", "--email", adminEmail, "--spend", String(centimes)];
   execFileSync("pnpm", args, { encoding: "utf8", env: { ...process.env, DATABASE_URL: process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak" } });
 }
+
+/**
+ * Crée un compte dirigeant et ouvre sa session par l'API, depuis une adresse réseau fictive à lui (en-tête du proxy) :
+ * la suite complète reste sous le plafond d'essais de connexion par adresse, qui n'est pas affaibli pour les tests.
+ */
+export async function signupViaApi(page: Page, request: APIRequestContext, name: string): Promise<string> {
+  const email = uniqueEmail(name.toLowerCase());
+  const headers = { "x-forwarded-for": `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}` };
+  const signup = await request.post(`${API}/auth/signup`, { headers, data: { organizationName: `Entreprise de ${name}`, displayName: name, email } });
+  if (!signup.ok()) throw new Error(`inscription par l'API : ${signup.status()}`);
+  const verify = await request.post(`${API}/auth/login/verify`, { headers, data: { email, code: await lastCodeFor(email) } });
+  if (!verify.ok()) throw new Error(`connexion par l'API : ${verify.status()}`);
+  const { token } = (await verify.json()) as { token: string };
+  await page.goto("/");
+  await page.evaluate((t) => window.localStorage.setItem("timbak.session", t), token);
+  await page.reload();
+  return email;
+}
