@@ -1,6 +1,7 @@
 import { Writable } from "node:stream";
 import type { Db } from "@timbak/db";
 import { createFakeSender, type EmailSender } from "./providers/email.js";
+import { createFakeDirectory } from "./providers/sirene-fake.js";
 import { buildServer } from "./server.js";
 
 export const TEST_SECRET = "secret-de-test-uniquement-0123456789";
@@ -28,6 +29,7 @@ export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: nu
     db,
     config: { authSecret: TEST_SECRET, appOrigins: [] },
     email: sender,
+    directory: createFakeDirectory(),
     now: () => clock.now,
     logger: { level: "info", stream },
   });

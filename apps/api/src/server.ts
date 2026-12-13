@@ -5,8 +5,10 @@ import Fastify, { type FastifyError, type FastifyHttpOptions, type FastifyInstan
 import { registerAuth } from "./auth/plugin.js";
 import type { Config } from "./config.js";
 import type { EmailSender } from "./providers/email.js";
+import type { CompanyDirectory } from "./providers/sirene.js";
 import { authRoutes } from "./routes/auth.js";
 import { meRoutes } from "./routes/me.js";
+import { onboardingRoutes } from "./routes/onboarding.js";
 import { taxRateRoutes } from "./routes/tax-rates.js";
 import { teamRoutes } from "./routes/team.js";
 
@@ -14,6 +16,7 @@ export interface ServerDeps {
   db: Db;
   config: Pick<Config, "authSecret" | "appOrigins"> & Partial<Pick<Config, "trustProxy">>;
   email: EmailSender;
+  directory: CompanyDirectory;
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
@@ -30,7 +33,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   void app.register(cors, {
     origin: deps.config.appOrigins,
-    methods: ["GET", "POST"],
+    methods: ["GET", "POST", "PUT"],
     allowedHeaders: ["authorization", "content-type"],
   });
   registerAuth(app, { db: deps.db, now });
@@ -51,6 +54,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   meRoutes(app, { db: deps.db });
   teamRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, now });
   taxRateRoutes(app, { db: deps.db });
+  onboardingRoutes(app, { db: deps.db, directory: deps.directory, now });
 
   return app;
 }

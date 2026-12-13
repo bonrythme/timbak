@@ -1,8 +1,8 @@
-import { taxRates, withOrgContext, type Db } from "@timbak/db";
-import { applicableRates, taxRateSchema, taxRatesQuerySchema, taxRatesResponseSchema, type TaxRatesResponse } from "@timbak/shared";
-import { and, eq, lte } from "drizzle-orm";
+import { withOrgContext, type Db } from "@timbak/db";
+import { applicableRates, taxRatesQuerySchema, taxRatesResponseSchema, type TaxRatesResponse } from "@timbak/shared";
 import type { FastifyInstance } from "fastify";
 import { authOf } from "../auth/plugin.js";
+import { loadRates } from "./tax-data.js";
 
 /** Taux fiscaux en vigueur à une date pour un territoire (T0.3). Réservé au dirigeant. */
 export function taxRateRoutes(app: FastifyInstance, deps: { db: Db }): void {
@@ -12,24 +12,8 @@ export function taxRateRoutes(app: FastifyInstance, deps: { db: Db }): void {
     const { territory, date } = query.data;
     const auth = authOf(request);
 
-    const rows = await withOrgContext(deps.db, { orgId: auth.orgId, userId: auth.userId, role: auth.role }, (tx) =>
-      tx
-        .select({
-          tax: taxRates.tax,
-          territory: taxRates.territory,
-          activityType: taxRates.activityType,
-          period: taxRates.period,
-          effectiveFrom: taxRates.effectiveFrom,
-          rateBp: taxRates.rateBp,
-          label: taxRates.label,
-          sourceUrl: taxRates.sourceUrl,
-          verifiedOn: taxRates.verifiedOn,
-        })
-        .from(taxRates)
-        .where(and(eq(taxRates.territory, territory), lte(taxRates.effectiveFrom, date))),
-    );
-    // Revalide chaque ligne lue : un taux incohérent en base fait échouer la requête au lieu d'être servi.
-    const rates = applicableRates(rows.map((r) => taxRateSchema.parse(r)), territory, date);
+    const rows = await withOrgContext(deps.db, { orgId: auth.orgId, userId: auth.userId, role: auth.role }, (tx) => loadRates(tx, territory, date));
+    const rates = applicableRates(rows, territory, date);
     const body: TaxRatesResponse = {
       territory,
       date,
