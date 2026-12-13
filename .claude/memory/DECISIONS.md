@@ -132,3 +132,16 @@
 - **Date :** 2026-12-13
 - **Décision :** Les écrans React communs au Desktop et au Mobile vivent dans un 6e paquet du monorepo, `packages/ui` (`@timbak/ui`). `apps/desktop` (Tauri v2) et `apps/mobile` (Capacitor) ne sont que des emballages qui affichent ces écrans. Complète ADR-001 (liste des paquets) et ADR-002 (interface 100 % partagée). La feuille de styles reste dans `packages/shared/styles/timbak.css`, comme le prévoit la charte graphique.
 - **Raison :** Aucune application ne dépend de l'autre et chaque écran n'existe qu'à un seul endroit. Choix validé par Nicolas le 2026-12-13.
+
+### ADR-019 : Connexion, sessions et rôles PostgreSQL (T0.2)
+- **Date :** 2026-12-13
+- **Décision :**
+  - **Dirigeant (`ADMIN`) :** connexion par email + code à 6 chiffres envoyé par email (Brevo), valable 10 minutes, 5 essais, usage unique, 3 envois maximum par quart d'heure. Pas de mot de passe. Pas de lien magique (il s'ouvrirait dans le navigateur, pas dans l'application).
+  - **Salarié (`FIELD`) :** ni email ni mot de passe. Le dirigeant génère un code d'accès de 8 caractères (alphabet sans ambiguïté), valable 24 heures, à usage unique ; il peut couper l'accès à tout moment (toutes les sessions tombent).
+  - **Sessions :** jeton opaque aléatoire (32 octets) envoyé dans `Authorization: Bearer`, seule son empreinte SHA-256 est stockée ; 90 jours, prolongés à l'usage ; révocables immédiatement. Pas de JWT. Codes stockés en HMAC-SHA256 avec `AUTH_SECRET`. Code maison sur `node:crypto`, aucune bibliothèque d'authentification.
+  - **Une personne = une entreprise** en V1.
+  - **Rôles PostgreSQL :** propriétaire (migrations), `timbak_app` (API, ni administrateur ni exempté de RLS), `timbak_auth` (sans connexion, propriétaire des seules fonctions `auth_private.*` qui opèrent avant que l'entreprise soit connue, avec ses propres politiques RLS explicites). RLS activée **et forcée** sur toutes les tables, fermée par défaut si aucune entreprise n'est déclarée.
+  - **Refus par défaut dans l'API :** toute route déclare `public` ou `auth` + rôles, sinon le serveur ne démarre pas.
+  - **Reporté :** stockage chiffré du jeton sur l'appareil (T3.1/T4.3), QR code (T3.1), nettoyage des comptes jamais confirmés (T1.2).
+- **Raison :** public peu à l'aise avec l'informatique (rien à retenir), salariés souvent sans email professionnel, besoin de couper un accès immédiatement, et isolation garantie par la base même en cas de bug applicatif. Choix validés par Nicolas le 2026-12-13.
+

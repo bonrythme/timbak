@@ -1,7 +1,12 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 const executablePath = process.env["PLAYWRIGHT_CHROMIUM_PATH"];
+/** Boîte d'envoi de développement : l'API y écrit les codes au lieu d'envoyer des emails. */
+export const OUTBOX = join(tmpdir(), "timbak-e2e-outbox.jsonl");
 
+// Prérequis : PostgreSQL lancé, `pnpm db:dev-roles` et `pnpm db:migrate` faits.
 export default defineConfig({
   testDir: "./e2e",
   use: {
@@ -9,9 +14,23 @@ export default defineConfig({
     ...devices["Desktop Chrome"],
     ...(executablePath ? { launchOptions: { executablePath } } : {}),
   },
-  webServer: {
-    command: "pnpm dev",
-    url: "http://localhost:1420",
-    reuseExistingServer: !process.env["CI"],
-  },
+  webServer: [
+    {
+      command: "pnpm --filter @timbak/api exec tsx src/index.ts",
+      url: "http://localhost:3000/health",
+      reuseExistingServer: !process.env["CI"],
+      env: {
+        APP_DATABASE_URL: process.env["APP_DATABASE_URL"] ?? "postgres://timbak_app:timbak_app@localhost:5432/timbak",
+        AUTH_SECRET: "dev-uniquement-changer-en-production-32c",
+        APP_ORIGINS: "http://localhost:1420,http://localhost:5174",
+        DEV_EMAIL_OUTBOX: OUTBOX,
+        PORT: "3000",
+      },
+    },
+    {
+      command: "pnpm dev",
+      url: "http://localhost:1420",
+      reuseExistingServer: !process.env["CI"],
+    },
+  ],
 });

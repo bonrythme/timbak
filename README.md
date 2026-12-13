@@ -10,7 +10,10 @@ Prérequis : Node 22, pnpm 10, Docker.
 
 ```bash
 pnpm install
+cp .env.example .env             # valeurs factices de développement (ne jamais commiter .env)
 docker compose up -d --wait      # PostgreSQL 16 + Redis 7 en local
+pnpm db:dev-roles                # rôle applicatif timbak_app (utile si le volume date d'avant T0.2)
+pnpm db:migrate                  # tables, cloisonnement (RLS) et fonctions de connexion
 pnpm typecheck                   # TypeScript strict
 pnpm test                        # tests rapides (sans Docker)
 pnpm test:integration            # tests qui parlent à PostgreSQL
@@ -18,7 +21,9 @@ pnpm test:e2e                    # écrans vérifiés avec Playwright
 pnpm dev                         # API (3000), Desktop (1420), Mobile (5174)
 ```
 
-Copier `.env.example` en `.env` si besoin. Ne jamais commiter `.env`.
+En développement, sans clé Brevo, le code de connexion à 6 chiffres s'affiche dans le terminal de l'API.
+Pour repartir d'une base vide : `pnpm --filter @timbak/db db:reset-dev` puis `pnpm db:dev-roles && pnpm db:migrate`.
+Mise en production des rôles PostgreSQL : [docs/ops-roles-postgres.md](docs/ops-roles-postgres.md).
 
 ## Organisation
 
