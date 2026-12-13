@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { QUOTE_STATUSES, canTransition, displayState } from "./status.js";
+import { QUOTE_STATUSES, canQuoteTransition, displayState } from "./status.js";
 
-describe("canTransition", () => {
+describe("canQuoteTransition", () => {
   const allowed = new Set(["BROUILLON>SIGNE", "SIGNE>ACCEPTE", "SIGNE>REFUSE", "SIGNE>REMPLACE", "ACCEPTE>ANNULE"]);
   for (const from of QUOTE_STATUSES)
     for (const to of QUOTE_STATUSES)
-      it(`${from} → ${to}`, () => expect(canTransition(from, to)).toBe(allowed.has(`${from}>${to}`)));
+      it(`${from} → ${to}`, () => expect(canQuoteTransition(from, to)).toBe(allowed.has(`${from}>${to}`)));
 });
 
 describe("displayState", () => {

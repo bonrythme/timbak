@@ -17,7 +17,7 @@ export const QUOTE_TRANSITIONS: Readonly<Record<QuoteStatus, readonly QuoteStatu
   ANNULE: [],
 });
 
-export function canTransition(from: QuoteStatus, to: QuoteStatus): boolean {
+export function canQuoteTransition(from: QuoteStatus, to: QuoteStatus): boolean {
   return QUOTE_TRANSITIONS[from].includes(to);
 }
 
