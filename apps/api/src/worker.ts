@@ -1,10 +1,12 @@
 import { createDb } from "@timbak/db";
 import { createBullScheduler } from "./actions/bull-scheduler.js";
 import { startActionWorker } from "./actions/worker-runtime.js";
-import { emailSenderFor, loadConfig } from "./config.js";
+import { assertAiReady, emailSenderFor, loadConfig } from "./config.js";
 
 /** Worker des actions validées (T1.2, ADR-022), lancé à part de l'API : un redémarrage de l'API ne coupe pas un envoi. */
 const config = loadConfig(process.env);
+// Assistant (T1.3, ADR-023) : modèle vérifié sur l'adresse européenne avant tout démarrage.
+await assertAiReady(config);
 const { db, close: closeDb } = createDb(config.appDatabaseUrl);
 const scheduler = createBullScheduler(config.redisUrl);
 const worker = startActionWorker({

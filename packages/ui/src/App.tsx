@@ -1,7 +1,8 @@
-import type { Me, OnboardingState, PendingActionDto } from "@timbak/shared";
+import type { AiBudgetDto, Me, OnboardingState, PendingActionDto } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient, type TokenStorage } from "./api/client.js";
 import { BandeauAnnuler, type Scheduled } from "./components/BandeauAnnuler.js";
+import { budgetCardKey } from "./components/BudgetCard.js";
 import { ActionsListe } from "./screens/actions/ActionsListe.js";
 import { AjusterEmail } from "./screens/actions/AjusterEmail.js";
 import { VerifierAvantEnvoi } from "./screens/actions/VerifierAvantEnvoi.js";
@@ -18,7 +19,7 @@ type View =
   | { name: "inscription" }
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" }
-  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number }
+  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null }
   | { name: "actions" }
   | { name: "verifier"; id: string }
   | { name: "ajuster"; action: PendingActionDto }
@@ -77,7 +78,10 @@ export function App({ apiUrl, storage }: AppProps) {
       if (!onboarding.completed) return setView({ name: "parcours", me });
       const actions = await api.actions().catch(() => null);
       const actionsToApprove = actions?.toApprove.filter((a) => a.status === "PENDING_APPROVAL").length ?? 0;
-      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove });
+      // Budget de l'assistant (dirigeant seul) : la carte ne s'affiche qu'à 80 % ou 100 %, sauf si « Compris » sur cet appareil.
+      const budget = await api.aiBudget().catch(() => null);
+      const visibleBudget = budget && budget.state !== "NORMAL" && !window.localStorage.getItem(budgetCardKey(budget)) ? budget : null;
+      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget });
     } catch {
       setView({ name: "connexion" });
     }
@@ -128,6 +132,11 @@ export function App({ apiUrl, storage }: AppProps) {
           me={view.me}
           onboarding={view.onboarding}
           actionsToApprove={view.actionsToApprove}
+          budget={view.budget ?? null}
+          onDismissBudget={() => {
+            if (view.budget) window.localStorage.setItem(budgetCardKey(view.budget), "1");
+            setView({ ...view, budget: null });
+          }}
           onActions={() => setView({ name: "actions" })}
           onConfirmTaxes={() => setView({ name: "parcours", me: view.me, only: "TAXES" })}
           onSignature={() => setView({ name: "parcours", me: view.me, only: "SIGNATURE" })}

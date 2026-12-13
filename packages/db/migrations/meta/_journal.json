@@ -50,6 +50,13 @@
       "when": 1797149218100,
       "tag": "0006_pending_actions",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797152928563,
+      "tag": "0007_ai_usage",
+      "breakpoints": true
     }
   ]
 }

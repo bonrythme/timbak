@@ -1,5 +1,6 @@
 import type {
   ActionList,
+  AiBudgetDto,
   CompanyIdentity,
   CompanyMemory,
   ConfirmedRate,
@@ -111,6 +112,7 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     stampBlob: () => blob("/company/stamp"),
     // Actions à valider (T1.2) : dirigeant uniquement.
     actions: () => call<ActionList>("GET", "/actions"),
+    aiBudget: () => call<AiBudgetDto>("GET", "/ai/budget"),
     action: (id: string) => call<PendingActionDto>("GET", `/actions/${id}`),
     approveAction: (id: string, payloadSha256: string) => call<{ executeAt: string }>("POST", `/actions/${id}/approve`, { payloadSha256 }),
     cancelAction: (id: string) => call<{ status: "PENDING_APPROVAL" }>("POST", `/actions/${id}/cancel`, {}),

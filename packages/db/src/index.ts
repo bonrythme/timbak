@@ -12,3 +12,4 @@ export {
   type ResolvedSession,
 } from "./auth-store.js";
 export * from "./pending-actions.js";
+export { countActiveFieldUsers, listAiUsageSince, recordAiUsage, type AiUsageInput, type AiUsageRow } from "./ai-usage.js";

@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "worker": "tsx --env-file=../../.env src/worker.ts",
-    "dev:action": "tsx scripts/dev-action.ts"
+    "dev:action": "tsx scripts/dev-action.ts",
+    "dev:ia": "tsx scripts/dev-ia.ts"
   },
   "dependencies": {
     "@fastify/cors": "11.4.3",

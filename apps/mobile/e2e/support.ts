@@ -140,3 +140,9 @@ export async function sentEmails(): Promise<{ to: string; subject: string; text:
     .map((l) => JSON.parse(l) as { kind?: string; to: string; subject: string; text: string })
     .filter((m) => m.kind === "email");
 }
+
+/** Ajoute une consommation de l'assistant (en centimes) à l'entreprise de ce dirigeant (script de développement). */
+export function seedAiSpend(adminEmail: string, centimes: number): void {
+  const args = ["--filter", "@timbak/api", "--silent", "dev:ia", "--", "--email", adminEmail, "--spend", String(centimes)];
+  execFileSync("pnpm", args, { encoding: "utf8", env: { ...process.env, DATABASE_URL: process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak" } });
+}

@@ -1,0 +1,37 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+/** Frontières des fournisseurs (CLAUDE.md §8 « un seul point d'entrée », ADR-015, ADR-023), vérifiées sur les sources. */
+const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
+function sources(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const p = join(dir, name);
+    if (name === "node_modules" || name === "dist" || name.startsWith(".")) return [];
+    return statSync(p).isDirectory() ? sources(p) : /\.(ts|tsx|mjs)$/.test(name) && !/\.(test|spec)\.tsx?$/.test(name) ? [p] : [];
+  });
+}
+const all = [...sources(join(ROOT, "apps")), ...sources(join(ROOT, "packages"))].map((p) => ({ path: relative(ROOT, p).replaceAll("\\", "/"), text: readFileSync(p, "utf8") }));
+
+describe("frontières des fournisseurs de l'assistant", () => {
+  it("seuls providers/mistral.ts et providers/gladia.ts contiennent les adresses d'API de Mistral et de Gladia", () => {
+    const hits = all.filter((f) => /api(\.eu)?\.mistral\.ai|api\.gladia\.io/i.test(f.text)).map((f) => f.path);
+    expect(hits.sort()).toEqual(["apps/api/src/providers/gladia.ts", "apps/api/src/providers/mistral.ts"]);
+  });
+  it("aucun fichier de apps/api/src/ai/ n'importe Brevo, l'email ou un fournisseur concret", () => {
+    for (const f of all.filter((x) => x.path.startsWith("apps/api/src/ai/"))) {
+      expect({ file: f.path, bad: /from\s+["'][^"']*providers\/(brevo|email|mistral|gladia|sirene)/.test(f.text) }).toEqual({ file: f.path, bad: false });
+    }
+  });
+  it("tool-handlers.ts n'importe ni @timbak/db ni un fournisseur", () => {
+    const f = all.find((x) => x.path === "apps/api/src/ai/tool-handlers.ts")!;
+    expect(f.text).not.toMatch(/from\s+["']@timbak\/db/);
+    expect(f.text).not.toMatch(/from\s+["'][^"']*providers\//);
+  });
+  it("aucun écran ne connaît l'assistant côté fournisseur", () => {
+    for (const f of all.filter((x) => x.path.startsWith("packages/ui/") || x.path.startsWith("apps/desktop/") || x.path.startsWith("apps/mobile/"))) {
+      expect({ file: f.path, bad: /mistral|gladia/i.test(f.text) }).toEqual({ file: f.path, bad: false });
+    }
+  });
+});
