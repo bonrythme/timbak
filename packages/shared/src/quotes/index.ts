@@ -6,3 +6,4 @@ export * from "./pdf-text.js";
 export * from "./number.js";
 export * from "./schemas.js";
 export * from "./frozen.js";
+export * from "./format.js";
