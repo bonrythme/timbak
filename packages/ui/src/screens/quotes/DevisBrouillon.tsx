@@ -215,10 +215,10 @@ export function DevisBrouillon(props: { api: ApiClient; quote: QuoteDetailDto; o
       </p>
       {error && <Message tone="warning">{error}</Message>}
 
-      <section aria-label="Client" className="flex flex-col gap-3">
+      <section aria-label="Client et lieu" className="flex flex-col gap-3">
         <Label className="flex flex-col gap-2">
           Client
-          <select className={selectClass} value={clientId ?? ""} onChange={(e) => touch(setClientId)(e.target.value || null)}>
+          <select aria-label="Client" className={selectClass} value={clientId ?? ""} onChange={(e) => touch(setClientId)(e.target.value || null)}>
             <option value="">Choisir un client</option>
             {clients.map((c) => (
               <option key={c.id} value={c.id}>
@@ -287,7 +287,7 @@ export function DevisBrouillon(props: { api: ApiClient; quote: QuoteDetailDto; o
                     <Input inputMode="decimal" className="amount" value={l.price} onChange={(e) => updateLine(l.key, { price: e.target.value })} />
                   </Label>
                   {chargesVat && (
-                    <Label className="flex flex-col gap-2">
+                    <Label className="col-span-2 flex flex-col gap-2">
                       TVA
                       <select className={selectClass} value={rates.has(l.vatCategory) || !vatInfo ? l.vatCategory : ""} onChange={(e) => updateLine(l.key, { vatCategory: e.target.value as VatCategory })}>
                         {vatInfo && !rates.has(l.vatCategory) && <option value="">Taux à choisir</option>}

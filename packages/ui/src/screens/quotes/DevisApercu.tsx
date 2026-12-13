@@ -21,9 +21,20 @@ export function DevisApercu(props: { api: ApiClient; id: string; onSigned: (q: Q
     let alive = true;
     const urls: string[] = [];
     const url = (b: Blob | null) => (b ? (urls.push(URL.createObjectURL(b)), urls[urls.length - 1]!) : null);
-    props.api.quote(props.id).then((d) => alive && setQ(d), (e) => alive && setError(errorMessage(e)));
     props.api.quoteSettings().then((s) => alive && setSettings(s), () => undefined);
-    Promise.all([props.api.signatureBlob().catch(() => null), props.api.stampBlob().catch(() => null)]).then(([s, t]) => alive && setSig({ signature: url(s), stamp: url(t) }));
+    props.api.quote(props.id).then(
+      (d) => {
+        if (!alive) return;
+        setQ(d);
+        // Images demandées seulement si elles existent (pas d'erreur inutile dans la console).
+        const noSignature = d.signBlockers.includes("SIGNATURE_MANQUANTE");
+        const noIdentity = d.signBlockers.includes("IDENTITE_MANQUANTE");
+        Promise.all([noSignature ? null : props.api.signatureBlob().catch(() => null), noIdentity ? null : props.api.stampBlob().catch(() => null)]).then(
+          ([s, t]) => alive && setSig({ signature: url(s), stamp: url(t) }),
+        );
+      },
+      (e) => alive && setError(errorMessage(e)),
+    );
     return () => {
       alive = false;
       urls.forEach((u) => URL.revokeObjectURL(u));
