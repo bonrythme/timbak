@@ -6,3 +6,4 @@ export * from "./signature/index.js";
 export * from "./actions/index.js";
 export * from "./ai/index.js";
 export * from "./stock/index.js";
+export * from "./catalog/index.js";
