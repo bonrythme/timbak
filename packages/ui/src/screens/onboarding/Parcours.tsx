@@ -80,7 +80,7 @@ export function Parcours(props: { api: ApiClient; only?: "TAXES" | "SIGNATURE"; 
     case "ACCOUNTANT":
       return <EtapeComptable api={props.api} onDone={next} />;
     case "MEMORY":
-      return <EtapeMemoire api={props.api} onDone={next} />;
+      return <EtapeMemoire api={props.api} onDone={next} memoryImport={state.memoryImport} />;
     case "SIGNATURE":
       return <EtapeSignature api={props.api} step={6} onDone={next} />;
     case null:

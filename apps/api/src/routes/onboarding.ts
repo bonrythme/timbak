@@ -39,6 +39,8 @@ export interface OnboardingDeps {
   db: Db;
   directory: CompanyDirectory;
   now: () => Date;
+  /** Import de factures disponible (lecteur de documents configuré et servi en Europe, ADR-024). */
+  memoryImport: boolean;
 }
 
 type OrgRow = typeof organizations.$inferSelect;
@@ -159,6 +161,7 @@ export function onboardingRoutes(app: FastifyInstance, deps: OnboardingDeps): vo
         taxesStale,
         hasAccountant: s.org.hasAccountant,
         memory: s.memory ? companyMemorySchema.parse(s.memory.data) : null,
+        memoryImport: deps.memoryImport,
         signature: s.signature ? { source: s.signature.source, createdAt: s.signature.createdAt.toISOString() } : null,
       };
     });

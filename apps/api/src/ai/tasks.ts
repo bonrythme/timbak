@@ -30,3 +30,6 @@ export const DEMO_DRAFT_EMAIL: AiTask = Object.freeze({
   finalZod: demoFinal,
   maxTokens: 1024,
 });
+
+/** Import d'anciennes factures dans la Mémoire (ADR-024) : facultatif (les 3 questions restent disponibles). */
+export const MEMORY_IMPORT = Object.freeze({ name: "memoire_import", essential: false });

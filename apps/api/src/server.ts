@@ -6,10 +6,12 @@ import type { ActionScheduler } from "./actions/scheduler.js";
 import { aiBudgetRoutes } from "./routes/ai-budget.js";
 import { registerAuth } from "./auth/plugin.js";
 import type { Config } from "./config.js";
+import type { DocumentReader } from "./providers/document-reader.js";
 import type { EmailSender } from "./providers/email.js";
 import type { CompanyDirectory } from "./providers/sirene.js";
 import { actionRoutes } from "./routes/actions.js";
 import { authRoutes } from "./routes/auth.js";
+import { memoryImportRoutes } from "./routes/memory-import.js";
 import { meRoutes } from "./routes/me.js";
 import { onboardingRoutes } from "./routes/onboarding.js";
 import { signatureRoutes } from "./routes/signature.js";
@@ -23,6 +25,8 @@ export interface ServerDeps {
   directory: CompanyDirectory;
   /** Réveils différés des actions validées (BullMQ en production, mémoire dans les tests). */
   scheduler: ActionScheduler;
+  /** Lecture de document pour l'import de factures (ADR-024) ; absent = import indisponible. */
+  documentReader?: DocumentReader | null;
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
@@ -60,7 +64,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   meRoutes(app, { db: deps.db });
   teamRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, now });
   taxRateRoutes(app, { db: deps.db });
-  onboardingRoutes(app, { db: deps.db, directory: deps.directory, now });
+  onboardingRoutes(app, { db: deps.db, directory: deps.directory, now, memoryImport: Boolean(deps.documentReader) });
+  memoryImportRoutes(app, { db: deps.db, reader: deps.documentReader ?? null, now });
   signatureRoutes(app, { db: deps.db, now });
   actionRoutes(app, { db: deps.db, scheduler: deps.scheduler, now });
   aiBudgetRoutes(app, { db: deps.db, now });

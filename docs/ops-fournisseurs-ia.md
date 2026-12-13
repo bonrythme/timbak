@@ -8,6 +8,7 @@ Faits vérifiés sur la documentation officielle le 13/12/2026 ; la revérifier 
 - [ ] Admin › Privacy : **désactiver « Anonymous improvement data »** (entraînement sur nos données).
 - [ ] Facultatif, recommandé : demander la **rétention zéro** au support (motif : données d'entreprises clientes). Elle ne couvre que les appels sans état (c'est notre cas).
 - [ ] Clé dans `MISTRAL_API_KEY` et modèle dans `MISTRAL_MODEL` (fichier `.env` du serveur). Le modèle doit avoir un tarif dans `packages/shared/src/ai/prices.ts` ; le serveur vérifie au démarrage qu'il est servi par `https://api.eu.mistral.ai`.
+- [ ] Import de factures (ADR-024) : `MISTRAL_OCR_MODEL=mistral-ocr-4-1`. Au démarrage, si ce modèle n'est pas servi par l'adresse européenne, le journal l'indique et le bouton d'import reste caché (les 3 questions marchent toujours). Disponibilité en Europe non confirmée au 13/12/2026 : à vérifier au premier démarrage. Les PDF sont envoyés en ligne (jamais via l'API Files) et ne sont jamais conservés par Timbak.
 - À savoir : l'adresse européenne coûte 10 % de plus (déjà compté) ; la gestion du compte (clés, facturation) peut être traitée hors UE, aucune donnée métier n'y passe (à noter au registre RGPD).
 
 ## Gladia

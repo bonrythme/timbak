@@ -71,6 +71,17 @@ describe("ai_usage : cloisonnement et rôles", () => {
   it("valeurs négatives refusées", async () => {
     await expect(withOrgContext(app.db, asSystem(A), (tx) => recordAiUsage(tx, row(A, { inputTokens: -1 })))).rejects.toThrow();
     await expect(withOrgContext(app.db, asSystem(A), (tx) => recordAiUsage(tx, row(A, { audioSeconds: -5 })))).rejects.toThrow();
+    await expect(withOrgContext(app.db, asSystem(A), (tx) => recordAiUsage(tx, row(A, { pages: -1 })))).rejects.toThrow();
+  });
+
+  it("pages : enregistrées et relues, 0 par défaut, invisibles pour une autre entreprise", async () => {
+    await withOrgContext(app.db, asSystem(A), (tx) => recordAiUsage(tx, row(A, { model: "mistral-ocr-4-1", task: "pages-a", pages: 3, inputTokens: 0, outputTokens: 0 })));
+    const rowsA = await withOrgContext(app.db, asAdmin(A), (tx) => listAiUsageSince(tx, SINCE));
+    expect(rowsA.find((r) => r.task === "pages-a")?.pages).toBe(3);
+    expect(rowsA.filter((r) => r.task === "test").every((r) => r.pages === 0)).toBe(true);
+    const rowsB = await withOrgContext(app.db, asAdmin(B), (tx) => listAiUsageSince(tx, SINCE));
+    expect(rowsB.some((r) => r.task === "pages-a")).toBe(false);
+    await expect(owner.db.update(aiUsage).set({ pages: 0 }).where(eq(aiUsage.task, "pages-a"))).rejects.toThrow();
   });
 });
 

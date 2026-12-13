@@ -30,7 +30,10 @@ describe("frontières des fournisseurs de l'assistant", () => {
     expect(f.text).not.toMatch(/from\s+["'][^"']*providers\//);
   });
   it("aucun écran ne connaît l'assistant côté fournisseur", () => {
-    for (const f of all.filter((x) => x.path.startsWith("packages/ui/") || x.path.startsWith("apps/desktop/") || x.path.startsWith("apps/mobile/"))) {
+    // La configuration Playwright lance l'API de développement avec l'assistant simulé : ce n'est pas un écran.
+    const screens = all.filter((x) => (x.path.startsWith("packages/ui/") || x.path.startsWith("apps/desktop/") || x.path.startsWith("apps/mobile/")) && !x.path.endsWith("/playwright.config.ts"));
+    expect(screens.length).toBeGreaterThan(10);
+    for (const f of screens) {
       expect({ file: f.path, bad: /mistral|gladia/i.test(f.text) }).toEqual({ file: f.path, bad: false });
     }
   });

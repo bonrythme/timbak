@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertAiReady, DEV_AUTH_SECRET, llmFor, loadConfig, transcriberFor } from "./config.js";
+import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, llmFor, loadConfig, transcriberFor } from "./config.js";
 
 const base = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", EMAIL_MODE: "console" };
 const prod = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", NODE_ENV: "production" };
@@ -49,8 +49,8 @@ describe("configuration", () => {
     expect(loadConfig({ ...base, SIRENE_API_KEY: " k " }).sirene).toEqual({ mode: "live", apiKey: "k" });
   });
   it("assistant : modes simulés refusés en production, modèle obligatoire avec la clé, modèle sans tarif refusé", () => {
-    expect(loadConfig(base).ai).toEqual({ llm: { mode: "off" }, transcriber: { mode: "off" } });
-    expect(loadConfig({ ...base, MISTRAL_MODE: "fake", GLADIA_MODE: "fake" }).ai).toEqual({ llm: { mode: "fake" }, transcriber: { mode: "fake" } });
+    expect(loadConfig(base).ai).toEqual({ llm: { mode: "off" }, transcriber: { mode: "off" }, documents: { mode: "off" } });
+    expect(loadConfig({ ...base, MISTRAL_MODE: "fake", GLADIA_MODE: "fake" }).ai).toEqual({ llm: { mode: "fake" }, transcriber: { mode: "fake" }, documents: { mode: "fake" } });
     expect(() => loadConfig({ ...prod, BREVO_API_KEY: "k", MISTRAL_MODE: "fake" })).toThrow();
     expect(() => loadConfig({ ...prod, BREVO_API_KEY: "k", GLADIA_MODE: "fake" })).toThrow();
     expect(() => loadConfig({ ...base, MISTRAL_API_KEY: "k" })).toThrow(/MISTRAL_MODEL/);
@@ -58,6 +58,7 @@ describe("configuration", () => {
     expect(loadConfig({ ...base, MISTRAL_API_KEY: " k ", MISTRAL_MODEL: "mistral-small-latest", GLADIA_API_KEY: "g" }).ai).toEqual({
       llm: { mode: "live", apiKey: "k", model: "mistral-small-latest" },
       transcriber: { mode: "live", apiKey: "g" },
+      documents: { mode: "off" },
     });
   });
   it("assistant : refuse de démarrer si le modèle n'est pas servi en Europe ; rien à vérifier hors mode réel", async () => {
@@ -82,3 +83,35 @@ describe("configuration", () => {
   });
 });
 
+
+describe("configuration : lecture de document (ADR-024)", () => {
+  const key = { MISTRAL_API_KEY: "k", MISTRAL_MODEL: "mistral-small-latest" };
+  const models = (ids: string[]) => (async () => new Response(JSON.stringify({ data: ids.map((id) => ({ id })) }), { status: 200 })) as typeof fetch;
+  it("sans clé ou sans modèle de lecture → off", () => {
+    expect(loadConfig({ ...base, MISTRAL_OCR_MODEL: "mistral-ocr-4-1" }).ai.documents).toEqual({ mode: "off" });
+    expect(loadConfig({ ...base, ...key }).ai.documents).toEqual({ mode: "off" });
+    expect(documentReaderFor(loadConfig(base))).toBeNull();
+  });
+  it("clé + modèle avec tarif → live ; modèle sans tarif refusé", () => {
+    expect(loadConfig({ ...base, ...key, MISTRAL_OCR_MODEL: "mistral-ocr-4-1" }).ai.documents).toEqual({ mode: "live", apiKey: "k", model: "mistral-ocr-4-1" });
+    expect(() => loadConfig({ ...base, ...key, MISTRAL_OCR_MODEL: "ocr-inconnu" })).toThrow(/tarif/);
+  });
+  it("MISTRAL_MODE=fake → faux lecteur (refusé en production comme le reste)", () => {
+    const c = loadConfig({ ...base, MISTRAL_MODE: "fake" });
+    expect(c.ai.documents).toEqual({ mode: "fake" });
+    expect(documentReaderFor(c)?.model).toBe("mistral-ocr-4-1");
+    expect(() => loadConfig({ ...prod, BREVO_API_KEY: "k", MISTRAL_MODE: "fake" })).toThrow();
+  });
+  it("vérification au démarrage : absent → false avec avertissement, injoignable → true avec avertissement, jamais de refus", async () => {
+    const live = loadConfig({ ...base, ...key, MISTRAL_OCR_MODEL: "mistral-ocr-4-1" });
+    const warnings: string[] = [];
+    await expect(checkDocumentsReady(live, models(["mistral-ocr-4-1"]), (m) => warnings.push(m))).resolves.toBe(true);
+    expect(warnings).toEqual([]);
+    await expect(checkDocumentsReady(live, models(["mistral-small-latest"]), (m) => warnings.push(m))).resolves.toBe(false);
+    const down = (async () => { throw new Error("réseau"); }) as typeof fetch;
+    await expect(checkDocumentsReady(live, down, (m) => warnings.push(m))).resolves.toBe(true);
+    expect(warnings).toHaveLength(2);
+    await expect(checkDocumentsReady(loadConfig(base), models([]))).resolves.toBe(false);
+    await expect(checkDocumentsReady(loadConfig({ ...base, MISTRAL_MODE: "fake" }), models([]))).resolves.toBe(true);
+  });
+});

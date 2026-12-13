@@ -93,6 +93,27 @@ export async function finishOnboardingViaApi(page: Page, request: APIRequestCont
   await page.reload();
 }
 
+/** Mène le parcours par l'API jusqu'à l'étape « Votre façon de travailler », puis recharge. */
+export async function reachMemoryStepViaApi(page: Page, request: APIRequestContext): Promise<void> {
+  await page.getByRole("heading", { name: "Votre entreprise" }).waitFor(); // session enregistrée
+  const token = await page.evaluate(() => window.localStorage.getItem("timbak.session"));
+  const headers = { authorization: `Bearer ${token}` };
+  await request.put(`${API}/company/identity`, {
+    headers,
+    data: { siret: null, legalName: "Carrelage Marie", addressLine1: "1 rue du Port", addressLine2: null, postalCode: "97400", city: "Saint-Denis", legalFormCode: "1000", nafCode: null, nafNomenclature: null, source: "MANUAL" },
+  });
+  await request.put(`${API}/company/trade-pack`, { headers, data: { tradePack: "CHANTIER" } });
+  await request.post(`${API}/onboarding/taxes/later`, { headers, data: {} });
+  const last = await request.put(`${API}/company/accountant`, { headers, data: { hasAccountant: false } });
+  if (!last.ok()) throw new Error(`parcours par l'API : ${last.status()}`);
+  await page.reload();
+}
+
+/** PDF minimal portant la réponse simulée du lecteur de documents (assistant simulé de développement, marqueur du faux lecteur). */
+export function fakeInvoicePdf(name: string, annotation: object): { name: string; mimeType: string; buffer: Buffer } {
+  return { name, mimeType: "application/pdf", buffer: Buffer.from(`%PDF-1.4\nTIMBAK-FAKE-ANNOTATION:${JSON.stringify(annotation)}\n%%EOF\n`, "utf8") };
+}
+
 /** Trace une signature à la souris (ou au doigt simulé) dans la zone de signature. */
 export async function drawSignature(page: Page): Promise<void> {
   const box = await page.getByRole("img", { name: "Zone de signature" }).boundingBox();

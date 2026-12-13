@@ -32,6 +32,15 @@ describe("tarifs datés", () => {
   it("30 s d'audio solaria-3 = 142 millièmes de centime (arrondi supérieur)", () => {
     expect(usageCostMillicentimes(usage({ model: "solaria-3", audioSeconds: 30 }))).toBe(Math.ceil((17_000 * 30) / 3600));
   });
+  it("3 pages lues avec mistral-ocr-4-1 = 1 650 millièmes de centime (5 $ / 1 000 pages × 1,1)", () => {
+    expect(usageCostMillicentimes(usage({ model: "mistral-ocr-4-1", pages: 3 }))).toBe(1_650);
+    expect(usageCostMillicentimes(usage({ model: "mistral-ocr-latest", pages: 1 }))).toBe(550);
+  });
+  it("pages : négatif refusé, absent = 0 (anciennes lignes inchangées)", () => {
+    expect(() => usageCostMillicentimes(usage({ model: "mistral-ocr-4-1", pages: -1 }))).toThrow();
+    expect(usageCostMillicentimes(usage({ inputTokens: 1_000_000 }))).toBe(16_500);
+    expect(usageCostMillicentimes(usage({ model: "mistral-ocr-4-1" }))).toBe(0);
+  });
   it("un appel ordinaire ne vaut jamais 0", () => {
     expect(usageCostMillicentimes(usage({ inputTokens: 1, outputTokens: 1 }))).toBeGreaterThan(0);
   });

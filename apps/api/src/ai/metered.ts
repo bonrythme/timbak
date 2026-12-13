@@ -1,5 +1,6 @@
 import { countActiveFieldUsers, listAiUsageSince, recordAiUsage, withOrgContext, type Db, type Tx } from "@timbak/db";
 import { budgetStatus, CURRENT_PRICE_VERSION, mayRun, monthlyCapCentimes, monthStart, usageCostMillicentimes, type BudgetStatus } from "@timbak/shared";
+import type { DocumentReader, DocumentReadRequest, DocumentReadResult } from "../providers/document-reader.js";
 import type { Llm, LlmRequest, LlmResult } from "../providers/llm.js";
 import type { TranscribeRequest, TranscribeResult, Transcriber } from "../providers/transcriber.js";
 
@@ -38,7 +39,7 @@ async function allowed(deps: MeteredDeps, run: MeteredRun): Promise<boolean> {
  * Un compteur en panne ne doit pas jeter un résultat déjà payé (une remontée terrain perdue) : l'échec est signalé
  * au journal d'exploitation, sans contenu, et le résultat est rendu quand même.
  */
-async function record(deps: MeteredDeps, run: MeteredRun, row: { provider: "MISTRAL" | "GLADIA"; model: string; inputTokens: number; outputTokens: number; audioSeconds: number }) {
+async function record(deps: MeteredDeps, run: MeteredRun, row: { provider: "MISTRAL" | "GLADIA"; model: string; inputTokens: number; outputTokens: number; audioSeconds: number; pages?: number }) {
   try {
     await withOrgContext(deps.db, { orgId: run.orgId, role: "SYSTEM" }, (tx) =>
       recordAiUsage(tx, { orgId: run.orgId, task: run.task.name, priceVersion: CURRENT_PRICE_VERSION, ...row }),
@@ -70,6 +71,20 @@ export function meteredTranscriber(deps: MeteredDeps & { transcriber: Transcribe
       if (!(await allowed(deps, run))) return { ok: false, reason: "BUDGET" };
       const r = await deps.transcriber.transcribe(req);
       if (r.audioSeconds) await record(deps, run, { provider: "GLADIA", model: deps.transcriber.model, inputTokens: 0, outputTokens: 0, audioSeconds: r.audioSeconds });
+      return r;
+    },
+  };
+}
+
+export type MeteredDocumentReadResult = DocumentReadResult | { ok: false; reason: "BUDGET" };
+
+/** Lecture de document comptée en pages (ADR-024) ; une réponse illisible déjà facturée est comptée aussi. */
+export function meteredDocumentReader(deps: MeteredDeps & { reader: DocumentReader }, run: MeteredRun): { read(req: DocumentReadRequest): Promise<MeteredDocumentReadResult> } {
+  return {
+    async read(req) {
+      if (!(await allowed(deps, run))) return { ok: false, reason: "BUDGET" };
+      const r = await deps.reader.read(req);
+      if (r.pages) await record(deps, run, { provider: "MISTRAL", model: deps.reader.model, inputTokens: 0, outputTokens: 0, audioSeconds: 0, pages: r.pages });
       return r;
     },
   };
