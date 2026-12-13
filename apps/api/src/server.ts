@@ -7,6 +7,7 @@ import type { Config } from "./config.js";
 import type { EmailSender } from "./providers/email.js";
 import { authRoutes } from "./routes/auth.js";
 import { meRoutes } from "./routes/me.js";
+import { taxRateRoutes } from "./routes/tax-rates.js";
 import { teamRoutes } from "./routes/team.js";
 
 export interface ServerDeps {
@@ -49,6 +50,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   authRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, email: deps.email, now });
   meRoutes(app, { db: deps.db });
   teamRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, now });
+  taxRateRoutes(app, { db: deps.db });
 
   return app;
 }
