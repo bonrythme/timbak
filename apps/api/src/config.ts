@@ -10,6 +10,8 @@ export interface Config {
   consoleEmail: boolean;
   /** Derrière le proxy de Coolify : lire la vraie adresse du client (limiteur d'essais). */
   trustProxy: number | false;
+  /** Annuaire officiel des entreprises : `fake` (développement), `live` (clé INSEE), `off` (saisie manuelle seulement). */
+  sirene: { mode: "live"; apiKey: string } | { mode: "fake" } | { mode: "off" };
 }
 
 /** Valeur factice de `.env.example` : interdite en production. */
@@ -27,7 +29,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (!consoleEmail && authSecret === DEV_AUTH_SECRET) throw new Error("AUTH_SECRET de développement réservé à EMAIL_MODE=console.");
   const appDatabaseUrl = env["APP_DATABASE_URL"];
   if (!appDatabaseUrl) throw new Error("APP_DATABASE_URL est obligatoire.");
+  const sireneMode = env["SIRENE_MODE"];
+  if (sireneMode === "fake" && isProduction) throw new Error("SIRENE_MODE=fake est interdit en production.");
+  const sireneKey = env["SIRENE_API_KEY"]?.trim() || null;
+  const sirene: Config["sirene"] = sireneMode === "fake" ? { mode: "fake" } : sireneKey ? { mode: "live", apiKey: sireneKey } : { mode: "off" };
   return {
+    sirene,
     appDatabaseUrl,
     authSecret,
     brevoApiKey,
