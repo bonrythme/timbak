@@ -18,6 +18,10 @@ L'isolation entre entreprises repose sur trois rôles. Aucun mot de passe n'est 
 3. Dans Coolify, variables de l'API : `APP_DATABASE_URL` (avec `timbak_app`), `AUTH_SECRET` (64 caractères aléatoires), `BREVO_API_KEY`, `EMAIL_FROM`, `APP_ORIGINS`, `TRUST_PROXY=1` (un seul proxy devant l'API), `NODE_ENV=production`. Ne jamais définir `EMAIL_MODE=console` en production (l'API refuse de démarrer).
 4. Vérifier : `pnpm test:integration` sur une base de recette doit passer (garde-fou RLS compris).
 
+## Table des taux fiscaux (T0.3, ADR-020)
+
+`tax_rates` est commune à toutes les entreprises et en lecture seule pour `timbak_app`. Personne ne peut modifier ni supprimer une ligne (déclencheur). Pour un changement de loi : ajouter les nouvelles lignes datées dans `packages/shared/src/tax-rates/` **et** dans une nouvelle migration, puis `pnpm db:migrate`.
+
 ## Sauvegardes (ADR-012)
 
 `pg_dump` doit tourner avec l'utilisateur administrateur : la RLS est forcée sur toutes les tables, un autre utilisateur obtiendrait des sauvegardes vides ou une erreur.

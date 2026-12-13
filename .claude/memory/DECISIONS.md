@@ -146,3 +146,14 @@
   - **Reporté :** stockage chiffré du jeton sur l'appareil (T3.1/T4.3), QR code (T3.1), nettoyage des comptes jamais confirmés (T1.2).
 - **Raison :** public peu à l'aise avec l'informatique (rien à retenir), salariés souvent sans email professionnel, besoin de couper un accès immédiatement, et isolation garantie par la base même en cas de bug applicatif. Choix validés par Nicolas le 2026-12-13.
 
+
+### ADR-020 : Table de référence `tax_rates` commune et en lecture seule (T0.3)
+- **Date :** 2026-12-13
+- **Décision :**
+  - `tax_rates` est une **table de référence commune à toutes les entreprises**, sans `organization_id` : elle ne contient que des taux publics, aucune donnée d'entreprise. Exception explicite à la règle 1 de CLAUDE.md, limitée par le test de garde RLS à une liste fermée de tables de référence.
+  - **Lecture seule pour l'API :** `timbak_app` n'a que `SELECT` ; RLS activée et forcée avec une seule politique de lecture. **Ajout seulement :** un déclencheur refuse `UPDATE`, `DELETE` et `TRUNCATE`, même au propriétaire. Une erreur ou un changement de loi se traite par une nouvelle ligne datée, dans une nouvelle migration (et dans `packages/shared/src/tax-rates/`).
+  - **Versionnement :** colonnes `tax` (`TVA`, `URSSAF_MICRO`, `CFP_MICRO`, `VL_MICRO`), `territory`, `activity_type`, `period`, `effective_from` (complète ADR-005). Taux en vigueur à une date = ligne la plus récente dont `effective_from` ne dépasse pas cette date ; `rate_bp` vide = le taux ne s'applique plus. Jamais de valeur par défaut.
+  - **Outre-mer :** `period` (`DOM_P1`, `DOM_P2`, `DOM_P3`) porte les taux réduits du micro-entrepreneur selon son ancienneté (règle URSSAF, hors Mayotte), calculée par `urssafPeriod` dans `packages/shared`.
+  - **Traçabilité :** chaque ligne porte sa source officielle (`source_url`) et sa date de vérification (`verified_on`). Taux 2026 vérifiés le 2026-12-13 et validés par Nicolas.
+  - **Confirmation par le dirigeant :** dans une table propre à chaque entreprise, cloisonnée par RLS (T1.1).
+- **Raison :** les taux sont la loi, identiques pour tous ; une seule mise à jour, aucun écart possible entre entreprises, et un ancien calcul reste reproductible. Choix validés par Nicolas le 2026-12-13.
