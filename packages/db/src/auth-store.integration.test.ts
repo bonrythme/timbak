@@ -113,28 +113,29 @@ describe("codes de connexion du dirigeant", () => {
 });
 
 describe("codes d'accès salarié", () => {
+  const run = crypto.randomUUID();
   async function seedPairing(code: string, expiresAt: Date) {
     await owner.db
       .insert(pairingCodes)
-      .values({ organizationId: A.orgId, userId: A.fieldId, codeHash: h(code), expiresAt, createdBy: A.adminId });
+      .values({ organizationId: A.orgId, userId: A.fieldId, codeHash: h(`${run}:${code}`), expiresAt, createdBy: A.adminId });
   }
 
   it("un bon code connecte une seule fois", async () => {
     await seedPairing("K7QFM2XP", inMin(60));
-    expect(await redeemPairingCode(app.db, { codeHash: h("K7QFM2XP"), now: now() })).toEqual({ userId: A.fieldId, orgId: A.orgId });
-    expect(await redeemPairingCode(app.db, { codeHash: h("K7QFM2XP"), now: now() })).toBeNull();
+    expect(await redeemPairingCode(app.db, { codeHash: h(`${run}:K7QFM2XP`), now: now() })).toEqual({ userId: A.fieldId, orgId: A.orgId });
+    expect(await redeemPairingCode(app.db, { codeHash: h(`${run}:K7QFM2XP`), now: now() })).toBeNull();
   });
 
   it("code expiré ou inconnu : refusé", async () => {
     await seedPairing("EXPIRE22", inMin(-1));
-    expect(await redeemPairingCode(app.db, { codeHash: h("EXPIRE22"), now: now() })).toBeNull();
-    expect(await redeemPairingCode(app.db, { codeHash: h("INCONNU2"), now: now() })).toBeNull();
+    expect(await redeemPairingCode(app.db, { codeHash: h(`${run}:EXPIRE22`), now: now() })).toBeNull();
+    expect(await redeemPairingCode(app.db, { codeHash: h(`${run}:INCONNU2`), now: now() })).toBeNull();
   });
 
   it("salarié coupé : refusé", async () => {
     await seedPairing("COUPE234", inMin(60));
     await owner.db.execute(sql`update users set status = 'DISABLED' where id = ${A.fieldId}`);
-    expect(await redeemPairingCode(app.db, { codeHash: h("COUPE234"), now: now() })).toBeNull();
+    expect(await redeemPairingCode(app.db, { codeHash: h(`${run}:COUPE234`), now: now() })).toBeNull();
     await owner.db.execute(sql`update users set status = 'ACTIVE' where id = ${A.fieldId}`);
   });
 });

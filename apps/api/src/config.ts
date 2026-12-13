@@ -6,6 +6,8 @@ export interface Config {
   emailFrom: string;
   appOrigins: string[];
   isProduction: boolean;
+  /** Derrière le proxy de Coolify : lire la vraie adresse du client (limiteur d'essais). */
+  trustProxy: boolean;
 }
 
 /** Valeur factice de `.env.example` : interdite en production. */
@@ -30,5 +32,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       .map((o) => o.trim())
       .filter((o) => o.length > 0),
     isProduction,
+    trustProxy: env["TRUST_PROXY"] === "true",
   };
 }
