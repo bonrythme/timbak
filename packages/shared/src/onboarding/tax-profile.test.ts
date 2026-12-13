@@ -58,6 +58,7 @@ describe("selectRates", () => {
     expect(at("2026-03-01")).toEqual(["DOM_P1", seed("URSSAF_MICRO", "REUNION", "VENTE", "DOM_P1")]);
     expect(at("2024-01-15")).toEqual(["DOM_P2", seed("URSSAF_MICRO", "REUNION", "VENTE", "DOM_P2")]);
     expect(at("2020-01-01")).toEqual(["DOM_P3", seed("URSSAF_MICRO", "REUNION", "VENTE", "DOM_P3")]);
+    expect(at("1987-06-01")).toEqual(["DOM_P3", seed("URSSAF_MICRO", "REUNION", "VENTE", "DOM_P3")]);
   });
 
   it("activité qui démarre plus tard : période calculée à son début", () => {
@@ -95,5 +96,7 @@ describe("taxAnswersSchema", () => {
     expect(taxAnswersSchema.safeParse(micro({ microActivity: null })).success).toBe(false);
     expect(taxAnswersSchema.safeParse(company({ microActivity: "VENTE" })).success).toBe(false);
     expect(taxAnswersSchema.safeParse(micro()).success).toBe(true);
+    expect(taxAnswersSchema.safeParse(micro({ activityStart: "1987-06-01" })).success).toBe(true);
+    expect(taxAnswersSchema.safeParse(micro({ activityStart: "1899-12-31" })).success).toBe(false);
   });
 });

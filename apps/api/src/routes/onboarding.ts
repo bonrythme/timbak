@@ -173,7 +173,11 @@ export function onboardingRoutes(app: FastifyInstance, deps: OnboardingDeps): vo
             suggestedActivityStart: r.activityStart,
             suggestedTradePack: r.identity.nafCode && r.identity.nafNomenclature ? suggestTradePack(r.identity.nafNomenclature, r.identity.nafCode) : null,
           };
-    return lookupResponseSchema.parse(body);
+    // Une réponse inattendue de l'annuaire ne bloque jamais : le dirigeant passe à la saisie manuelle.
+    const checked = lookupResponseSchema.safeParse(body);
+    if (checked.success) return checked.data;
+    request.log.warn("annuaire : réponse hors format, saisie manuelle proposée");
+    return { status: "UNAVAILABLE", identity: null, suggestedTerritory: null, suggestedActivityStart: null, suggestedTradePack: null } satisfies LookupResponse;
   });
 
   app.put("/company/identity", { config: ADMIN_ONLY }, async (request, reply) => {

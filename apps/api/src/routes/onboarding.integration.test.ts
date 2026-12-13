@@ -87,8 +87,12 @@ describe("parcours d'inscription", () => {
     const r = (await req(t, "GET", `/company/lookup?siret=${FAKE_SIRETS.plombierReunion}`, admin)).json();
     expect(r).toMatchObject({ status: "FOUND", suggestedTerritory: "REUNION", suggestedTradePack: "CHANTIER", suggestedActivityStart: "2025-03-01" });
     expect((await req(t, "GET", `/company/lookup?siret=${FAKE_SIRETS.masque}`, admin)).json()).toMatchObject({ status: "MASKED", suggestedTerritory: "FR_METRO" });
+    // Entreprise créée avant 2000 : trouvée normalement, jamais une erreur.
+    const old = await req(t, "GET", `/company/lookup?siret=${FAKE_SIRETS.ancienne}`, admin);
+    expect(old.statusCode).toBe(200);
+    expect(old.json()).toMatchObject({ status: "FOUND", suggestedActivityStart: "1987-06-01" });
     expect((await req(t, "GET", "/company/lookup?siret=73282932000075", admin)).statusCode).toBe(400);
-    for (let i = 0; i < 8; i++) await req(t, "GET", `/company/lookup?siret=${FAKE_SIRETS.ferme}`, admin);
+    for (let i = 0; i < 7; i++) await req(t, "GET", `/company/lookup?siret=${FAKE_SIRETS.ferme}`, admin);
     expect((await req(t, "GET", `/company/lookup?siret=${FAKE_SIRETS.ferme}`, admin)).statusCode).toBe(429);
   });
 

@@ -15,6 +15,7 @@ function etablissement(over: { ul?: object; adresse?: object; periode?: object; 
       dateCreationEtablissement: "2019-03-04",
       uniteLegale: {
         statutDiffusionUniteLegale: "O",
+        dateCreationUniteLegale: "2019-03-04",
         denominationUniteLegale: "PLOMBERIE DU LAGON",
         nomUniteLegale: null,
         prenomUsuelUniteLegale: null,
@@ -40,14 +41,16 @@ function etablissement(over: { ul?: object; adresse?: object; periode?: object; 
   };
 }
 
-type Call = { url: string; headers: Record<string, string> };
+type Call = { url: string; headers: Record<string, string>; redirect?: RequestInit["redirect"] };
 function fakeFetch(status: number, body: unknown, calls: Call[] = [], raw = false): typeof fetch {
   return (async (url: string, init: RequestInit) => {
-    calls.push({ url, headers: init.headers as Record<string, string> });
+    calls.push({ url, headers: init.headers as Record<string, string>, redirect: init.redirect });
     return new Response(raw ? (body as string) : JSON.stringify(body), { status, headers: { "content-type": raw ? "text/html" : "application/json" } });
   }) as unknown as typeof fetch;
 }
-const dir = (f: typeof fetch, timeoutMs?: number) => createSireneDirectory({ apiKey: KEY, fetch: f, ...(timeoutMs ? { timeoutMs } : {}) });
+const issues: string[] = [];
+const dir = (f: typeof fetch, timeoutMs?: number) =>
+  createSireneDirectory({ apiKey: KEY, fetch: f, onIssue: (what) => issues.push(what), ...(timeoutMs ? { timeoutMs } : {}) });
 
 describe("annuaire officiel (API Sirene 3.11)", () => {
   it("appelle la bonne adresse avec la clé dans l'en-tête prévu", async () => {
@@ -55,6 +58,30 @@ describe("annuaire officiel (API Sirene 3.11)", () => {
     await dir(fakeFetch(200, etablissement(), calls)).lookup(SIRET);
     expect(calls[0]?.url).toBe(`https://api.insee.fr/api-sirene/3.11/siret/${SIRET}`);
     expect(calls[0]?.headers["X-INSEE-Api-Key-Integration"]).toBe(KEY);
+    // Une redirection emporterait la clé vers un autre site : refusée.
+    expect(calls[0]?.redirect).toBe("error");
+  });
+
+  it("date de début : celle de l'entreprise (pas de l'établissement), même avant 2000", async () => {
+    const moved = await dir(fakeFetch(200, etablissement({ ul: { dateCreationUniteLegale: "2015-02-01" }, root: { dateCreationEtablissement: "2025-06-01" } }))).lookup(SIRET);
+    expect(moved.status === "FOUND" && moved.activityStart).toBe("2015-02-01");
+    const old = await dir(fakeFetch(200, etablissement({ ul: { dateCreationUniteLegale: "1987-06-01" }, root: { dateCreationEtablissement: "1987-06-01" } }))).lookup(SIRET);
+    expect(old.status === "FOUND" && old.activityStart).toBe("1987-06-01");
+    const absurd = await dir(fakeFetch(200, etablissement({ ul: { dateCreationUniteLegale: "1850-13-45" } }))).lookup(SIRET);
+    expect(absurd.status === "FOUND" && absurd.activityStart).toBeNull();
+  });
+
+  it("caractères de contrôle retirés des textes de l'annuaire", async () => {
+    const r = await dir(fakeFetch(200, etablissement({ ul: { denominationUniteLegale: "PLOMBERIE\u0000 DU\nLAGON" } }))).lookup(SIRET);
+    expect(r.status === "FOUND" && r.identity.legalName).toBe("PLOMBERIE DU LAGON");
+  });
+
+  it("une réponse anormale de l'annuaire est signalée dans le journal (code seulement, jamais la clé)", async () => {
+    issues.length = 0;
+    await dir(fakeFetch(403, {})).lookup(SIRET);
+    await dir(fakeFetch(500, {})).lookup(SIRET);
+    expect(issues).toEqual(["statut 403", "statut 500"]);
+    expect(issues.join(" ")).not.toContain(KEY);
   });
 
   it("entreprise trouvée : identité, activité et date de création", async () => {

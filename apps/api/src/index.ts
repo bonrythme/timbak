@@ -16,7 +16,7 @@ const email =
 
 // Annuaire : simulé (développement), réel (clé INSEE) ou coupé (saisie manuelle seulement).
 const directory =
-  config.sirene.mode === "fake" ? createFakeDirectory() : config.sirene.mode === "live" ? createSireneDirectory({ apiKey: config.sirene.apiKey }) : offDirectory;
+  config.sirene.mode === "fake" ? createFakeDirectory() : config.sirene.mode === "live" ? createSireneDirectory({ apiKey: config.sirene.apiKey, onIssue: (what) => console.warn(`annuaire : ${what}`) }) : offDirectory;
 
 const server = buildServer({ db, config, email, directory, logger: { level: config.isProduction ? "info" : "warn" } });
 const port = Number(process.env["PORT"] ?? 3000);

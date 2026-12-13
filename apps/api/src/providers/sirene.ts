@@ -24,6 +24,7 @@ const responseSchema = z.object({
     siret: z.string(),
     dateCreationEtablissement: str,
     uniteLegale: z.object({
+      dateCreationUniteLegale: str,
       denominationUniteLegale: str,
       nomUniteLegale: str,
       nomUsageUniteLegale: str,
@@ -54,10 +55,19 @@ const responseSchema = z.object({
 
 /** Valeur diffusée : ni vide, ni masquée (« [ND] » = non diffusible). */
 function shown(v: string | null | undefined): string | null {
-  const t = v?.trim();
+  // Caractères de contrôle retirés : ces textes s'affichent et s'impriment tels quels.
+  // eslint-disable-next-line no-control-regex
+  const t = v?.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/ {2,}/g, " ").trim();
   return t && !t.includes("[ND]") ? t : null;
 }
 const clip = (v: string) => v.slice(0, MAX_TEXT);
+
+/** Date passée réelle, à partir de 1900 (une entreprise peut être bien plus ancienne que l'an 2000). */
+function pastDate(v: string | null): string | null {
+  if (!v || !/^(19|20)\d{2}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v ? v : null;
+}
 
 /** Nomenclatures reconnues. La valeur exacte annoncée pour la NAF 2025 sera confirmée au 1er janvier 2027. */
 function nomenclature(v: string | null): NafNomenclature | null {
@@ -78,7 +88,8 @@ function toResult(body: z.infer<typeof responseSchema>): DirectoryResult {
   const line1 = shown(a.libelleVoieEtablissement) ? street.filter(Boolean).join(" ") : null;
   const naf = shown(current.activitePrincipaleEtablissement);
   const nomen = nomenclature(shown(current.nomenclatureActivitePrincipaleEtablissement));
-  const start = shown(e.dateCreationEtablissement);
+  // Début d'activité = création de l'entreprise : un déménagement crée un nouvel établissement, pas une nouvelle activité.
+  const start = pastDate(shown(ul.dateCreationUniteLegale) ?? shown(e.dateCreationEtablissement));
 
   const identity: PartialIdentity = { siret: e.siret };
   if (legalName) identity.legalName = clip(legalName);
@@ -96,13 +107,21 @@ function toResult(body: z.infer<typeof responseSchema>): DirectoryResult {
     identity.nafNomenclature = nomen;
   }
 
-  const activityStart = start && /^\d{4}-\d{2}-\d{2}$/.test(start) ? start : null;
+  const activityStart = start;
   if (current.etatAdministratifEtablissement === "F") return { status: "CLOSED", identity, activityStart };
   const complete = ["legalName", "addressLine1", "postalCode", "city", "legalFormCode"].every((k) => k in identity);
   return { status: complete ? "FOUND" : "MASKED", identity, activityStart };
 }
 
-export function createSireneDirectory(opts: { apiKey: string; fetch?: typeof fetch; timeoutMs?: number; baseUrl?: string }): CompanyDirectory {
+export function createSireneDirectory(opts: {
+  apiKey: string;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+  baseUrl?: string;
+  /** Signale une réponse anormale (code HTTP ou type de panne seulement, jamais la clé ni le message). */
+  onIssue?: (what: string) => void;
+}): CompanyDirectory {
+  const report = opts.onIssue ?? (() => {});
   const fetchFn = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 5000;
   const baseUrl = opts.baseUrl ?? SIRENE_BASE_URL;
@@ -116,14 +135,25 @@ export function createSireneDirectory(opts: { apiKey: string; fetch?: typeof fet
           method: "GET",
           headers: { "X-INSEE-Api-Key-Integration": opts.apiKey, accept: "application/json" },
           signal: controller.signal,
+          // Une redirection renverrait l'en-tête de clé vers une autre adresse.
+          redirect: "error",
         });
         if (res.status === 404) return { status: "NOT_FOUND" };
         // 403 sur un établissement : non diffusible. Le dirigeant complète lui-même.
-        if (res.status === 403) return { status: "MASKED", identity: { siret }, activityStart: null };
-        if (res.status !== 200) return { status: "UNAVAILABLE" };
+        if (res.status === 403) {
+          report("statut 403");
+          return { status: "MASKED", identity: { siret }, activityStart: null };
+        }
+        if (res.status !== 200) {
+          report(`statut ${res.status}`);
+          return { status: "UNAVAILABLE" };
+        }
         const parsed = responseSchema.safeParse(await res.json());
-        return parsed.success ? toResult(parsed.data) : { status: "UNAVAILABLE" };
+        if (parsed.success) return toResult(parsed.data);
+        report("réponse illisible");
+        return { status: "UNAVAILABLE" };
       } catch {
+        report(controller.signal.aborted ? "délai dépassé" : "réseau");
         // Ni le message ni la cause ne sont repris : ils pourraient contenir la clé.
         return { status: "UNAVAILABLE" };
       } finally {

@@ -1,6 +1,6 @@
 import { LEGAL_FORMS, legalFormLabel, normalizeSiret, type CompanyIdentity, type LookupResponse, type PartialIdentity } from "@timbak/shared";
 import { useState, type FormEvent } from "react";
-import { errorMessage, type ApiClient } from "../../api/client.js";
+import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { Card } from "../../components/shadcn/card.js";
 import { Input } from "../../components/shadcn/input.js";
@@ -41,7 +41,9 @@ export function EtapeEntreprise(props: { api: ApiClient; onDone: (s: IdentitySug
       if (found.status === "FOUND" && found.identity) setPhase({ name: "carte", found });
       else setPhase({ name: "formulaire", prefill: found.identity ?? { siret: s }, reason: found.status });
     } catch (err) {
-      setError(errorMessage(err));
+      // Trop de recherches d'affilée : on ne bloque pas, le dirigeant complète lui-même.
+      if (err instanceof ApiError && err.status === 429) setPhase({ name: "formulaire", prefill: { siret: s }, reason: "UNAVAILABLE" });
+      else setError(errorMessage(err));
     } finally {
       setBusy(false);
     }

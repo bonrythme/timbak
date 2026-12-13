@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { isoDateSchema, territorySchema } from "../tax-rates/schemas.js";
+import { territorySchema } from "../tax-rates/schemas.js";
+import { pastDateSchema } from "./tax-profile.js";
 import { companyMemorySchema } from "./company-memory.js";
 import { normalizeSiret } from "./siret.js";
 import { CANNOT_CONFIRM_REASONS, confirmedRateSchema, taxAnswersSchema } from "./tax-profile.js";
@@ -19,7 +20,14 @@ export const siretSchema = z
 
 export const siretQuerySchema = z.object({ siret: siretSchema });
 
-const text = (max: number) => z.string().trim().min(1).max(max);
+const text = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    // eslint-disable-next-line no-control-regex
+    .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), "caractère interdit");
 export const IDENTITY_SOURCES = ["SIRENE", "MANUAL"] as const;
 
 /** Identité confirmée par le dirigeant (annuaire officiel ou saisie). */
@@ -64,7 +72,7 @@ export const lookupResponseSchema = z.object({
   status: z.enum(LOOKUP_STATUSES),
   identity: partialIdentitySchema.nullable(),
   suggestedTerritory: territorySchema.nullable(),
-  suggestedActivityStart: isoDateSchema.nullable(),
+  suggestedActivityStart: pastDateSchema.nullable(),
   suggestedTradePack: z.enum(TRADE_PACKS).nullable(),
 });
 export type LookupResponse = z.infer<typeof lookupResponseSchema>;

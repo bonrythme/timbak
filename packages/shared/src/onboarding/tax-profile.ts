@@ -19,6 +19,21 @@ export const MICRO_ACTIVITIES = ["VENTE", "SERVICES_BIC", "LIBERAL_BNC", "LIBERA
 export const CFP_CATEGORIES = ["ARTISAN", "COMMERCANT", "LIBERAL"] as const;
 export const CHARGES_VAT = ["YES", "NO", "UNKNOWN"] as const;
 
+/**
+ * Date passée réelle à partir de 1900 : une entreprise peut avoir été créée bien avant 2000.
+ * (isoDateSchema, réservé aux dates d'effet des taux, commence en 2000.)
+ */
+export const pastDateSchema = z
+  .string()
+  .regex(/^(19|20)\d{2}-\d{2}-\d{2}$/, "date attendue au format AAAA-MM-JJ, à partir de 1900")
+  .refine((v) => {
+    const d = new Date(`${v}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+  }, "date inexistante");
+
+/** Avant cette date, la table des taux n'a rien : une activité plus ancienne relève de la période la plus ancienne. */
+const OLDEST_KNOWN_START = "2000-01-01";
+
 /** Réponses du dirigeant à l'écran « Vos taux ». Rien n'y est déduit de l'annuaire sans sa confirmation. */
 export const taxAnswersSchema = z
   .object({
@@ -27,7 +42,7 @@ export const taxAnswersSchema = z
     microActivity: z.enum(MICRO_ACTIVITIES).nullable(),
     cfpCategory: z.enum(CFP_CATEGORIES).nullable(),
     vlOption: z.boolean().nullable(),
-    activityStart: isoDateSchema.nullable(),
+    activityStart: pastDateSchema.nullable(),
     chargesVat: z.enum(CHARGES_VAT),
   })
   .strict()
@@ -97,7 +112,8 @@ export function selectRates(rates: readonly TaxRate[], answers: TaxAnswers, date
     if (DOM_REDUCED_TERRITORIES.includes(territory)) {
       if (answers.activityStart === null) return cannot("ACTIVITY_START_REQUIRED");
       // Activité qui démarre plus tard : la période est celle de son début.
-      period = urssafPeriod(territory, answers.activityStart, answers.activityStart > day ? answers.activityStart : day);
+      const start = answers.activityStart < OLDEST_KNOWN_START ? OLDEST_KNOWN_START : answers.activityStart;
+      period = urssafPeriod(territory, start, start > day ? start : day);
     }
     const wanted: [TaxKind, ActivityType, Period][] = [
       ["URSSAF_MICRO", answers.microActivity!, period],

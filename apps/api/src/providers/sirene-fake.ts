@@ -6,6 +6,7 @@ export const FAKE_SIRETS = {
   boutiqueMetropole: "99900000200017",
   masque: "99900000300015",
   ferme: "99900000400013",
+  ancienne: "99900000500010",
 } as const;
 
 const FIXTURES: Record<string, DirectoryResult> = {
@@ -48,6 +49,21 @@ const FIXTURES: Record<string, DirectoryResult> = {
     status: "CLOSED",
     identity: { siret: FAKE_SIRETS.ferme, legalName: "ANCIEN ATELIER", addressLine1: "1 RUE HAUTE", addressLine2: null, postalCode: "44000", city: "NANTES", legalFormCode: "5710" },
     activityStart: "2010-01-01",
+  },
+  [FAKE_SIRETS.ancienne]: {
+    status: "FOUND",
+    identity: {
+      siret: FAKE_SIRETS.ancienne,
+      legalName: "MENUISERIE MARTIN",
+      addressLine1: "8 CHEMIN DU MOULIN",
+      addressLine2: null,
+      postalCode: "21000",
+      city: "DIJON",
+      legalFormCode: "5499",
+      nafCode: "16.23Z",
+      nafNomenclature: "NAFRev2",
+    },
+    activityStart: "1987-06-01",
   },
 };
 

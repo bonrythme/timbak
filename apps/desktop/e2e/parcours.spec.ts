@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { checkReadable, FAKE_SIRETS, FORBIDDEN_WORDS, signupAndLogin, uniqueEmail, watchErrors } from "./support.js";
+import { API, checkReadable, FAKE_SIRETS, FORBIDDEN_WORDS, signupAndLogin, uniqueEmail, watchErrors } from "./support.js";
 
 test("parcours complet : plombier à La Réunion trouvé dans l'annuaire", async ({ page }) => {
   const errors = watchErrors(page);
@@ -94,4 +94,20 @@ test("informations masquées : saisie manuelle, taux confirmés plus tard", asyn
   await expect(page.getByRole("heading", { name: "Vos taux" })).toBeVisible();
   await expect(page.getByRole("radio", { name: "Métropole" })).toBeChecked();
   expect(errors).toEqual([]);
+});
+
+test("trop de recherches d'affilée : la saisie manuelle s'ouvre au lieu d'une erreur", async ({ page, request }) => {
+  const errors = watchErrors(page);
+  await signupAndLogin(page, "Lea");
+  await expect(page.getByRole("heading", { name: "Votre entreprise" })).toBeVisible();
+  const token = await page.evaluate(() => window.localStorage.getItem("timbak.session"));
+  for (let i = 0; i < 10; i++) {
+    await request.get(`${API}/company/lookup?siret=${FAKE_SIRETS.masque}`, { headers: { authorization: `Bearer ${token}` } });
+  }
+  await page.getByLabel("Numéro SIRET (14 chiffres)").fill(FAKE_SIRETS.plombierReunion);
+  await page.getByRole("button", { name: "Rechercher" }).click();
+  await expect(page.getByText("Nous n'avons pas pu tout retrouver. Complétez ces informations.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Revenir au numéro SIRET" })).toBeVisible();
+  // Seule la réponse 429 attendue apparaît dans la console du navigateur.
+  expect(errors.filter((e) => !e.includes("429"))).toEqual([]);
 });
