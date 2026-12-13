@@ -1,5 +1,6 @@
 import { Writable } from "node:stream";
 import type { Db } from "@timbak/db";
+import { createMemoryScheduler } from "./actions/scheduler.js";
 import { createFakeSender, type EmailSender } from "./providers/email.js";
 import { createFakeDirectory } from "./providers/sirene-fake.js";
 import { buildServer } from "./server.js";
@@ -26,7 +27,9 @@ export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: nu
       done();
     },
   });
+  const scheduler = createMemoryScheduler();
   const server = buildServer({
+    scheduler,
     db,
     config: { authSecret: TEST_SECRET, appOrigins: [] },
     email: sender,
@@ -42,5 +45,5 @@ export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: nu
     return email.sent;
   }
 
-  return { server, email, clock, logs, waitForEmails };
+  return { server, email, clock, logs, waitForEmails, scheduler };
 }
