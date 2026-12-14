@@ -5,7 +5,9 @@ import {
   depositRemainingCents,
   invoiceState,
   splitDeposit,
+  splitDepositOnRest,
   sumByRate,
+  vatOfBase,
   type DepositMode,
   type DepositTotals,
   type DepositWeight,
@@ -155,12 +157,13 @@ export function computeDeposit(
   const chargesVat = vat.settings?.chargesVat ?? true;
   if (!vat.settings || (chargesVat && basis.lines.some((l) => !vat.rates.has(l.vatCategory)))) return { ...base, totals: null, lines: [], blocker: null };
   // Groupes par taux du jour : poids = TTC du devis (au taux du devis) ; catégorie et nature reprises du plus gros poste.
-  const groups = new Map<number, { weight: bigint; cat: VatCategory; catWeight: bigint; natures: Set<LineNature> }>();
+  const groups = new Map<number, { weight: bigint; base: number; cat: VatCategory; catWeight: bigint; natures: Set<LineNature> }>();
   for (const l of basis.lines) {
     const rate = chargesVat ? vat.rates.get(l.vatCategory)! : 0;
     const w = (BigInt(l.lineTotalCents) * BigInt(10_000 + l.vatBp)) / 10_000n;
-    const g = groups.get(rate) ?? { weight: 0n, cat: l.vatCategory, catWeight: -1n, natures: new Set<LineNature>() };
+    const g = groups.get(rate) ?? { weight: 0n, base: 0, cat: l.vatCategory, catWeight: -1n, natures: new Set<LineNature>() };
     g.weight += w;
+    g.base += l.lineTotalCents;
     if (w > g.catWeight) {
       g.cat = l.vatCategory;
       g.catWeight = w;
@@ -170,7 +173,11 @@ export function computeDeposit(
   }
   const weights: DepositWeight[] = [...groups.entries()].map(([vatBp, g]) => ({ vatBp, weightCents: Number(g.weight) }));
   if (weights.every((w) => w.weightCents === 0)) weights.splice(0, weights.length, { vatBp: weights[0]?.vatBp ?? 0, weightCents: 1 });
-  const totals = splitDeposit(amount, weights, chargesVat);
+  // Avec TVA : réparti sur ce qui reste des travaux, taux par taux (le dernier acompte en est le complément exact), pour
+  // que le solde ne soit jamais refusé pour un centime d'arrondi ; repli sur la répartition au prorata du devis.
+  const works = [...groups.entries()].map(([vatBp, g]) => ({ vatBp, baseCents: g.base, vatCents: vatOfBase(g.base, vatBp) }));
+  const totals =
+    (chargesVat ? splitDepositOnRest(amount, works, others.flatMap((d) => d.byRate)) : null) ?? splitDeposit(amount, weights, chargesVat);
   const percentBp = mode === "DEVIS" ? basis.depositBp : mode === "POURCENTAGE" ? value : null;
   const parts = chargesVat ? totals.byRate : [{ vatBp: 0, baseCents: totals.totalHtCents, vatCents: 0 }];
   const lines = parts.map((r) => {
@@ -220,6 +227,21 @@ export async function liveBalanceDeducting(tx: Tx, depositInvoiceId: string): Pr
             WHERE c.credited_line_id = l.id AND a.kind = 'AVOIR' AND a.status = 'EMISE'), 0))
     LIMIT 1`);
   return rows[0]?.id ?? null;
+}
+
+/** Parmi `ids`, les factures émises dont toutes les lignes sont entièrement créditées par des avoirs émis (quantités). */
+export async function fullyCreditedIds(tx: Tx, ids: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await tx.execute<{ id: string }>(sql`
+    SELECT b.id FROM invoices b
+    WHERE b.id IN (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})
+      AND NOT EXISTS (
+        SELECT 1 FROM invoice_lines l
+        WHERE l.invoice_id = b.id
+          AND l.qty_milli > coalesce((
+            SELECT sum(c.qty_milli) FROM invoice_lines c JOIN invoices a ON a.id = c.invoice_id
+            WHERE c.credited_line_id = l.id AND a.kind = 'AVOIR' AND a.status = 'EMISE'), 0))`);
+  return new Set(rows.map((r) => r.id));
 }
 
 export type QuoteDepositState = "BROUILLON" | "A_PAYER" | "EN_RETARD" | "PAYEE" | "ANNULEE_PAR_AVOIR" | "A_REMBOURSER";

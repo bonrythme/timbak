@@ -4,7 +4,7 @@ import type { FrozenInvoice } from "@timbak/shared";
 import { createCatalogItem, recordStockMovement } from "./catalog.js";
 import { putInvoiceSettings } from "./invoice-settings.js";
 import { recordPayment } from "./invoice-payments.js";
-import { correctInvoice, draftDepositFromQuote, draftFromQuote, getInvoice, issueCreditNote, issueInvoice, saveDepositDraft, saveInvoiceDraft, type IssueDeps } from "./invoices.js";
+import { correctInvoice, draftDepositFromQuote, draftFromQuote, getInvoice, issueCreditNote, issueInvoice, listInvoices, saveDepositDraft, saveInvoiceDraft, type IssueDeps } from "./invoices.js";
 import { withOrgContext, type OrgContext } from "./org-context.js";
 import { acceptQuote, cancelQuote, createClient, createDraft, getQuote, signQuote } from "./quotes.js";
 import { invoiceDepositDeductions, invoiceLines, invoiceVatTotals, invoices, stockLevels, stockMovements } from "./schema/index.js";
@@ -40,12 +40,12 @@ async function newArticle(o: SeededOrg, stock: number): Promise<string> {
   return r.id;
 }
 /** Devis accepté : 2 radiateurs à 189 € HT (453,60 € TTC), acompte prévu `depositBp`. */
-async function acceptedQuote(o: SeededOrg, opts: { depositBp?: number | null; itemId?: string | null } = {}): Promise<string> {
+async function acceptedQuote(o: SeededOrg, opts: { depositBp?: number | null; itemId?: string | null; qtyMilli?: number; unitPriceCents?: number } = {}): Promise<string> {
   const client = await as(o, (tx) => createClient(tx, { name: "M. Hoarau", email: "hoarau@exemple.fr", phone: null, addressLine1: "12 chemin des Barreaux", addressLine2: null, postalCode: "97460", city: "Saint-Paul", kind: "PROFESSIONNEL", siren: "732829320" }, o.adminId));
   return as(o, async (tx) => {
     const d = await createDraft(
       tx,
-      { clientId: client.id, site: null, note: null, validityDays: 30, depositBp: opts.depositBp === undefined ? 3000 : opts.depositBp, lines: [{ catalogItemId: opts.itemId ?? null, label: "Radiateur", unit: "PIECE", qtyMilli: 2000, unitPriceCents: 18_900, vatCategory: "NORMAL" }] },
+      { clientId: client.id, site: null, note: null, validityDays: 30, depositBp: opts.depositBp === undefined ? 3000 : opts.depositBp, lines: [{ catalogItemId: opts.itemId ?? null, label: "Radiateur", unit: "PIECE", qtyMilli: opts.qtyMilli ?? 2000, unitPriceCents: opts.unitPriceCents ?? 18_900, vatCategory: "NORMAL" }] },
       o.adminId,
     );
     if ("error" in d) throw new Error(d.error);
@@ -393,5 +393,73 @@ describe("corriger un acompte ou un solde", () => {
     expect(await totalsOf(c.draftId)).toEqual({ ht: 26_460, vat: 5292, ttc: 31_752 });
     // L'acompte est à nouveau déduit par un solde vivant.
     expect(await creditAll(A, dep)).toEqual({ error: "ACOMPTE_DEJA_DEDUIT" });
+  });
+});
+
+/* Revue indépendante (C1) : un acompte annulé pendant l'émission du solde ne doit jamais rester déduit. */
+describe("acompte annulé pendant l'émission du solde", () => {
+  it("le solde attend l'avoir de l'acompte, puis ne le déduit pas", async () => {
+    const q = await acceptedQuote(A);
+    const dep = await issuedId(A, await depositDraft(A, q));
+    const bal = await balanceDraft(A, q);
+    let started!: () => void;
+    const inPdf = new Promise<void>((r) => (started = r));
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const slowPdf = async (f: FrozenInvoice) => {
+      started();
+      await held;
+      return fakePdf(f);
+    };
+    const creditP = as(A, (tx) => issueCreditNote(tx, dep, { mode: "TOUT", backToStock: false, reason: null }, { now: NOW, userId: A.adminId, buildPdf: slowPdf }));
+    await inPdf; // l'avoir tient le verrou de l'acompte
+    const balanceP = issue(A, bal);
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+    const [c, b] = await Promise.all([creditP, balanceP]);
+    expect("number" in c).toBe(true);
+    // Le solde vu à l'aperçu (317,52 €) ne vaut plus : rien n'est émis, l'acompte n'est déduit nulle part.
+    expect(b).toEqual({ error: "FACTURE_CHANGEE" });
+    expect(await owner.db.select().from(invoiceDepositDeductions).where(eq(invoiceDepositDeductions.depositInvoiceId, dep))).toEqual([]);
+    const again = await issue(A, bal);
+    if ("error" in again) throw new Error(again.error);
+    expect((await totalsOf(bal)).ttc).toBe(45_360);
+  });
+});
+
+describe("acomptes qui couvrent tout le devis", () => {
+  it("30 % puis le reste sur 100,03 € HT : le solde passe à 0 €, sans refus d'arrondi", async () => {
+    const q = await acceptedQuote(A, { qtyMilli: 1000, unitPriceCents: 10_003 });
+    const first = await depositDraft(A, q);
+    expect("number" in (await issue(A, first))).toBe(true);
+    const quote = await as(A, (tx) => getQuote(tx, q, TODAY));
+    const rest = quote!.totalTtcCents - 3601;
+    const second = await depositDraft(A, q, "MONTANT", rest);
+    const r2 = await issue(A, second);
+    if ("error" in r2) throw new Error(r2.error);
+    const bal = await balanceDraft(A, q);
+    const preview = await as(A, (tx) => getInvoice(tx, bal, TODAY));
+    expect(preview).toMatchObject({ totalHtCents: 0, totalVatCents: 0, totalTtcCents: 0, issueBlockers: [] });
+    const r = await issue(A, bal);
+    if ("error" in r) throw new Error(r.error);
+    const ded = await owner.db.select().from(invoiceDepositDeductions).where(eq(invoiceDepositDeductions.invoiceId, bal));
+    expect(ded.reduce((s, d) => s + d.baseCents, 0)).toBe(10_003);
+    expect(ded.reduce((s, d) => s + d.vatCents, 0)).toBe(2001);
+    // Solde à 0 € : réglé, pas « annulé par avoir » ; annulé seulement quand un avoir crédite toutes ses lignes.
+    expect((await as(A, (tx) => getInvoice(tx, bal, TODAY)))!.state).toBe("PAYEE");
+    expect((await as(A, (tx) => listInvoices(tx, TODAY))).find((i) => i.id === bal)!.state).toBe("PAYEE");
+    expect("number" in (await creditAll(A, bal))).toBe(true);
+    expect((await as(A, (tx) => getInvoice(tx, bal, TODAY)))!.state).toBe("ANNULEE_PAR_AVOIR");
+    expect((await as(A, (tx) => listInvoices(tx, TODAY))).find((i) => i.id === bal)!.state).toBe("ANNULEE_PAR_AVOIR");
+  });
+  it("avoir partiel plafonné au net du solde : le solde n'est pas affiché « annulé »", async () => {
+    const q = await acceptedQuote(A);
+    await issuedId(A, await depositDraft(A, q, "POURCENTAGE", 9000));
+    const bal = await issuedId(A, await balanceDraft(A, q));
+    const line = (await as(A, (tx) => getInvoice(tx, bal, TODAY)))!.lines[0]!;
+    const c = await credit(A, bal, { mode: "LIGNES", lines: [{ lineId: line.id, qtyMilli: 1000, backToStock: false }], reason: null });
+    expect("number" in c).toBe(true);
+    expect((await as(A, (tx) => getInvoice(tx, bal, TODAY)))!.state).toBe("PAYEE");
+    expect((await as(A, (tx) => listInvoices(tx, TODAY))).find((i) => i.id === bal)!.state).toBe("PAYEE");
   });
 });

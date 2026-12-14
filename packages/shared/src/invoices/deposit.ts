@@ -65,6 +65,47 @@ export function splitDeposit(amountCents: number, weights: readonly DepositWeigh
   return { byRate, totalHtCents: ht, totalVatCents: vat, totalTtcCents: ht + vat };
 }
 
+/**
+ * Acompte réparti sur ce qui reste à demander, taux par taux : reste = travaux (ADR-006) − acomptes vivants, base et
+ * TVA séparément. Le dernier acompte (montant = tout le reste) en est le complément exact ; un acompte partiel est
+ * réparti au prorata du reste TTC de chaque taux, puis base et TVA sont bornées au reste du taux (au centime près, la
+ * TVA contenue peut alors s'écarter d'un centime). Ainsi acomptes + solde = travaux et le solde n'est jamais négatif.
+ * `null` quand ce n'est pas applicable (montant > reste, taux absent des travaux, reste déjà négatif) : l'appelant
+ * revient à `splitDeposit`.
+ */
+export function splitDepositOnRest(amountCents: number, works: readonly RateTotal[], already: readonly RateTotal[]): DepositTotals | null {
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new RangeError(`acompte invalide : ${amountCents}`);
+  const done = new Map(sumByRate([already]).map((d) => [d.vatBp, d]));
+  for (const vatBp of done.keys()) if (!works.some((w) => w.vatBp === vatBp)) return null;
+  const rest = sumByRate([works]).map((w) => {
+    const d = done.get(w.vatBp);
+    return { vatBp: w.vatBp, baseCents: w.baseCents - (d?.baseCents ?? 0), vatCents: w.vatCents - (d?.vatCents ?? 0) };
+  });
+  if (rest.some((r) => r.baseCents < 0 || r.vatCents < 0)) return null;
+  const restTtc = rest.reduce((s, r) => s + r.baseCents + r.vatCents, 0);
+  if (amountCents > restTtc) return null;
+  let byRate: RateTotal[];
+  if (amountCents === restTtc) {
+    byRate = rest.filter((r) => r.baseCents > 0 || r.vatCents > 0);
+  } else {
+    const split = splitDeposit(
+      amountCents,
+      rest.map((r) => ({ vatBp: r.vatBp, weightCents: r.baseCents + r.vatCents })),
+      true,
+    );
+    byRate = split.byRate.map((p) => {
+      const r = rest.find((x) => x.vatBp === p.vatBp)!;
+      const share = p.baseCents + p.vatCents;
+      if (p.baseCents > r.baseCents) return { vatBp: p.vatBp, baseCents: r.baseCents, vatCents: share - r.baseCents };
+      if (p.vatCents > r.vatCents) return { vatBp: p.vatBp, baseCents: share - r.vatCents, vatCents: r.vatCents };
+      return p;
+    });
+  }
+  const ht = byRate.reduce((s, r) => s + r.baseCents, 0);
+  const vat = byRate.reduce((s, r) => s + r.vatCents, 0);
+  return { byRate, totalHtCents: ht, totalVatCents: vat, totalTtcCents: ht + vat };
+}
+
 /** Additionne des totaux par taux (taux décroissants). */
 export function sumByRate(lists: readonly (readonly RateTotal[])[]): RateTotal[] {
   const m = new Map<number, RateTotal>();

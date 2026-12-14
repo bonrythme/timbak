@@ -76,6 +76,10 @@ BEGIN
      OR d.number IS DISTINCT FROM NEW.deposit_number OR d.issued_on IS DISTINCT FROM NEW.deposit_issued_on THEN
     RAISE EXCEPTION 'Déduction d''acompte : une facture d''acompte émise du même devis.';
   END IF;
+  -- Un acompte déjà annulé par un avoir émis ne se déduit plus.
+  IF EXISTS (SELECT 1 FROM public.invoices a WHERE a.credited_invoice_id = NEW.deposit_invoice_id AND a.kind::text = 'AVOIR' AND a.status = 'EMISE') THEN
+    RAISE EXCEPTION 'Déduction d''acompte : cet acompte est annulé par un avoir.';
+  END IF;
   RETURN NEW;
 END
 $$;--> statement-breakpoint

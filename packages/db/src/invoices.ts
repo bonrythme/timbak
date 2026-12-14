@@ -46,6 +46,7 @@ import {
   deductionsByRate,
   frozenDeductions,
   liveBalanceDeducting,
+  fullyCreditedIds,
   liveDeposits,
   quoteDepositBasis,
   type DepositComputation,
@@ -565,12 +566,14 @@ export async function getInvoice(tx: Tx, id: string, today: string): Promise<Inv
   const issuedFacture = !draft && inv.kind !== "AVOIR";
   const credited = issuedFacture ? await creditedByLine(tx, id) : new Map<string, number>();
   const balance = { totalTtcCents: ttc, creditedTtcCents: f.creditedTtcCents, paidCents: f.paidCents };
+  // Solde émis : « annulé » se juge sur les quantités créditées (montant net possiblement à 0 €, avoir plafonné).
+  const isIssuedBalance = issuedFacture && inv.kind === "FACTURE" && deductions.length > 0;
   return {
     id: inv.id,
     kind: inv.kind,
     status: inv.status,
     number: inv.number,
-    state: issuedFacture ? invoiceState({ ...balance, dueOn: inv.dueOn! }, today) : null,
+    state: issuedFacture ? invoiceState({ ...balance, dueOn: inv.dueOn!, ...(isIssuedBalance ? { fullyCredited: (await fullyCreditedIds(tx, [id])).has(id) } : {}) }, today) : null,
     client,
     quote: await numberOf(tx, "quote", inv.quoteId),
     creditedInvoice: await numberOf(tx, "invoice", inv.creditedInvoiceId),
@@ -648,6 +651,7 @@ export async function listInvoices(tx: Tx, today: string): Promise<InvoiceListIt
       ? (await tx.selectDistinct({ id: invoiceDepositDeductions.invoiceId }).from(invoiceDepositDeductions).where(inArray(invoiceDepositDeductions.invoiceId, issued))).map((r) => r.id)
       : [],
   );
+  const balancesCancelled = await fullyCreditedIds(tx, [...balanceIds]);
   const depositsByQuote = new Map<string, LiveDeposit[]>();
   const depositsOf = async (quoteId: string) => {
     if (!depositsByQuote.has(quoteId)) depositsByQuote.set(quoteId, await liveDeposits(tx, quoteId));
@@ -675,7 +679,12 @@ export async function listInvoices(tx: Tx, today: string): Promise<InvoiceListIt
       }
     }
     const f = figs.get(i.id);
-    const state = f ? invoiceState({ totalTtcCents: total, creditedTtcCents: f.creditedTtcCents, paidCents: f.paidCents, dueOn: i.dueOn! }, today) : null;
+    const state = f
+      ? invoiceState(
+          { totalTtcCents: total, creditedTtcCents: f.creditedTtcCents, paidCents: f.paidCents, dueOn: i.dueOn!, ...(balanceIds.has(i.id) ? { fullyCredited: balancesCancelled.has(i.id) } : {}) },
+          today,
+        )
+      : null;
     out.push({
       id: i.id,
       kind: i.kind as InvoiceKind,
@@ -920,6 +929,12 @@ export async function issueInvoice(tx: Tx, id: string, deps: IssueDeps): Promise
     if (!q || q.status !== "ACCEPTE") return { error: "DEVIS_PAS_ACCEPTE" };
     if (inv.kind === "FACTURE" && (await liveInvoiceForQuote(tx, inv.quoteId, id))) return { error: "DEVIS_DEJA_FACTURE" };
     if (inv.kind === "ACOMPTE" && (await liveInvoiceForQuote(tx, inv.quoteId, null, true))) return { error: "SOLDE_DEJA_EMIS" };
+    // Solde : les acomptes émis sont verrouillés (ordre des identifiants) avant d'être lus, pour qu'un avoir d'acompte
+    // en cours se termine d'abord et qu'aucun acompte annulé ne soit déduit. Un avoir ne prend jamais le verrou du
+    // devis : pas d'interblocage.
+    if (inv.kind === "FACTURE") {
+      await tx.execute(sql`SELECT id FROM invoices WHERE quote_id = ${inv.quoteId} AND kind::text = 'ACOMPTE' AND status = 'EMISE' ORDER BY id FOR UPDATE`);
+    }
   }
   const territory = await orgTerritory(tx);
   const today = localDate(deps.now, territory);

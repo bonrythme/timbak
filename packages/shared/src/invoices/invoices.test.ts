@@ -115,6 +115,14 @@ describe("reste à payer et état", () => {
     expect(invoiceState({ ...base, creditedTtcCents: 10_000, paidCents: 10_000 }, "2027-01-01")).toBe("A_REMBOURSER");
     expect(invoiceState({ ...base, paidCents: 4_000, creditedTtcCents: 6_000 }, "2027-01-01")).toBe("PAYEE");
   });
+  it("facture de solde : « annulée » seulement si toutes ses lignes sont créditées (fullyCredited)", () => {
+    // Solde à 0 € (acomptes = travaux) : réglé, pas annulé.
+    expect(invoiceState({ totalTtcCents: 0, creditedTtcCents: 0, paidCents: 0, dueOn: "2026-12-31", fullyCredited: false }, "2026-12-14")).toBe("PAYEE");
+    // Avoir partiel plafonné au net : rien à payer, mais pas annulée.
+    expect(invoiceState({ ...base, creditedTtcCents: 10_000, fullyCredited: false }, "2027-01-01")).toBe("PAYEE");
+    expect(invoiceState({ ...base, creditedTtcCents: 10_000, fullyCredited: true }, "2027-01-01")).toBe("ANNULEE_PAR_AVOIR");
+    expect(invoiceState({ totalTtcCents: 0, creditedTtcCents: 0, paidCents: 0, dueOn: "2026-12-31", fullyCredited: true }, "2026-12-14")).toBe("ANNULEE_PAR_AVOIR");
+  });
 });
 
 describe("identifiants", () => {
