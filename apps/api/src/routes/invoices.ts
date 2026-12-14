@@ -19,7 +19,9 @@ import {
   settleOutgoing,
   putInvoiceSettings,
   recordPayment,
+  reminderCandidates,
   saveDepositDraft,
+  setRemindersStopped,
   saveInvoiceDraft,
   setCounterStart,
   withOrgContext,
@@ -31,6 +33,8 @@ import {
   invoices,
 } from "@timbak/db";
 import {
+  remindersMissingEmailSchema,
+  remindersStopRequestSchema,
   counterStartSchema,
   creditNoteRequestSchema,
   depositDraftInputSchema,
@@ -387,6 +391,27 @@ export function invoiceRoutes(app: FastifyInstance, deps: InvoiceDeps): void {
     const r = await run(auth, (tx) => cancelPayment(tx, p.data.id, p.data.pid, auth.userId));
     return r === "OK" ? await detail(auth, p.data.id) : fail(reply, r);
   });
+
+  /** Relances d'impayé (T2.5, ADR-035) : « Ne plus relancer cette facture » / « Reprendre les relances ». */
+  app.put("/invoices/:id/reminders", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const body = remindersStopRequestSchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
+    const auth = authOf(request);
+    const r = await run(auth, (tx) => setRemindersStopped(tx, id, body.data.stopped, auth.userId));
+    return r === "OK" ? reply.code(204).send() : fail(reply, r);
+  });
+
+  /** Carte d'accueil « relance attend l'email du client » : exactement la sélection de la préparation (ajustement 3). */
+  app.get("/reminders/missing-email", { config: ADMIN_ONLY }, async (request) =>
+    remindersMissingEmailSchema.parse({
+      items: (await run(authOf(request), async (tx) => reminderCandidates(tx, await todayFor(tx, deps.now()))))
+        .filter((c) => c.to === null)
+        .slice(0, 100)
+        .map((c) => ({ invoiceId: c.invoiceId, number: c.number, clientId: c.clientId })),
+    }),
+  );
 
   /** Envoi au client (ADR-028, comme le devis) : texte proposé, adresse de la fiche client, nom de la pièce jointe. */
   app.get("/invoices/:id/email-draft", { config: ADMIN_ONLY }, async (request, reply) => {

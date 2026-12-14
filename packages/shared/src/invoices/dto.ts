@@ -2,6 +2,7 @@ import { z } from "zod";
 import { VAT_CATEGORIES } from "../catalog/schemas.js";
 import { clientDtoSchema, rateTotalSchema } from "../quotes/schemas.js";
 import { lastEmailSchema } from "../quotes/sending.js";
+import { reminderHistoryItemSchema } from "../reminders/schemas.js";
 import { OUTGOING_LABELS } from "../einvoice/outgoing.js";
 import { STOCK_UNITS } from "../stock/units.js";
 import { INVOICE_KINDS, INVOICE_STATES, INVOICE_STATUSES, LINE_NATURES, OPERATION_NATURES, PAYMENT_METHODS } from "./constants.js";
@@ -139,6 +140,10 @@ export const invoiceDetailDtoSchema = z
     hasPdf: z.boolean(),
     lastEmail: lastEmailSchema.nullable(),
     einvoice: einvoiceInfoSchema.nullable(),
+    /** Relances d'impayé de la facture (T2.5, ADR-035), de la plus ancienne à la plus récente. */
+    paymentReminders: z.array(reminderHistoryItemSchema),
+    /** Le dirigeant a arrêté les relances de cette facture. */
+    remindersStopped: z.boolean(),
     updatedAt: z.string(),
   })
   .strict();

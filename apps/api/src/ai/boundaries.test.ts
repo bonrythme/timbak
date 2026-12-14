@@ -146,5 +146,7 @@ describe("relances hors de portée de l'assistant", () => {
     const callers = (fn: string) => all.filter((f) => f.path.startsWith("apps/api/") && !f.path.endsWith(".test.ts") && new RegExp(`\\b${fn}\\(`).test(f.text)).map((f) => f.path).sort();
     expect(callers("prepareReminders")).toEqual(["apps/api/src/actions/reminder-job.ts"]);
     expect(callers("runReminderPass")).toEqual(["apps/api/src/actions/reminder-job.ts"]);
+    // Arrêt / reprise : la route du dirigeant seulement.
+    expect(callers("setRemindersStopped")).toEqual(["apps/api/src/routes/invoices.ts"]);
   });
 });

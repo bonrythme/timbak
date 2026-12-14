@@ -1,4 +1,4 @@
-import { addDays, defaultReminderEmail, invoiceState, outgoingInfo, reminderStepDue, type InvoiceReminderPayload, type ReminderStep } from "@timbak/shared";
+import { addDays, defaultReminderEmail, type ReminderHistoryStatus, invoiceState, outgoingInfo, reminderStepDue, type InvoiceReminderPayload, type ReminderStep } from "@timbak/shared";
 import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { outgoingForInvoices } from "./einvoice-outgoing.js";
 import { fullyCreditedIds } from "./invoice-deposits.js";
@@ -320,7 +320,6 @@ export async function remindersStopped(tx: Tx, invoiceId: string): Promise<boole
   return (await reminderFacts(tx, [invoiceId])).get(invoiceId)?.stopped ?? false;
 }
 
-export type ReminderHistoryStatus = "A_VALIDER" | "ENVOYEE" | "ECARTEE" | "IGNOREE" | "PAS_PARTIE" | "NON_CONFIRMEE";
 
 /** Historique des relances d'une facture, de la plus ancienne à la plus récente. */
 export async function reminderHistory(tx: Tx, invoiceId: string): Promise<{ step: ReminderStep; status: ReminderHistoryStatus; at: string }[]> {
