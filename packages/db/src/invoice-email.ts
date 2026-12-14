@@ -21,7 +21,7 @@ export async function getInvoiceEmailDraft(tx: Tx, id: string, today: string, us
   const [me] = await tx.select({ displayName: users.displayName }).from(users).where(eq(users.id, userId));
   const companyName = org?.legalName ?? org?.name ?? "";
   const m = defaultInvoiceEmail({
-    kind: i.kind,
+    kind: i.kind === "AVOIR" ? "AVOIR" : "FACTURE", // variantes acompte et solde : tâche 5
     number: i.number,
     companyName,
     senderName: me?.displayName ?? null,

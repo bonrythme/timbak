@@ -30,6 +30,7 @@ import {
   type VatCategory,
 } from "@timbak/shared";
 import { recordStockMovement } from "./catalog.js";
+import { depositsOfQuote, liveDeposits } from "./invoice-deposits.js";
 import { liveInvoiceForQuote } from "./invoices.js";
 import type { Tx } from "./org-context.js";
 import {
@@ -375,6 +376,7 @@ export async function getQuote(tx: Tx, id: string, today: string): Promise<Quote
     hasPdf: Boolean(doc),
     replacedByQuoteId: q.replacedByQuoteId,
     invoice: q.status === "ACCEPTE" ? await quoteInvoice(tx, id) : null,
+    deposits: q.status === "BROUILLON" ? [] : await depositsOfQuote(tx, id, today),
     updatedAt: q.updatedAt.toISOString(),
     lastEmail: q.status === "BROUILLON" ? null : await lastQuoteEmail(tx, id),
   };
@@ -670,6 +672,8 @@ export async function cancelQuote(tx: Tx, id: string): Promise<"OK" | FollowUpEr
   if (q.status !== "ACCEPTE") return "STATUT_INCOMPATIBLE";
   // Facturé (brouillon ou facture pas entièrement créditée) : l'annulation passerait par un avoir d'abord (T2.3).
   if (await liveInvoiceForQuote(tx, id)) return "FACTURE_EXISTE";
+  // Un acompte émis et non annulé : le client a été facturé, l'annulation passe d'abord par un avoir (T2.3 étape 2).
+  if ((await liveDeposits(tx, id)).length > 0) return "FACTURE_EXISTE";
   const net = await tx
     .select({ itemId: stockMovements.itemId, reserved: sql<string>`sum(${stockMovements.reservedDeltaMilli})::text` })
     .from(stockMovements)

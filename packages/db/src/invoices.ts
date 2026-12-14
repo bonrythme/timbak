@@ -1,7 +1,15 @@
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import {
+  balanceAfterDeposits,
   creditNoteTotals,
+  seriesOf,
+  depositRemainingCents,
+  sumByRate,
+  type DepositDraftInput,
+  type DeductionDto,
+  type DepositInfo,
+  type WorksTotals,
   creditableQty,
   documentTotals,
   dueDate,
@@ -33,6 +41,16 @@ import {
   type VatCategory,
 } from "@timbak/shared";
 import { getInvoiceSettings } from "./invoice-settings.js";
+import {
+  computeDeposit,
+  deductionsByRate,
+  frozenDeductions,
+  liveDeposits,
+  quoteDepositBasis,
+  type DepositComputation,
+  type LiveDeposit,
+  type QuoteDepositBasis,
+} from "./invoice-deposits.js";
 import type { Tx } from "./org-context.js";
 import { recordStockMovement } from "./catalog.js";
 import { getClient, getQuoteSettings, lockOrder, orgTerritory, vatContext, type VatContext } from "./quotes.js";
@@ -41,6 +59,7 @@ import {
   catalogItems,
   clients,
   invoiceCounters,
+  invoiceDepositDeductions,
   invoiceDocuments,
   invoiceLines,
   invoicePayments,
@@ -129,8 +148,9 @@ export async function createInvoiceDraft(tx: Tx, input: InvoiceDraftInput, userI
 
 /** Enregistre un brouillon en entier (dernier enregistrement gagnant, ADR-008). Le devis d'origine ne change pas. */
 export async function saveInvoiceDraft(tx: Tx, id: string, input: InvoiceDraftInput): Promise<"OK" | InvoiceDraftError> {
-  const [i] = await tx.select({ status: invoices.status }).from(invoices).where(eq(invoices.id, id)).for("update");
-  if (!i) return "INTROUVABLE";
+  const [i] = await tx.select({ status: invoices.status, kind: invoices.kind }).from(invoices).where(eq(invoices.id, id)).for("update");
+  // Une facture d'acompte ne se saisit pas ligne à ligne : `saveDepositDraft`.
+  if (!i || i.kind === "ACOMPTE") return "INTROUVABLE";
   if (i.status !== "BROUILLON") return "PAS_UN_BROUILLON";
   const bad = await checkRefs(tx, input);
   if (bad) return bad;
@@ -156,11 +176,11 @@ export async function deleteInvoiceDraft(tx: Tx, id: string): Promise<"OK" | "IN
  * Facture « vivante » d'un devis : un brouillon, ou une facture émise dont il reste une quantité non créditée.
  * Un devis n'a qu'une facture vivante à la fois (étape 1 : le devis est facturé en entier).
  */
-export async function liveInvoiceForQuote(tx: Tx, quoteId: string, exceptId: string | null = null): Promise<string | null> {
+export async function liveInvoiceForQuote(tx: Tx, quoteId: string, exceptId: string | null = null, issuedOnly = false): Promise<string | null> {
   const rows = await tx.execute<{ id: string }>(sql`
     SELECT i.id FROM invoices i
     WHERE i.quote_id = ${quoteId} AND i.kind = 'FACTURE' AND (${exceptId}::uuid IS NULL OR i.id <> ${exceptId}::uuid)
-      AND (i.status = 'BROUILLON' OR EXISTS (
+      AND ((i.status = 'BROUILLON' AND NOT ${issuedOnly}) OR EXISTS (
         SELECT 1 FROM invoice_lines l
         WHERE l.invoice_id = i.id
           AND l.qty_milli > coalesce((
@@ -215,6 +235,91 @@ export async function draftFromQuote(
   );
   return { id: r.id };
 }
+
+// ---------------------------------------------------------------- Factures d'acompte (T2.3 étape 2, ADR-029)
+
+export type DepositDraftError = "INTROUVABLE" | "DEVIS_PAS_ACCEPTE" | "SOLDE_DEJA_EMIS" | "ACOMPTE_TROP_GRAND";
+
+/**
+ * Brouillon de facture d'acompte sur un devis accepté. Pas de ligne saisie : les lignes sont calculées à chaque lecture
+ * et figées à l'émission. Mode par défaut : l'acompte prévu au devis s'il y en a un et qu'aucun acompte n'est encore
+ * émis, sinon 30 %. Refusé si la facture de solde est déjà émise, ou si le devis est déjà entièrement demandé.
+ */
+export async function draftDepositFromQuote(tx: Tx, quoteId: string, userId: string, today: string | null = null): Promise<{ id: string } | { error: DepositDraftError }> {
+  const [q] = await tx.select({ status: quotes.status, clientId: quotes.clientId, site: quotes.site }).from(quotes).where(eq(quotes.id, quoteId)).for("update");
+  if (!q) return { error: "INTROUVABLE" };
+  if (q.status !== "ACCEPTE") return { error: "DEVIS_PAS_ACCEPTE" };
+  if (await liveInvoiceForQuote(tx, quoteId, null, true)) return { error: "SOLDE_DEJA_EMIS" };
+  const basis = await quoteDepositBasis(tx, quoteId);
+  if (!basis) return { error: "DEVIS_PAS_ACCEPTE" };
+  const live = await liveDeposits(tx, quoteId);
+  if (basis.totalTtcCents - live.reduce((s, d) => s + d.totalTtcCents, 0) <= 0) return { error: "ACOMPTE_TROP_GRAND" };
+  const fromQuote = basis.depositCents !== null && basis.depositCents > 0 && live.length === 0;
+  const settings = await getInvoiceSettings(tx);
+  const [r] = await tx
+    .insert(invoices)
+    .values({
+      organizationId: ORG,
+      kind: "ACOMPTE",
+      clientId: q.clientId,
+      quoteId,
+      site: q.site,
+      operationDate: today,
+      paymentDays: settings.paymentDays,
+      depositMode: fromQuote ? "DEVIS" : "POURCENTAGE",
+      depositValue: fromQuote ? null : 3000,
+      createdBy: userId,
+    })
+    .returning({ id: invoices.id });
+  if (!r) throw new Error("draftDepositFromQuote : facture non créée");
+  return { id: r.id };
+}
+
+/** Enregistre un brouillon d'acompte (mode, valeur, date, délai, note), dernier enregistrement gagnant (ADR-008). */
+export async function saveDepositDraft(tx: Tx, id: string, input: DepositDraftInput): Promise<"OK" | "INTROUVABLE" | "PAS_UN_BROUILLON"> {
+  const [i] = await tx.select({ status: invoices.status, kind: invoices.kind }).from(invoices).where(eq(invoices.id, id)).for("update");
+  if (!i || i.kind !== "ACOMPTE") return "INTROUVABLE";
+  if (i.status !== "BROUILLON") return "PAS_UN_BROUILLON";
+  await tx
+    .update(invoices)
+    .set({ depositMode: input.mode, depositValue: input.mode === "DEVIS" ? null : input.value, operationDate: input.operationDate, paymentDays: input.paymentDays, note: input.note, updatedAt: sql`now()` })
+    .where(eq(invoices.id, id));
+  return "OK";
+}
+
+/** Calcul d'un brouillon d'acompte au jour donné (taux en vigueur à la date des travaux, ou du jour). */
+async function depositDraftView(tx: Tx, inv: Pick<InvoiceRow, "id" | "quoteId" | "depositMode" | "depositValue" | "operationDate">, today: string): Promise<{ basis: QuoteDepositBasis; comp: DepositComputation; vat: VatContext }> {
+  const basis = await quoteDepositBasis(tx, inv.quoteId!);
+  if (!basis) throw new Error("acompte : devis sans numéro");
+  const vat = await vatContext(tx, inv.operationDate && inv.operationDate <= today ? inv.operationDate : today);
+  const others = (await liveDeposits(tx, inv.quoteId!)).filter((d) => d.id !== inv.id);
+  return { basis, comp: computeDeposit(basis, inv.depositMode!, inv.depositValue, others, vat), vat };
+}
+
+/** Totaux d'un acompte (TVA comprise dans le TTC) au format des totaux de document, avec une ligne par taux. */
+function depositDocumentTotals(comp: DepositComputation): DocumentTotals {
+  const t = comp.totals ?? { byRate: [], totalHtCents: 0, totalVatCents: 0, totalTtcCents: 0 };
+  return { ...t, lines: comp.lines.map((l) => l.baseCents) };
+}
+
+const depositInfo = (inv: Pick<InvoiceRow, "depositMode" | "depositValue">, basis: QuoteDepositBasis, comp: Pick<DepositComputation, "alreadyRequestedCents" | "remainingCents">): DepositInfo => ({
+  mode: inv.depositMode!,
+  value: inv.depositValue,
+  quoteDepositBp: basis.depositBp,
+  quoteTotalTtcCents: basis.totalTtcCents,
+  alreadyRequestedCents: comp.alreadyRequestedCents,
+  remainingCents: comp.remainingCents,
+});
+
+const toDeductionDto = (d: LiveDeposit): DeductionDto => ({
+  invoiceId: d.id,
+  number: d.number,
+  issuedOn: d.issuedOn,
+  totalHtCents: d.totalHtCents,
+  totalVatCents: d.totalVatCents,
+  totalTtcCents: d.totalTtcCents,
+  paid: d.paidCents >= d.totalTtcCents,
+});
 
 // ---------------------------------------------------------------- Lecture
 
@@ -329,10 +434,32 @@ async function creditedByLine(tx: Tx, invoiceId: string): Promise<Map<string, nu
   return new Map(rows.map((r) => [r.line!, Number(r.qty)]));
 }
 
+/** Lignes d'un brouillon d'acompte, telles qu'elles seront figées à l'émission (une par taux, au forfait). */
+function depositLineRows(inv: Pick<InvoiceRow, "id" | "organizationId">, comp: DepositComputation): LineRow[] {
+  return comp.lines.map((l, position) => ({
+    id: crypto.randomUUID(),
+    organizationId: inv.organizationId,
+    invoiceId: inv.id,
+    position,
+    catalogItemId: null,
+    creditedLineId: null,
+    label: l.label,
+    unit: "FORFAIT",
+    qtyMilli: 1000,
+    unitPriceCents: l.baseCents,
+    vatCategory: l.vatCategory,
+    nature: l.nature,
+    backToStock: false,
+    vatBp: null,
+    lineTotalCents: null,
+    stocked: false,
+  }));
+}
+
 export async function getInvoice(tx: Tx, id: string, today: string): Promise<InvoiceDetailDto | null> {
   const [inv] = await tx.select().from(invoices).where(eq(invoices.id, id));
   if (!inv) return null;
-  const lines = await loadLines(tx, id);
+  let lines = await loadLines(tx, id);
   const draft = inv.status === "BROUILLON";
   const live = inv.clientId ? await getClient(tx, inv.clientId) : null;
   // Facture émise : le client tel qu'il a été figé à l'émission (comme le PDF), jamais la fiche actuelle.
@@ -353,7 +480,24 @@ export async function getInvoice(tx: Tx, id: string, today: string): Promise<Inv
   let ht: number, tva: number, ttc: number, chargesVat: boolean, vatKnown: boolean;
   let blockers: IssueBlocker[] = [];
   let reminderList: IssueReminder[] = [];
-  if (draft) {
+  let deposit: DepositInfo | null = null;
+  let deductions: DeductionDto[] = [];
+  let worksTotals: WorksTotals | null = null;
+  if (draft && inv.kind === "ACOMPTE") {
+    const v = await depositDraftView(tx, inv, today);
+    lines = depositLineRows(inv, v.comp);
+    const t = depositDocumentTotals(v.comp);
+    lineViews = v.comp.lines.map((l, i) => ({ vatBp: v.comp.totals ? l.vatBp : null, lineTotalCents: t.lines[i]! }));
+    byRate = t.byRate;
+    ht = t.totalHtCents;
+    tva = t.totalVatCents;
+    ttc = t.totalTtcCents;
+    chargesVat = v.vat.settings?.chargesVat ?? true;
+    vatKnown = v.vat.settings !== null && (!chargesVat || v.basis.lines.every((l) => v.vat.rates.has(l.vatCategory)));
+    blockers = await issueBlockers(tx, inv, v.basis.lines, v.vat, today);
+    if (v.comp.blocker) blockers.push(v.comp.blocker);
+    deposit = depositInfo(inv, v.basis, v.comp);
+  } else if (draft) {
     const vat = await vatContext(tx, inv.operationDate && inv.operationDate <= today ? inv.operationDate : today);
     const t = draftTotals(lines, vat);
     lineViews = lines.map((l, i) => ({ vatBp: t.vatBpOf(l), lineTotalCents: t.totals.lines[i]! }));
@@ -365,6 +509,22 @@ export async function getInvoice(tx: Tx, id: string, today: string): Promise<Inv
     vatKnown = t.vatKnown;
     blockers = await issueBlockers(tx, inv, lines, vat, today);
     reminderList = await reminders(tx, inv, lines, client, t.vatBpOf);
+    // Facture de solde : ce qui sera déduit (acomptes émis et non annulés), le reste à payer en totaux.
+    const deps = inv.quoteId ? await liveDeposits(tx, inv.quoteId) : [];
+    if (deps.length > 0) {
+      deductions = deps.map(toDeductionDto);
+      worksTotals = { byRate, totalHtCents: ht, totalVatCents: tva, totalTtcCents: ttc };
+      if (vatKnown) {
+        const net = balanceAfterDeposits(t.totals, deductionsByRate(deps), chargesVat);
+        if ("error" in net) blockers.push("ACOMPTES_SUPERIEURS");
+        else {
+          byRate = net.byRate;
+          ht = net.totalHtCents;
+          tva = net.totalVatCents;
+          ttc = net.totalTtcCents;
+        }
+      }
+    }
   } else {
     lineViews = lines.map((l) => ({ vatBp: l.vatBp, lineTotalCents: l.lineTotalCents ?? 0 }));
     byRate = (await tx.select().from(invoiceVatTotals).where(eq(invoiceVatTotals.invoiceId, id)).orderBy(desc(invoiceVatTotals.vatBp))).map((r) => ({ vatBp: r.vatBp, baseCents: r.baseCents, vatCents: r.vatCents }));
@@ -373,8 +533,35 @@ export async function getInvoice(tx: Tx, id: string, today: string): Promise<Inv
     ttc = inv.totalTtcCents ?? 0;
     chargesVat = inv.chargesVat ?? true;
     vatKnown = true;
+    if (inv.kind === "ACOMPTE") {
+      const basis = await quoteDepositBasis(tx, inv.quoteId!);
+      const others = (await liveDeposits(tx, inv.quoteId!)).filter((d) => d.id !== id);
+      if (basis) {
+        const already = others.reduce((s, d) => s + d.totalTtcCents, 0);
+        deposit = depositInfo(inv, basis, { alreadyRequestedCents: already, remainingCents: depositRemainingCents(basis.totalTtcCents, others.map((d) => d.totalTtcCents)) });
+      }
+    } else if (inv.kind === "FACTURE") {
+      const frozen = await frozenDeductions(tx, id);
+      if (frozen.length > 0) {
+        const paid = await figures(tx, frozen.map((d) => d.depositInvoiceId));
+        deductions = frozen.map((d) => {
+          const dht = d.byRate.reduce((s, r) => s + r.baseCents, 0);
+          const dvat = d.byRate.reduce((s, r) => s + r.vatCents, 0);
+          return { invoiceId: d.depositInvoiceId, number: d.number, issuedOn: d.issuedOn, totalHtCents: dht, totalVatCents: dvat, totalTtcCents: dht + dvat, paid: (paid.get(d.depositInvoiceId)?.paidCents ?? 0) >= dht + dvat };
+        });
+        const dedHt = deductions.reduce((s, d) => s + d.totalHtCents, 0);
+        const dedVat = deductions.reduce((s, d) => s + d.totalVatCents, 0);
+        worksTotals = {
+          byRate: chargesVat ? sumByRate([byRate, ...frozen.map((d) => d.byRate)]) : [],
+          totalHtCents: ht + dedHt,
+          totalVatCents: tva + dedVat,
+          totalTtcCents: ttc + dedHt + dedVat,
+        };
+      }
+    }
   }
-  const issuedFacture = !draft && inv.kind === "FACTURE";
+  // Facture ou acompte émis : état, quantités créditables, reste à payer (un avoir n'en a pas).
+  const issuedFacture = !draft && inv.kind !== "AVOIR";
   const credited = issuedFacture ? await creditedByLine(tx, id) : new Map<string, number>();
   const balance = { totalTtcCents: ttc, creditedTtcCents: f.creditedTtcCents, paidCents: f.paidCents };
   return {
@@ -392,6 +579,9 @@ export async function getInvoice(tx: Tx, id: string, today: string): Promise<Inv
     purchaseOrder: inv.purchaseOrder,
     paymentDays: inv.paymentDays,
     note: inv.note,
+    deposit,
+    deductions,
+    worksTotals,
     lines: lines.map((l, i) => ({
       id: l.id,
       catalogItemId: l.catalogItemId,
@@ -449,8 +639,19 @@ export async function listInvoices(tx: Tx, today: string): Promise<InvoiceListIt
     if (!vatByDate.has(d)) vatByDate.set(d, await vatContext(tx, d));
     return vatByDate.get(d)!;
   };
-  const issued = rows.filter((r) => r.i.status === "EMISE" && r.i.kind === "FACTURE").map((r) => r.i.id);
+  const issued = rows.filter((r) => r.i.status === "EMISE" && r.i.kind !== "AVOIR").map((r) => r.i.id);
   const figs = await figures(tx, issued);
+  // Factures de solde émises : elles ont des déductions figées.
+  const balanceIds = new Set(
+    issued.length
+      ? (await tx.selectDistinct({ id: invoiceDepositDeductions.invoiceId }).from(invoiceDepositDeductions).where(inArray(invoiceDepositDeductions.invoiceId, issued))).map((r) => r.id)
+      : [],
+  );
+  const depositsByQuote = new Map<string, LiveDeposit[]>();
+  const depositsOf = async (quoteId: string) => {
+    if (!depositsByQuote.has(quoteId)) depositsByQuote.set(quoteId, await liveDeposits(tx, quoteId));
+    return depositsByQuote.get(quoteId)!;
+  };
   const creditedNumbers = new Map<string, string | null>();
   const creditedIds = [...new Set(rows.flatMap((r) => (r.i.creditedInvoiceId ? [r.i.creditedInvoiceId] : [])))];
   if (creditedIds.length) for (const c of await tx.select({ id: invoices.id, number: invoices.number }).from(invoices).where(inArray(invoices.id, creditedIds))) creditedNumbers.set(c.id, c.number);
@@ -458,9 +659,19 @@ export async function listInvoices(tx: Tx, today: string): Promise<InvoiceListIt
   const out: InvoiceListItemDto[] = [];
   for (const { i, clientName } of rows) {
     let total = i.totalTtcCents ?? 0;
-    if (i.status === "BROUILLON") {
+    let isBalance = balanceIds.has(i.id);
+    if (i.status === "BROUILLON" && i.kind === "ACOMPTE") {
+      total = (await depositDraftView(tx, i, today)).comp.totals?.totalTtcCents ?? 0;
+    } else if (i.status === "BROUILLON") {
       const d = i.operationDate && i.operationDate <= today ? i.operationDate : today;
-      total = draftTotals(draftLines.filter((l) => l.invoiceId === i.id), await vatAt(d)).totals.totalTtcCents;
+      const t = draftTotals(draftLines.filter((l) => l.invoiceId === i.id), await vatAt(d));
+      total = t.totals.totalTtcCents;
+      const deps = i.kind === "FACTURE" && i.quoteId ? await depositsOf(i.quoteId) : [];
+      if (deps.length > 0) {
+        isBalance = true;
+        const net = t.vatKnown ? balanceAfterDeposits(t.totals, deductionsByRate(deps), t.chargesVat) : null;
+        if (net && !("error" in net)) total = net.totalTtcCents;
+      }
     }
     const f = figs.get(i.id);
     const state = f ? invoiceState({ totalTtcCents: total, creditedTtcCents: f.creditedTtcCents, paidCents: f.paidCents, dueOn: i.dueOn! }, today) : null;
@@ -476,6 +687,7 @@ export async function listInvoices(tx: Tx, today: string): Promise<InvoiceListIt
       dueOn: i.dueOn,
       paidOn: state === "PAYEE" ? (f?.lastPaidOn ?? null) : null,
       creditedInvoiceNumber: i.creditedInvoiceId ? (creditedNumbers.get(i.creditedInvoiceId) ?? null) : null,
+      isBalance,
       cancelledBy: state === "ANNULEE_PAR_AVOIR" ? (f?.lastCreditNote ?? null) : null,
       updatedAt: i.updatedAt.toISOString(),
     });
@@ -492,7 +704,7 @@ export async function lockInvoice(tx: Tx, id: string): Promise<InvoiceRow | unde
 
 // ---------------------------------------------------------------- Émission (niveau 3 : clic du dirigeant uniquement)
 
-export type IssueError = "INTROUVABLE" | "PAS_UN_BROUILLON" | "FACTURE_CHANGEE" | "TOTAL_TROP_GRAND" | "DEVIS_PAS_ACCEPTE" | "DEVIS_DEJA_FACTURE" | IssueBlocker;
+export type IssueError = "INTROUVABLE" | "PAS_UN_BROUILLON" | "FACTURE_CHANGEE" | "TOTAL_TROP_GRAND" | "DEVIS_PAS_ACCEPTE" | "DEVIS_DEJA_FACTURE" | "SOLDE_DEJA_EMIS" | IssueBlocker;
 
 export interface IssueDeps {
   now: Date;
@@ -559,6 +771,10 @@ interface EmitInput {
   stock: () => Promise<void>;
   /** Avoir : le client tel qu'il a été figé sur la facture créditée. */
   clientSnap?: InvoiceClientSnapshot;
+  /** Facture de solde (déductions, travaux) ou avoir d'un solde (part réglée par les acomptes) : pour le PDF. */
+  extra?: Pick<FrozenInvoice, "deductions" | "works" | "coveredByDeposits"> | undefined;
+  /** Facture de solde : déductions à figer (après le compteur, la facture est encore un brouillon). */
+  deductions?: LiveDeposit[];
 }
 
 /**
@@ -567,7 +783,7 @@ interface EmitInput {
  */
 async function emit(tx: Tx, e: EmitInput): Promise<{ number: string; sha256: string }> {
   const { inv, lines, totals } = e;
-  const series: InvoiceSeries = inv.kind === "FACTURE" ? "F" : "A";
+  const series: InvoiceSeries = seriesOf(inv.kind);
   const year = Number(e.today.slice(0, 4));
   const [counter] = await tx
     .insert(invoiceCounters)
@@ -618,7 +834,7 @@ async function emit(tx: Tx, e: EmitInput): Promise<{ number: string; sha256: str
     settings,
     insurance: { insurerName: quoteSettings.insurerName, insurancePolicy: quoteSettings.insurancePolicy, insuranceArea: quoteSettings.insuranceArea },
   });
-  const due = inv.kind === "FACTURE" ? dueDate(e.today, inv.paymentDays) : e.today;
+  const due = inv.kind === "AVOIR" ? e.today : dueDate(e.today, inv.paymentDays);
   const frozen: FrozenInvoice = {
     kind: inv.kind,
     number,
@@ -642,11 +858,17 @@ async function emit(tx: Tx, e: EmitInput): Promise<{ number: string; sha256: str
     totalTtcCents: totals.totalTtcCents,
     mentions,
     territory: e.territory,
+    ...e.extra,
   };
 
   // Lignes et totaux d'abord (la facture est encore un brouillon), puis stock, PDF, journal, et enfin le statut.
   for (const [i, l] of lines.entries()) {
     await tx.update(invoiceLines).set({ vatBp: e.vatBps[i]!, lineTotalCents: totals.lines[i]! }).where(eq(invoiceLines.id, l.id));
+  }
+  for (const d of e.deductions ?? []) {
+    await tx.insert(invoiceDepositDeductions).values(
+      d.byRate.map((r) => ({ organizationId: ORG, invoiceId: inv.id, depositInvoiceId: d.id, depositNumber: d.number, depositIssuedOn: d.issuedOn, vatBp: r.vatBp, baseCents: r.baseCents, vatCents: r.vatCents })),
+    );
   }
   if (totals.byRate.length > 0) {
     await tx.insert(invoiceVatTotals).values(totals.byRate.map((r) => ({ organizationId: ORG, invoiceId: inv.id, vatBp: r.vatBp, baseCents: r.baseCents, vatCents: r.vatCents })));
@@ -655,7 +877,7 @@ async function emit(tx: Tx, e: EmitInput): Promise<{ number: string; sha256: str
   const pdf = Buffer.from(await e.deps.buildPdf(frozen));
   const sha256 = createHash("sha256").update(pdf).digest("hex");
   await tx.insert(invoiceDocuments).values({ organizationId: ORG, invoiceId: inv.id, pdf, sha256 });
-  await tx.insert(auditLogs).values({ organizationId: ORG, userId: USER, action: inv.kind === "FACTURE" ? "INVOICE_ISSUED" : "CREDIT_NOTE_ISSUED", entityType: "INVOICE", entityId: inv.id, sha256 });
+  await tx.insert(auditLogs).values({ organizationId: ORG, userId: USER, action: inv.kind === "AVOIR" ? "CREDIT_NOTE_ISSUED" : "INVOICE_ISSUED", entityType: "INVOICE", entityId: inv.id, sha256 });
   await tx
     .update(invoices)
     .set({
@@ -688,16 +910,20 @@ async function emit(tx: Tx, e: EmitInput): Promise<{ number: string; sha256: str
  */
 export async function issueInvoice(tx: Tx, id: string, deps: IssueDeps): Promise<{ number: string; sha256: string } | { error: IssueError }> {
   const inv = await lockInvoice(tx, id);
-  if (!inv || inv.kind !== "FACTURE") return { error: "INTROUVABLE" };
+  if (!inv || inv.kind === "AVOIR") return { error: "INTROUVABLE" };
   if (inv.status !== "BROUILLON") return { error: "PAS_UN_BROUILLON" };
   if (inv.updatedAt.toISOString() !== deps.seen.updatedAt) return { error: "FACTURE_CHANGEE" };
   if (inv.quoteId) {
+    // Verrou du devis : les acomptes et le solde d'un même devis s'émettent l'un après l'autre (reste du devis exact).
     const [q] = await tx.select({ status: quotes.status }).from(quotes).where(eq(quotes.id, inv.quoteId)).for("update");
     if (!q || q.status !== "ACCEPTE") return { error: "DEVIS_PAS_ACCEPTE" };
-    if (await liveInvoiceForQuote(tx, inv.quoteId, id)) return { error: "DEVIS_DEJA_FACTURE" };
+    if (inv.kind === "FACTURE" && (await liveInvoiceForQuote(tx, inv.quoteId, id))) return { error: "DEVIS_DEJA_FACTURE" };
+    if (inv.kind === "ACOMPTE" && (await liveInvoiceForQuote(tx, inv.quoteId, null, true))) return { error: "SOLDE_DEJA_EMIS" };
   }
   const territory = await orgTerritory(tx);
   const today = localDate(deps.now, territory);
+  if (inv.kind === "ACOMPTE") return issueDeposit(tx, inv, today, territory, deps);
+
   const lines = await loadLines(tx, id);
   const rateDate = inv.operationDate && inv.operationDate <= today ? inv.operationDate : today;
   const vat = await vatContext(tx, rateDate);
@@ -706,19 +932,55 @@ export async function issueInvoice(tx: Tx, id: string, deps: IssueDeps): Promise
 
   const chargesVat = vat.settings!.chargesVat;
   const vatBps = lines.map((l) => (chargesVat ? vat.rates.get(l.vatCategory as VatCategory)! : 0));
-  let totals: DocumentTotals;
+  let works: DocumentTotals;
   try {
-    totals = documentTotals(
+    works = documentTotals(
       lines.map((l, i) => ({ qtyMilli: l.qtyMilli, unitPriceCents: l.unitPriceCents, vatBp: vatBps[i]! })),
       { chargesVat },
     );
   } catch {
     return { error: "TOTAL_TROP_GRAND" };
   }
+  // Facture de solde : acomptes émis et non annulés, lus sous le verrou du devis, déduits taux par taux.
+  const deposits = inv.quoteId ? await liveDeposits(tx, inv.quoteId) : [];
+  let totals = works;
+  let extra: EmitInput["extra"];
+  if (deposits.length > 0) {
+    const net = balanceAfterDeposits(works, deductionsByRate(deposits), chargesVat);
+    if ("error" in net) return { error: "ACOMPTES_SUPERIEURS" };
+    totals = net;
+    extra = {
+      deductions: deposits.map((d) => ({ number: d.number, issuedOn: d.issuedOn, totalHtCents: d.totalHtCents, totalVatCents: d.totalVatCents, totalTtcCents: d.totalTtcCents })),
+      works: { byRate: works.byRate, totalHtCents: works.totalHtCents, totalVatCents: works.totalVatCents, totalTtcCents: works.totalTtcCents },
+    };
+  }
   if (totals.totalTtcCents !== deps.seen.totalTtcCents) return { error: "FACTURE_CHANGEE" };
-  const r = await emit(tx, { inv, lines, vatBps, totals, chargesVat, today, territory, credited: null, deps, stock: () => issueStockFor(tx, id, inv.quoteId, lines) });
+  const r = await emit(tx, { inv, lines, vatBps, totals, chargesVat, today, territory, credited: null, deps, extra, deductions: deposits, stock: () => issueStockFor(tx, id, inv.quoteId, lines) });
   if (inv.correctsInvoiceId) await carryPayments(tx, inv.correctsInvoiceId, id, r.number);
   return r;
+}
+
+/**
+ * Émission d'une facture d'acompte (sous le verrou du devis) : montant et répartition recalculés, lignes calculées
+ * figées (une par taux, au forfait), aucun mouvement de stock (la réservation du devis reste jusqu'au solde).
+ */
+async function issueDeposit(tx: Tx, inv: InvoiceRow, today: string, territory: Territory, deps: IssueDeps): Promise<{ number: string; sha256: string } | { error: IssueError }> {
+  const v = await depositDraftView(tx, inv, today);
+  const blockers = await issueBlockers(tx, inv, v.basis.lines, v.vat, today);
+  if (v.comp.blocker) blockers.push(v.comp.blocker);
+  if (blockers.length > 0) return { error: blockers[0]! };
+  if (!v.comp.totals || v.comp.lines.length === 0) return { error: "TAUX_NON_CONFIRMES" };
+  const totals = depositDocumentTotals(v.comp);
+  if (totals.totalTtcCents !== deps.seen.totalTtcCents) return { error: "FACTURE_CHANGEE" };
+  await tx.delete(invoiceLines).where(eq(invoiceLines.invoiceId, inv.id));
+  await insertLines(
+    tx,
+    inv.id,
+    v.comp.lines.map((l) => ({ catalogItemId: null, label: l.label, unit: "FORFAIT", qtyMilli: 1000, unitPriceCents: l.baseCents, vatCategory: l.vatCategory, nature: l.nature })),
+  );
+  const lines = await loadLines(tx, inv.id);
+  const chargesVat = v.vat.settings!.chargesVat;
+  return emit(tx, { inv, lines, vatBps: v.comp.lines.map((l) => l.vatBp), totals, chargesVat, today, territory, credited: null, deps, stock: async () => {} });
 }
 
 // ---------------------------------------------------------------- Avoirs et correction (niveau 3)
@@ -749,7 +1011,7 @@ async function creditedTotals(tx: Tx, invoiceId: string): Promise<{ totalHtCents
 export async function issueCreditNote(tx: Tx, invoiceId: string, req: Omit<CreditNoteRequest, "reason"> & { reason?: string | null }, deps: CreditDeps): Promise<{ id: string; number: string; sha256: string } | { error: CreditError }> {
   const orig = await lockInvoice(tx, invoiceId);
   if (!orig) return { error: "INTROUVABLE" };
-  if (orig.kind !== "FACTURE" || orig.status !== "EMISE") return { error: "PAS_UNE_FACTURE_EMISE" };
+  if (orig.kind === "AVOIR" || orig.status !== "EMISE") return { error: "PAS_UNE_FACTURE_EMISE" };
   const lines = await loadLines(tx, invoiceId);
   const done = await creditedByLine(tx, invoiceId);
   const rest = new Map(lines.map((l) => [l.id, creditableQty(l.qtyMilli, done.get(l.id) ?? 0)]));

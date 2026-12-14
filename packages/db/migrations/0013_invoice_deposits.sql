@@ -50,6 +50,7 @@ ALTER TABLE "invoices" ADD CONSTRAINT "invoices_issued_fields" CHECK (CASE WHEN 
 -- T2.3 étape 2 (ADR-029) : droits, RLS et verrous de la table des déductions. Comparaisons en texte : la valeur
 -- `ACOMPTE` vient d'être ajoutée dans cette migration et ne peut pas encore servir comme constante d'énumération.
 GRANT SELECT, INSERT ON invoice_deposit_deductions TO timbak_app;--> statement-breakpoint
+GRANT UPDATE (deposit_mode, deposit_value) ON invoices TO timbak_app;--> statement-breakpoint
 ALTER TABLE invoice_deposit_deductions ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE invoice_deposit_deductions FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE POLICY org_admin_or_system ON invoice_deposit_deductions FOR ALL TO timbak_app

@@ -1,0 +1,271 @@
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FrozenInvoice } from "@timbak/shared";
+import { createCatalogItem, recordStockMovement } from "./catalog.js";
+import { putInvoiceSettings } from "./invoice-settings.js";
+import { draftDepositFromQuote, draftFromQuote, getInvoice, issueCreditNote, issueInvoice, saveDepositDraft, saveInvoiceDraft, type IssueDeps } from "./invoices.js";
+import { withOrgContext, type OrgContext } from "./org-context.js";
+import { acceptQuote, cancelQuote, createClient, createDraft, getQuote, signQuote } from "./quotes.js";
+import { invoiceDepositDeductions, invoiceLines, invoiceVatTotals, invoices, stockLevels, stockMovements } from "./schema/index.js";
+import { appDb, fakeQuotePdf, ownerDb, seedQuoteReadyOrg, type SeededOrg } from "./test-helpers.js";
+
+/* T2.3 étape 2 (ADR-029) — factures d'acompte et facture de solde, émission. */
+
+const owner = ownerDb();
+const app = appDb();
+afterAll(async () => {
+  await app.close();
+  await owner.close();
+});
+
+const asAdmin = (o: SeededOrg): OrgContext => ({ orgId: o.orgId, userId: o.adminId, role: "ADMIN" });
+const as = <T>(o: SeededOrg, fn: Parameters<typeof withOrgContext<T>>[2]) => withOrgContext<T>(app.db, asAdmin(o), fn);
+const NOW = new Date("2026-12-13T10:00:00Z");
+const TODAY = "2026-12-13";
+const fakePdf = async (f: FrozenInvoice) =>
+  new TextEncoder().encode(`%PDF-1.7 ${f.kind} ${f.number} ${f.totalTtcCents} ${(f.deductions ?? []).map((d) => d.number).join(",")}`.padEnd(200, "x"));
+
+async function readyOrg(label: string): Promise<SeededOrg> {
+  const org = await seedQuoteReadyOrg(owner, label);
+  await as(org, (tx) =>
+    putInvoiceSettings(tx, { paymentDays: 30, latePenaltyText: "Pénalités de retard : trois fois le taux d'intérêt légal", discountText: "néant", vatNumber: "FR83404833048", vatNumberConfirmed: true, shareCapitalCents: null, registration: null, vatOnDebits: false, approvedCenter: false }),
+  );
+  return org;
+}
+async function newArticle(o: SeededOrg, stock: number): Promise<string> {
+  const r = await as(o, (tx) => createCatalogItem(tx, { kind: "ARTICLE", label: `Radiateur ${crypto.randomUUID().slice(0, 8)}`, reference: null, unit: "PIECE", unitPriceCents: 18_900, vatCategory: "NORMAL", purchasePriceCents: null }, o.adminId));
+  if ("error" in r) throw new Error(r.error);
+  if (stock > 0) await as(o, (tx) => recordStockMovement(tx, { itemId: r.id, kind: "RECEPTION", qtyMilli: stock }));
+  return r.id;
+}
+/** Devis accepté : 2 radiateurs à 189 € HT (453,60 € TTC), acompte prévu `depositBp`. */
+async function acceptedQuote(o: SeededOrg, opts: { depositBp?: number | null; itemId?: string | null } = {}): Promise<string> {
+  const client = await as(o, (tx) => createClient(tx, { name: "M. Hoarau", email: "hoarau@exemple.fr", phone: null, addressLine1: "12 chemin des Barreaux", addressLine2: null, postalCode: "97460", city: "Saint-Paul", kind: "PROFESSIONNEL", siren: "732829320" }, o.adminId));
+  return as(o, async (tx) => {
+    const d = await createDraft(
+      tx,
+      { clientId: client.id, site: null, note: null, validityDays: 30, depositBp: opts.depositBp === undefined ? 3000 : opts.depositBp, lines: [{ catalogItemId: opts.itemId ?? null, label: "Radiateur", unit: "PIECE", qtyMilli: 2000, unitPriceCents: 18_900, vatCategory: "NORMAL" }] },
+      o.adminId,
+    );
+    if ("error" in d) throw new Error(d.error);
+    const seen = await getQuote(tx, d.id, TODAY);
+    const s = await signQuote(tx, d.id, { now: NOW, buildPdf: fakeQuotePdf, seen: { updatedAt: seen!.updatedAt, totalTtcCents: seen!.totalTtcCents } });
+    if ("error" in s) throw new Error(s.error);
+    await acceptQuote(tx, d.id);
+    return d.id;
+  });
+}
+async function depositDraft(o: SeededOrg, quoteId: string, mode: "DEVIS" | "POURCENTAGE" | "MONTANT" = "DEVIS", value: number | null = null): Promise<string> {
+  const r = await as(o, (tx) => draftDepositFromQuote(tx, quoteId, o.adminId, TODAY));
+  if ("error" in r) throw new Error(r.error);
+  if (mode !== "DEVIS" || value !== null) {
+    const s = await as(o, (tx) => saveDepositDraft(tx, r.id, { mode, value, operationDate: TODAY, paymentDays: 30, note: null }));
+    if (s !== "OK") throw new Error(s);
+  }
+  return r.id;
+}
+async function balanceDraft(o: SeededOrg, quoteId: string): Promise<string> {
+  const r = await as(o, (tx) => draftFromQuote(tx, quoteId, o.adminId, TODAY));
+  if ("error" in r) throw new Error(r.error);
+  return r.id;
+}
+function issue(o: SeededOrg, id: string, over: Partial<IssueDeps> = {}) {
+  return withOrgContext(app.db, asAdmin(o), async (tx) => {
+    const seen = await getInvoice(tx, id, TODAY);
+    return issueInvoice(tx, id, { now: NOW, userId: o.adminId, seen: { updatedAt: seen?.updatedAt ?? "", totalTtcCents: seen?.totalTtcCents ?? 0 }, buildPdf: fakePdf, ...over });
+  });
+}
+const creditAll = (o: SeededOrg, id: string) => as(o, (tx) => issueCreditNote(tx, id, { mode: "TOUT", backToStock: false, reason: null }, { now: NOW, userId: o.adminId, buildPdf: fakePdf }));
+const level = async (itemId: string) => {
+  const [l] = await owner.db.select().from(stockLevels).where(eq(stockLevels.itemId, itemId));
+  return { physical: Number(l?.physicalMilli ?? 0), reserved: Number(l?.reservedMilli ?? 0) };
+};
+
+let A: SeededOrg;
+beforeAll(async () => {
+  A = await readyOrg("AcompteEmit");
+});
+
+describe("facture d'acompte", () => {
+  it("acompte prévu au devis : 136,08 € (HT 113,40 €, TVA 22,68 €), numéroté dans la suite F comme les factures", async () => {
+    const q = await acceptedQuote(A);
+    const id = await depositDraft(A, q);
+    const draft = await as(A, (tx) => getInvoice(tx, id, TODAY));
+    expect(draft).toMatchObject({ kind: "ACOMPTE", totalHtCents: 11_340, totalVatCents: 2268, totalTtcCents: 13_608, issueBlockers: [] });
+    expect(draft!.deposit).toMatchObject({ mode: "DEVIS", quoteDepositBp: 3000, quoteTotalTtcCents: 45_360, alreadyRequestedCents: 0, remainingCents: 45_360 });
+    expect(draft!.lines.map((l) => l.label)).toEqual([`Acompte de 30 % sur le devis ${draft!.quote!.number}`]);
+    const r = await issue(A, id);
+    if ("error" in r) throw new Error(r.error);
+    expect(r.number).toMatch(/^F-2026-\d{4}$/);
+    const [row] = await owner.db.select().from(invoices).where(eq(invoices.id, id));
+    expect(row).toMatchObject({ series: "F", totalTtcCents: 13_608, totalVatCents: 2268 });
+    expect(await owner.db.select({ base: invoiceVatTotals.baseCents, vat: invoiceVatTotals.vatCents }).from(invoiceVatTotals).where(eq(invoiceVatTotals.invoiceId, id))).toEqual([{ base: 11_340, vat: 2268 }]);
+    expect(await owner.db.select({ price: invoiceLines.unitPriceCents, total: invoiceLines.lineTotalCents }).from(invoiceLines).where(eq(invoiceLines.invoiceId, id))).toEqual([{ price: 11_340, total: 11_340 }]);
+    // La facture suivante prend le numéro suivant de la même suite.
+    const bal = await balanceDraft(A, q);
+    const r2 = await issue(A, bal);
+    if ("error" in r2) throw new Error(r2.error);
+    expect(Number(r2.number.slice(-4))).toBe(Number(r.number.slice(-4)) + 1);
+  });
+
+  it("pourcentage et montant ; plusieurs acomptes dans la limite du devis", async () => {
+    const q = await acceptedQuote(A);
+    const a = await depositDraft(A, q, "POURCENTAGE", 4000);
+    expect((await as(A, (tx) => getInvoice(tx, a, TODAY)))!.totalTtcCents).toBe(18_144);
+    expect("number" in (await issue(A, a))).toBe(true);
+    const b = await depositDraft(A, q, "MONTANT", 27_216);
+    const bd = await as(A, (tx) => getInvoice(tx, b, TODAY));
+    expect(bd).toMatchObject({ totalTtcCents: 27_216, issueBlockers: [] });
+    expect(bd!.deposit).toMatchObject({ alreadyRequestedCents: 18_144, remainingCents: 27_216 });
+    expect(bd!.lines[0]!.label).toMatch(/^Acompte sur le devis D-/);
+    expect("number" in (await issue(A, b))).toBe(true);
+    // Plus rien à demander.
+    expect(await as(A, (tx) => draftDepositFromQuote(tx, q, A.adminId, TODAY))).toEqual({ error: "ACOMPTE_TROP_GRAND" });
+  });
+
+  it("montant au-delà du reste ou acompte non prévu : bloqué à l'aperçu et à l'émission", async () => {
+    const q = await acceptedQuote(A);
+    const id = await depositDraft(A, q, "MONTANT", 45_361);
+    expect((await as(A, (tx) => getInvoice(tx, id, TODAY)))!.issueBlockers).toContain("ACOMPTE_TROP_GRAND");
+    expect(await issue(A, id)).toEqual({ error: "ACOMPTE_TROP_GRAND" });
+    const q2 = await acceptedQuote(A, { depositBp: null });
+    const id2 = await depositDraft(A, q2);
+    expect((await as(A, (tx) => getInvoice(tx, id2, TODAY)))!.deposit!.mode).toBe("POURCENTAGE");
+    expect(await as(A, (tx) => saveDepositDraft(tx, id2, { mode: "DEVIS", value: null, operationDate: TODAY, paymentDays: 30, note: null }))).toBe("OK");
+    expect((await as(A, (tx) => getInvoice(tx, id2, TODAY)))!.issueBlockers).toContain("ACOMPTE_NON_PREVU");
+  });
+
+  it("ne touche pas au stock", async () => {
+    const item = await newArticle(A, 5000);
+    const q = await acceptedQuote(A, { itemId: item });
+    const before = await level(item);
+    expect("number" in (await issue(A, await depositDraft(A, q)))).toBe(true);
+    expect(await level(item)).toEqual(before);
+    expect(before.reserved).toBe(2000);
+  });
+
+  it("deux acomptes émis en même temps qui dépassent le devis : un seul passe", async () => {
+    const q = await acceptedQuote(A);
+    const a = await depositDraft(A, q, "POURCENTAGE", 6000);
+    const b = await depositDraft(A, q, "POURCENTAGE", 6000);
+    const res = await Promise.all([issue(A, a), issue(A, b)]);
+    expect(res.filter((r) => "number" in r)).toHaveLength(1);
+    expect(res.filter((r) => "error" in r)).toEqual([{ error: "ACOMPTE_TROP_GRAND" }]);
+  });
+
+  it("après un solde émis : aucun nouvel acompte", async () => {
+    const q = await acceptedQuote(A);
+    const pending = await depositDraft(A, q);
+    expect("number" in (await issue(A, await balanceDraft(A, q)))).toBe(true);
+    expect(await as(A, (tx) => draftDepositFromQuote(tx, q, A.adminId, TODAY))).toEqual({ error: "SOLDE_DEJA_EMIS" });
+    expect(await issue(A, pending)).toEqual({ error: "SOLDE_DEJA_EMIS" });
+  });
+
+  it("devis avec un acompte émis : pas d'annulation du devis", async () => {
+    const q = await acceptedQuote(A);
+    await issue(A, await depositDraft(A, q));
+    expect(await as(A, (tx) => cancelQuote(tx, q))).toBe("FACTURE_EXISTE");
+  });
+
+  it("le devis liste ses acomptes", async () => {
+    const q = await acceptedQuote(A);
+    const a = await depositDraft(A, q);
+    await issue(A, a);
+    const b = await depositDraft(A, q, "MONTANT", 1000);
+    const quote = await as(A, (tx) => getQuote(tx, q, TODAY));
+    expect(quote!.deposits.map((d) => [d.id, d.state, d.totalTtcCents])).toEqual([
+      [a, "A_PAYER", 13_608],
+      [b, "BROUILLON", null],
+    ]);
+  });
+});
+
+describe("facture de solde", () => {
+  it("déduit les acomptes émis et non annulés (pas les brouillons), et sort le stock une seule fois", async () => {
+    const item = await newArticle(A, 5000);
+    const q = await acceptedQuote(A, { itemId: item });
+    const kept = await depositDraft(A, q);
+    const keptNo = await issue(A, kept);
+    const cancelled = await depositDraft(A, q, "MONTANT", 1000);
+    await issue(A, cancelled);
+    expect("number" in (await creditAll(A, cancelled))).toBe(true);
+    await depositDraft(A, q, "MONTANT", 2000); // brouillon : ignoré
+    const bal = await balanceDraft(A, q);
+    const preview = await as(A, (tx) => getInvoice(tx, bal, TODAY));
+    expect(preview).toMatchObject({ totalHtCents: 26_460, totalVatCents: 5292, totalTtcCents: 31_752, issueBlockers: [] });
+    expect(preview!.worksTotals).toMatchObject({ totalHtCents: 37_800, totalVatCents: 7560, totalTtcCents: 45_360 });
+    expect(preview!.deductions.map((d) => [d.invoiceId, d.totalTtcCents, d.paid])).toEqual([[kept, 13_608, false]]);
+    const r = await issue(A, bal);
+    if ("error" in r) throw new Error(r.error);
+    const ded = await owner.db.select().from(invoiceDepositDeductions).where(eq(invoiceDepositDeductions.invoiceId, bal));
+    expect(ded.map((d) => [d.depositInvoiceId, d.depositNumber, d.vatBp, d.baseCents, d.vatCents])).toEqual([[kept, "number" in keptNo ? keptNo.number : "", 2000, 11_340, 2268]]);
+    const [row] = await owner.db.select().from(invoices).where(eq(invoices.id, bal));
+    expect(row).toMatchObject({ totalHtCents: 26_460, totalVatCents: 5292, totalTtcCents: 31_752 });
+    expect(await level(item)).toEqual({ physical: 3000, reserved: 0 });
+    const issued = await as(A, (tx) => getInvoice(tx, bal, TODAY));
+    expect(issued!.deductions.map((d) => d.number)).toEqual(["number" in keptNo ? keptNo.number : ""]);
+    expect(issued!.worksTotals!.totalTtcCents).toBe(45_360);
+  });
+
+  it("travaux réduits sous les acomptes : bloqué, rien de numéroté", async () => {
+    const q = await acceptedQuote(A);
+    await issue(A, await depositDraft(A, q, "POURCENTAGE", 10_000));
+    const bal = await balanceDraft(A, q);
+    const d = await as(A, (tx) => getInvoice(tx, bal, TODAY));
+    await as(A, (tx) =>
+      saveInvoiceDraft(tx, bal, {
+        clientId: d!.client!.id,
+        site: null,
+        operationDate: TODAY,
+        purchaseOrder: null,
+        paymentDays: 30,
+        note: null,
+        lines: d!.lines.map((l) => ({ catalogItemId: l.catalogItemId, label: l.label, unit: l.unit, qtyMilli: 1000, unitPriceCents: l.unitPriceCents, vatCategory: l.vatCategory, nature: l.nature })),
+      }),
+    );
+    expect((await as(A, (tx) => getInvoice(tx, bal, TODAY)))!.issueBlockers).toContain("ACOMPTES_SUPERIEURS");
+    const before = await owner.db.select({ n: invoices.number }).from(invoices).where(and(eq(invoices.organizationId, A.orgId), eq(invoices.series, "F")));
+    expect(await issue(A, bal)).toEqual({ error: "ACOMPTES_SUPERIEURS" });
+    const after = await owner.db.select({ n: invoices.number }).from(invoices).where(and(eq(invoices.organizationId, A.orgId), eq(invoices.series, "F")));
+    expect(after.length).toBe(before.length);
+  });
+
+  it("acompte facturé à un taux que le solde n'a plus : bloqué sur ce taux", async () => {
+    const q = await acceptedQuote(A);
+    await issue(A, await depositDraft(A, q));
+    const bal = await balanceDraft(A, q);
+    const d = await as(A, (tx) => getInvoice(tx, bal, TODAY));
+    await as(A, (tx) =>
+      saveInvoiceDraft(tx, bal, {
+        clientId: d!.client!.id,
+        site: null,
+        operationDate: TODAY,
+        purchaseOrder: null,
+        paymentDays: 30,
+        note: null,
+        lines: d!.lines.map((l) => ({ catalogItemId: l.catalogItemId, label: l.label, unit: l.unit, qtyMilli: l.qtyMilli, unitPriceCents: l.unitPriceCents, vatCategory: "INTERMEDIAIRE" as const, nature: l.nature })),
+      }),
+    );
+    expect(await issue(A, bal)).toEqual({ error: "ACOMPTES_SUPERIEURS" });
+  });
+
+  it("sans acompte : facture complète comme à l'étape 1", async () => {
+    const q = await acceptedQuote(A);
+    const bal = await balanceDraft(A, q);
+    const p = await as(A, (tx) => getInvoice(tx, bal, TODAY));
+    expect(p).toMatchObject({ totalTtcCents: 45_360, deductions: [], worksTotals: null });
+    expect("number" in (await issue(A, bal))).toBe(true);
+    expect(await owner.db.select().from(invoiceDepositDeductions).where(eq(invoiceDepositDeductions.invoiceId, bal))).toEqual([]);
+  });
+});
+
+describe("stock : la réservation du devis tombe à zéro au solde", () => {
+  it("mouvements du solde seulement", async () => {
+    const item = await newArticle(A, 5000);
+    const q = await acceptedQuote(A, { itemId: item });
+    await issue(A, await depositDraft(A, q));
+    await issue(A, await balanceDraft(A, q));
+    const moves = await owner.db.select({ kind: stockMovements.kind }).from(stockMovements).where(eq(stockMovements.itemId, item));
+    expect(moves.map((m) => m.kind).sort()).toEqual(["RECEPTION", "RESERVATION", "SORTIE_RESERVEE"].sort());
+  });
+});

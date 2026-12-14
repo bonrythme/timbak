@@ -20,7 +20,7 @@ describe("libellés des factures", () => {
   it("chaque blocage, rappel et moyen de paiement a un texte simple, sans mot interdit", () => {
     const all = [...Object.values(ISSUE_BLOCKER_TEXT).map((b) => `${b.text} ${b.action ?? ""}`), ...Object.values(REMINDER_TEXT), ...Object.values(PAYMENT_METHOD_LABELS)].join(" ");
     expect(all).not.toMatch(/OCR|Factur-X|DSP2|BIC|RLS|EBE|BFR|SIG\b|bilan/i);
-    expect(Object.keys(ISSUE_BLOCKER_TEXT)).toHaveLength(7);
+    expect(Object.keys(ISSUE_BLOCKER_TEXT)).toHaveLength(10);
     expect(Object.keys(REMINDER_TEXT)).toHaveLength(3);
   });
 });

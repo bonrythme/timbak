@@ -43,6 +43,9 @@ export const ISSUE_BLOCKER_TEXT: Record<IssueBlocker, { text: string; fix: Block
   AUCUNE_LIGNE: { text: "Ajoutez au moins une ligne.", fix: "EDIT", action: "Modifier la facture" },
   DATE_TRAVAUX_INVALIDE: { text: "La date des travaux ou de la vente ne peut être ni dans le futur, ni il y a plus d'un an.", fix: "EDIT", action: "Modifier la facture" },
   IDENTITE_MANQUANTE: { text: "Complétez d'abord les informations de votre entreprise (nom, adresse, numéro SIRET).", fix: "IDENTITY", action: "Compléter mon entreprise" },
+  ACOMPTE_NON_PREVU: { text: "Le devis ne prévoit pas d'acompte : choisissez un pourcentage ou un montant.", fix: "EDIT", action: "Modifier l'acompte" },
+  ACOMPTE_TROP_GRAND: { text: "Cet acompte dépasse ce qui reste à demander sur le devis.", fix: "EDIT", action: "Modifier l'acompte" },
+  ACOMPTES_SUPERIEURS: { text: "Les acomptes déjà facturés dépassent le montant des travaux : faites d'abord un avoir sur un acompte, ou revoyez les lignes.", fix: "EDIT", action: "Modifier la facture" },
 };
 
 /** Rappels en ambre, non bloquants. */
