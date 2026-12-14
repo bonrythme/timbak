@@ -99,6 +99,19 @@ export function ADeclarer(props: {
             </section>
           )}
           {d.firstDelay && <Message tone="info">Première année : votre première déclaration se fait au plus tôt 90 jours après le début de votre activité.</Message>}
+          {d.declared && d.changedSinceDeclared && (
+            <Message tone="pending">
+              Votre livre a changé depuis cette déclaration
+              {f && (
+                <>
+                  {" "}
+                  : chiffre d'affaires maintenant <span className="amount">{euros(f.caByActivity.reduce((t, a) => t + a.roundedEuros, 0))}</span>, déclaré{" "}
+                  <span className="amount">{euros(d.declared.figures.caByActivity.reduce((t, a) => t + a.roundedEuros, 0))}</span>
+                </>
+              )}
+              . Corrigez votre déclaration sur le site de l'URSSAF si besoin.
+            </Message>
+          )}
           {d.declared && (
             <p role="status" className="text-base text-status-success">
               Noté comme déclaré le <span className="amount">{formatIsoDate(d.declared.declaredOn)}</span>.

@@ -80,6 +80,7 @@ export const declarationDtoSchema = z.object({
   firstDelay: z.boolean(),
   ended: z.boolean(),
   declared: z.object({ declaredOn: isoDateSchema, figures: declarationFiguresSchema }).nullable(),
+  changedSinceDeclared: z.boolean(),
   undeclared: z.array(periodSchema),
 });
 export type DeclarationDtoOut = z.infer<typeof declarationDtoSchema>;
@@ -111,6 +112,9 @@ export const thresholdsDtoSchema = z.object({
       sourceUrl: z.string(),
       verifiedOn: isoDateSchema,
     }),
+  ),
+  lastYearExceeded: z.array(
+    z.object({ family: z.enum(["TVA", "MICRO"]), scope: z.enum(["GLOBAL", "SERVICES"]), level: z.enum(["DEPASSE_BASE", "DEPASSE_MAJORE"]) }),
   ),
 });
 export type ThresholdsDtoOut = z.infer<typeof thresholdsDtoSchema>;

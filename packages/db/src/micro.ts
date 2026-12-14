@@ -18,7 +18,7 @@ import {
   type TaxThreshold,
   type ThresholdGauge,
 } from "@timbak/shared";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { quoteDepositBasis } from "./invoice-deposits.js";
 import { lockInvoice } from "./invoices.js";
 import type { Tx } from "./org-context.js";
@@ -42,6 +42,22 @@ interface MicroContext {
 /** Réglages confirmés les plus récents ; une entreprise qui n'est pas micro n'a pas d'écrans « Mes chiffres ». */
 async function microContext(tx: Tx): Promise<MicroContext | MicroError> {
   const [s] = await tx.select().from(organizationTaxSettings).orderBy(desc(organizationTaxSettings.confirmedAt)).limit(1);
+  return toContext(s);
+}
+
+/**
+ * Réglages en vigueur à la fin d'une période (dernière confirmation avant le lendemain de `date`), pour en recalculer
+ * les chiffres : activité, impôt payé avec les cotisations, formation. Aucune confirmation micro à cette date (arrivée
+ * dans Timbak après la période) : les réglages actuels.
+ */
+async function microContextAt(tx: Tx, date: string, current: MicroContext): Promise<MicroContext> {
+  const next = new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000);
+  const [s] = await tx.select().from(organizationTaxSettings).where(lt(organizationTaxSettings.confirmedAt, next)).orderBy(desc(organizationTaxSettings.confirmedAt)).limit(1);
+  const at = toContext(s);
+  return typeof at === "string" ? current : at;
+}
+
+function toContext(s: typeof organizationTaxSettings.$inferSelect | undefined): MicroContext | MicroError {
   if (!s || !s.isMicro || !s.microActivity || !s.cfpCategory) return "PAS_MICRO";
   return {
     settings: {
@@ -236,7 +252,7 @@ export type ReceiptError =
   | "REMBOURSEMENT_TROP_GRAND";
 
 /** Net encaissé sur une facture : paiements − annulations − remboursements (+ remboursements annulés). */
-async function netCashed(tx: Tx, invoiceId: string): Promise<number> {
+export async function netCashed(tx: Tx, invoiceId: string): Promise<number> {
   const [p] = await tx
     .select({ v: sql<string>`coalesce(sum(case when ${invoicePayments.cancelsPaymentId} is null then ${invoicePayments.amountCents} else -${invoicePayments.amountCents} end), 0)::text` })
     .from(invoicePayments)
@@ -323,7 +339,12 @@ export interface DeclarationDto {
   /** La période est terminée : on peut la déclarer. */
   ended: boolean;
   declared: { declaredOn: string; figures: DeclarationFigures } | null;
-  /** Périodes terminées, avec des encaissements, pas encore notées « déclarées » (ambre). */
+  /** Période notée « déclarée » dont le livre a changé depuis (écriture ajoutée ou annulée à une date de la période). */
+  changedSinceDeclared: boolean;
+  /**
+   * Périodes terminées pas encore couvertes par une déclaration notée (ambre) : celles qui ont des encaissements, et
+   * toutes celles depuis l'arrivée dans Timbak en micro (une déclaration à zéro reste due).
+   */
   undeclared: DeclarationPeriod[];
 }
 
@@ -352,24 +373,52 @@ export async function getDeclaration(tx: Tx, periodStart: string | null, today: 
   if (typeof p === "string") return { error: p };
   const { ctx, period } = p;
   const rows = (await loadLedger(tx)).rows;
+  const atEnd = await microContextAt(tx, period.end, ctx);
   const rates = await allRates(tx, ctx.settings.territory);
   const declared = await tx.select().from(urssafDeclarations);
-  const mine = declared.find((d) => d.periodStart === period.start);
-  const declaredStarts = new Set(declared.map((d) => d.periodStart));
+  // Une déclaration vaut pour sa période exacte ; elle couvre les périodes plus courtes qu'elle contient (rythme changé).
+  const mine = declared.find((d) => d.periodStart === period.start && d.periodEnd === period.end);
+  const covered = (per: DeclarationPeriod) => declared.some((d) => d.periodStart <= per.start && d.periodEnd >= per.end);
   const rhythm = ctx.settings.declarationPeriod!;
   const undeclared = new Map<string, DeclarationPeriod>();
-  for (const r of rows) {
-    const per = declarationPeriod(r.date, rhythm);
-    if (per.end < today && !declaredStarts.has(per.start) && !undeclared.has(per.start)) undeclared.set(per.start, per);
-  }
+  const consider = (per: DeclarationPeriod) => {
+    if (per.end < today && !covered(per) && !undeclared.has(per.start)) undeclared.set(per.start, per);
+  };
+  for (const r of rows) consider(declarationPeriod(r.date, rhythm));
+  const from = await microSince(tx, ctx.settings.activityStart);
+  if (from) for (let per = declarationPeriod(from, rhythm); per.end < today; per = declarationPeriod(dayAfter(per.end), rhythm)) consider(per);
+  const figures = declarationFigures(rows, atEnd.settings, rates, period);
   return {
     period,
-    figures: declarationFigures(rows, ctx.settings, rates, period),
+    figures,
     firstDelay: firstDeclarationDelayApplies(ctx.settings.activityStart, period),
     ended: period.end < today,
     declared: mine ? { declaredOn: mine.declaredOn, figures: mine.figures as DeclarationFigures } : null,
+    changedSinceDeclared: !!mine && !sameFigures(mine.figures as DeclarationFigures, figures),
     undeclared: [...undeclared.values()].sort((a, b) => (a.start < b.start ? -1 : 1)),
   };
+}
+
+const dayAfter = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
+/** Premier jour suivi par Timbak : le plus tardif entre le début d'activité et la première confirmation en micro. */
+async function microSince(tx: Tx, activityStart: string | null): Promise<string | null> {
+  const [first] = await tx
+    .select({ at: organizationTaxSettings.confirmedAt })
+    .from(organizationTaxSettings)
+    .where(eq(organizationTaxSettings.isMicro, true))
+    .orderBy(asc(organizationTaxSettings.confirmedAt))
+    .limit(1);
+  if (!first) return null;
+  const joined = first.at.toISOString().slice(0, 10);
+  return activityStart && activityStart > joined ? activityStart : joined;
+}
+
+/** Mêmes chiffres d'affaires (au centime) et même total : la clé d'ordre du JSON stocké n'entre pas en compte. */
+function sameFigures(a: DeclarationFigures, b: DeclarationFigures | DeclarationError): boolean {
+  if ("error" in b) return false;
+  const ca = (f: DeclarationFigures) => f.caByActivity.map((x) => `${x.activity}:${x.exactCents}`).join("|");
+  return ca(a) === ca(b) && a.totalCents === b.totalCents;
 }
 
 export type DeclarationWriteError = DeclarationReadError | "PERIODE_NON_TERMINEE" | "DEJA_DECLAREE" | "TAUX_MANQUANT";
@@ -383,7 +432,8 @@ export async function recordDeclaration(tx: Tx, periodStart: string, userId: str
   if (typeof p === "string") return { error: p };
   const { ctx, period } = p;
   if (period.end >= today) return { error: "PERIODE_NON_TERMINEE" };
-  const figures = declarationFigures((await loadLedger(tx)).rows, ctx.settings, await allRates(tx, ctx.settings.territory), period);
+  const atEnd = await microContextAt(tx, period.end, ctx);
+  const figures = declarationFigures((await loadLedger(tx)).rows, atEnd.settings, await allRates(tx, ctx.settings.territory), period);
   if ("error" in figures) return { error: "TAUX_MANQUANT" };
   const [d] = await tx
     .insert(urssafDeclarations)
@@ -401,6 +451,8 @@ export interface ThresholdsDto {
   gauges: ThresholdGauge[];
   /** Seuils utilisés, avec leur source. */
   thresholds: TaxThreshold[];
+  /** Seuils de base ou majorés dépassés l'année d'avant (le cumul repart de zéro au 1er janvier, pas l'obligation). */
+  lastYearExceeded: { family: ThresholdGauge["family"]; scope: ThresholdGauge["scope"]; level: "DEPASSE_BASE" | "DEPASSE_MAJORE" }[];
 }
 
 /** Jauges de l'année de `today` : cumul, seuils de base et majoré, date estimée. */
@@ -419,5 +471,12 @@ export async function getThresholds(tx: Tx, today: string): Promise<ThresholdsDt
     verifiedOn: t.verifiedOn,
   }));
   const used = list.filter((t) => t.effectiveFrom <= today);
-  return { year: Number(today.slice(0, 4)), chargesVat: ctx.chargesVat, gauges: thresholdGauges(rows, used, ctx.settings, ctx.chargesVat, today), thresholds: used };
+  const year = Number(today.slice(0, 4));
+  const lastEnd = `${year - 1}-12-31`;
+  const lastYearExceeded: ThresholdsDto["lastYearExceeded"] = [];
+  if (ctx.settings.activityStart === null || ctx.settings.activityStart <= lastEnd) {
+    const last = thresholdGauges(rows, list.filter((t) => t.effectiveFrom <= lastEnd), ctx.settings, ctx.chargesVat, lastEnd);
+    for (const g of last) if (g.level === "DEPASSE_BASE" || g.level === "DEPASSE_MAJORE") lastYearExceeded.push({ family: g.family, scope: g.scope, level: g.level });
+  }
+  return { year, chargesVat: ctx.chargesVat, gauges: thresholdGauges(rows, used, ctx.settings, ctx.chargesVat, today), thresholds: used, lastYearExceeded };
 }

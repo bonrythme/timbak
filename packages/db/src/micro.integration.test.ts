@@ -28,7 +28,7 @@ const fakePdf = async (f: FrozenInvoice) => new TextEncoder().encode(`%PDF-1.7 $
 
 let tick = 1;
 /** Nouvelle confirmation des taux (ajout seulement : la plus récente fait foi). */
-async function confirm(o: SeededOrg, v: { micro?: boolean; chargesVat?: "YES" | "NO"; second?: "VENTE" | "SERVICES_BIC" | null; rhythm?: "MENSUELLE" | "TRIMESTRIELLE" | null } = {}) {
+async function confirm(o: SeededOrg, v: { micro?: boolean; chargesVat?: "YES" | "NO"; second?: "VENTE" | "SERVICES_BIC" | null; rhythm?: "MENSUELLE" | "TRIMESTRIELLE" | null; vl?: boolean; at?: string } = {}) {
   const micro = v.micro ?? true;
   await owner.db.insert(organizationTaxSettings).values({
     organizationId: o.orgId,
@@ -36,14 +36,14 @@ async function confirm(o: SeededOrg, v: { micro?: boolean; chargesVat?: "YES" | 
     isMicro: micro,
     microActivity: micro ? "SERVICES_BIC" : null,
     cfpCategory: micro ? "ARTISAN" : null,
-    vlOption: micro ? false : null,
+    vlOption: micro ? (v.vl ?? false) : null,
     activityStart: micro ? "2020-01-01" : null,
     chargesVat: v.chargesVat ?? "NO",
     confirmedRates: [],
     confirmedBy: o.adminId,
     declarationPeriod: micro ? (v.rhythm === undefined ? "TRIMESTRIELLE" : v.rhythm) : null,
     secondMicroActivity: micro ? (v.second === undefined ? "VENTE" : v.second) : null,
-    confirmedAt: new Date(Date.now() + 1000 * tick++),
+    confirmedAt: v.at ? new Date(`${v.at}T12:00:00Z`) : new Date(Date.now() + 1000 * tick++),
   });
 }
 async function microOrg(label: string, v: Parameters<typeof confirm>[1] = {}): Promise<SeededOrg> {
@@ -340,5 +340,87 @@ describe("seuils", () => {
     expect(g("TVA", "SERVICES").majoreLimitCents).toBe(4_125_000);
     expect(g("MICRO", "GLOBAL").baseLimitCents).toBe(20_310_000);
     expect(t.thresholds.every((x) => x.territory === "FR_METRO" && x.sourceUrl.startsWith("https://"))).toBe(true);
+  });
+});
+
+describe("corrections de la relecture (T2.4 étape 1)", () => {
+  it("annuler un paiement déjà remboursé est refusé : l'encaissé de la facture ne devient jamais négatif", async () => {
+    const O = await microOrg("RelPaiementRembourse", { second: null });
+    const inv = await issuedInvoice(O, [service(10_000)]);
+    const p = await pay(O, inv.id, 10_000, "2026-11-05");
+    const r = await add(O, recette({ kind: "REMBOURSEMENT", receivedOn: "2026-11-10", amountCents: 10_000, nature: "SERVICE", invoiceId: inv.id }));
+    if ("error" in r) throw new Error(r.error);
+    expect(await as(O, (tx) => cancelPayment(tx, inv.id, p, O.adminId))).toBe("REMBOURSEMENT_A_ANNULER");
+    expect((await ledger(O)).total.amountCents).toBe(0);
+    // Le remboursement annulé d'abord, le paiement peut l'être ensuite.
+    expect(await as(O, (tx) => cancelReceipt(tx, r.id, O.adminId))).toBe("OK");
+    expect(await as(O, (tx) => cancelPayment(tx, inv.id, p, O.adminId))).toBe("OK");
+  });
+
+  it("période déclarée dont le livre a changé ensuite : signalée avec l'écart", async () => {
+    const O = await microOrg("RelDeclChange", { rhythm: "MENSUELLE" });
+    await add(O, recette({ receivedOn: "2026-10-10", amountCents: 420_000 }));
+    await as(O, (tx) => recordDeclaration(tx, "2026-10-01", O.adminId, TODAY));
+    const same = await as(O, (tx) => getDeclaration(tx, "2026-10-01", TODAY));
+    if ("error" in same) throw new Error(same.error);
+    expect(same.changedSinceDeclared).toBe(false);
+    await add(O, recette({ receivedOn: "2026-10-20", amountCents: 30_000 }));
+    const d = await as(O, (tx) => getDeclaration(tx, "2026-10-01", TODAY));
+    if ("error" in d) throw new Error(d.error);
+    expect(d.changedSinceDeclared).toBe(true);
+  });
+
+  it("rythme changé : une déclaration d'un mois ne passe pas pour celle du trimestre, et couvre ce mois seulement", async () => {
+    const O = await microOrg("RelRythme", { rhythm: "MENSUELLE" });
+    await add(O, recette({ receivedOn: "2026-01-10" }));
+    await add(O, recette({ receivedOn: "2026-02-10" }));
+    await as(O, (tx) => recordDeclaration(tx, "2026-01-01", O.adminId, TODAY));
+    await confirm(O, { rhythm: "TRIMESTRIELLE" });
+    const q1 = await as(O, (tx) => getDeclaration(tx, "2026-01-01", TODAY));
+    if ("error" in q1) throw new Error(q1.error);
+    expect(q1.declared).toBeNull();
+    expect(q1.undeclared.map((p) => p.start)).toContain("2026-01-01");
+    // Trimestre déclaré, puis retour au mois : février est couvert par le trimestre.
+    const O2 = await microOrg("RelRythme2", { rhythm: "TRIMESTRIELLE" });
+    await add(O2, recette({ receivedOn: "2026-02-10" }));
+    await as(O2, (tx) => recordDeclaration(tx, "2026-01-01", O2.adminId, TODAY));
+    await confirm(O2, { rhythm: "MENSUELLE" });
+    const feb = await as(O2, (tx) => getDeclaration(tx, "2026-02-01", TODAY));
+    if ("error" in feb) throw new Error(feb.error);
+    expect(feb.undeclared.map((p) => p.start)).not.toContain("2026-02-01");
+  });
+
+  it("mois sans aucun encaissement depuis l'arrivée dans Timbak : à déclarer quand même (déclaration à zéro)", async () => {
+    const O = await microOrg("RelZero", { rhythm: "MENSUELLE" });
+    await confirm(O, { rhythm: "MENSUELLE", at: "2026-08-10" });
+    const d = await as(O, (tx) => getDeclaration(tx, null, TODAY));
+    if ("error" in d) throw new Error(d.error);
+    expect(d.undeclared.map((p) => p.start)).toEqual(["2026-08-01", "2026-09-01", "2026-10-01", "2026-11-01"]);
+  });
+
+  it("seuil de base franchi l'an dernier : signalé après le 1er janvier", async () => {
+    const O = await microOrg("RelReport", { second: null });
+    await add(O, recette({ receivedOn: "2026-06-01", amountCents: 3_800_000, nature: "SERVICE" }), "2026-06-01");
+    const t = await as(O, (tx) => getThresholds(tx, "2027-01-05"));
+    if ("error" in t) throw new Error(t.error);
+    expect(t.gauges.find((g) => g.family === "TVA")!.level).toBe("OK");
+    expect(t.lastYearExceeded).toEqual([{ family: "TVA", scope: "SERVICES", level: "DEPASSE_BASE" }]);
+    const none = await as(O, (tx) => getThresholds(tx, "2026-12-13"));
+    if ("error" in none) throw new Error(none.error);
+    expect(none.lastYearExceeded).toEqual([]);
+  });
+
+  it("une période passée se calcule avec les réglages en vigueur à sa fin, pas ceux d'aujourd'hui", async () => {
+    // Aujourd'hui : impôt payé avec les cotisations ; au 30/09 : non (confirmation du 01/06).
+    const O = await microOrg("RelReglagesDate", { rhythm: "TRIMESTRIELLE", second: null, vl: true });
+    await confirm(O, { rhythm: "TRIMESTRIELLE", second: null, vl: false, at: "2026-06-01" });
+    await add(O, recette({ receivedOn: "2026-08-10", amountCents: 100_000, nature: "SERVICE" }));
+    await add(O, recette({ receivedOn: "2026-12-10", amountCents: 100_000, nature: "SERVICE" }));
+    const q3 = await as(O, (tx) => getDeclaration(tx, "2026-07-01", TODAY));
+    if ("error" in q3 || "error" in q3.figures) throw new Error("déclaration");
+    expect(q3.figures.contributions.map((c) => c.kind)).not.toContain("VL_MICRO");
+    const q4 = await as(O, (tx) => getDeclaration(tx, "2026-10-01", TODAY));
+    if ("error" in q4 || "error" in q4.figures) throw new Error("déclaration");
+    expect(q4.figures.contributions.map((c) => c.kind)).toContain("VL_MICRO");
   });
 });

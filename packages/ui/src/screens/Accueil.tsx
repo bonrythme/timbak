@@ -32,6 +32,15 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
         <SecondaryButton onClick={props.onConfirmTaxes}>Passer à « je facture la TVA »</SecondaryButton>
       </Card>,
     );
+  // Seuil de TVA dépassé l'an dernier : le cumul repart de zéro au 1er janvier, pas l'obligation de facturer la TVA.
+  if (m?.thresholds && !m.thresholds.chargesVat && m.thresholds.lastYearExceeded.some((g) => g.family === "TVA"))
+    cards.push(
+      <Card key="tva-an-dernier" className="border-status-pending/40">
+        <p className="text-base font-semibold text-status-pending">Seuil de TVA dépassé l'an dernier</p>
+        <p className="text-base text-text-body">Vous facturez la TVA depuis le 1er janvier.</p>
+        <SecondaryButton onClick={props.onConfirmTaxes}>Passer à « je facture la TVA »</SecondaryButton>
+      </Card>,
+    );
   if (props.actionsToApprove > 0)
     cards.push(
       <Card key="actions" className="border-status-pending/40">

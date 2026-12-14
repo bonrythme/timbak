@@ -37,6 +37,12 @@ export function MesSeuils(props: { api: ApiClient; mixed: boolean; sellsGoods: b
       <MicroNav current="seuils" onTab={props.onTab} />
       {error && <Message tone="warning">{error}</Message>}
       {t && <p className="text-base text-text-body">Ce que vous avez encaissé en {t.year}, comparé aux limites de l'année.</p>}
+      {t && !t.chargesVat && t.lastYearExceeded.some((g) => g.family === "TVA") && (
+        <Message tone="pending">En {t.year - 1}, vous avez dépassé le seuil de TVA : vous facturez la TVA depuis le 1er janvier {t.year}.</Message>
+      )}
+      {t && t.lastYearExceeded.some((g) => g.family === "MICRO") && (
+        <Message tone="pending">En {t.year - 1}, vous avez dépassé le plafond de la micro-entreprise. S'il l'est encore en {t.year}, vous en sortirez au 1er janvier {t.year + 1}.</Message>
+      )}
       <ul className="flex flex-col gap-3" aria-label="Jauges">
         {(t?.gauges ?? []).map((g) => {
           const tone = TONE[g.level];

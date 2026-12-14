@@ -298,6 +298,7 @@ const INVOICE_MESSAGES: Record<string, string> = {
   ARTICLE_INTROUVABLE: "Un article de cette facture n'existe plus dans votre catalogue.",
   PAIEMENT_INTROUVABLE: "Ce paiement est introuvable.",
   PAIEMENT_DEJA_ANNULE: "Ce paiement est déjà annulé.",
+  REMBOURSEMENT_A_ANNULER: "Ce paiement a été remboursé au client : annulez d'abord le remboursement dans « Mes recettes ».",
   STOCK_HORS_BORNES: "Quantité trop grande pour votre stock : rien n'a été émis.",
   CLIENT_INCOMPLET: "Complétez d'abord la fiche du client (adresse, particulier ou professionnel).",
   TVA_NUMERO_MANQUANT: "Ajoutez d'abord votre numéro de TVA dans les réglages des factures.",
