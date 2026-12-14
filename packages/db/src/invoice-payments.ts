@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { PaymentRequest } from "@timbak/shared";
 import { liveMatchOfPayment } from "./bank-links.js";
+import { cancelPaymentReport, queuePaymentReport } from "./einvoice-outgoing.js";
 import { lockInvoice } from "./invoices.js";
 import { netCashed } from "./micro.js";
 import type { Tx } from "./org-context.js";
@@ -26,6 +27,8 @@ export async function recordPayment(tx: Tx, invoiceId: string, req: PaymentReque
     .values({ organizationId: ORG, invoiceId, paidOn: req.paidOn, method: req.method, amountCents: req.amountCents, createdBy: userId })
     .returning({ id: invoicePayments.id });
   await tx.insert(auditLogs).values({ organizationId: ORG, userId: USER, action: "INVOICE_PAYMENT_RECORDED", entityType: "INVOICE_PAYMENT", entityId: p!.id });
+  // T2.4 étape 3b (ADR-033) : « Encaissée » envoyé à la lecture suivante si la facture est déposée et que la règle le demande.
+  await queuePaymentReport(tx, p!.id);
   return { id: p!.id };
 }
 
@@ -50,6 +53,8 @@ export async function cancelPayment(tx: Tx, invoiceId: string, paymentId: string
     .values({ organizationId: ORG, invoiceId, paidOn: p.paidOn, method: p.method, amountCents: p.amountCents, cancelsPaymentId: paymentId, note: "Paiement annulé", createdBy: userId })
     .returning({ id: invoicePayments.id });
   await tx.insert(auditLogs).values({ organizationId: ORG, userId: USER, action: "INVOICE_PAYMENT_CANCELLED", entityType: "INVOICE_PAYMENT", entityId: paymentId });
+  // Étape 3b : « Encaissée » pas encore parti → annulé ; déjà parti → reste (annulation déjà au journal).
+  await cancelPaymentReport(tx, paymentId, new Date());
   void c;
   return "OK";
 }
