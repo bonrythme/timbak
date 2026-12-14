@@ -183,6 +183,10 @@ export {
 export {
   advanceOutCursor,
   cancelPaymentReport,
+  cancelQueuedOutgoing,
+  fullyCancelled,
+  outgoingInvoiceId,
+  PAYMENT_REPORT_DELAY_MINUTES,
   claimOutgoing,
   claimPaymentReport,
   dueOutgoing,

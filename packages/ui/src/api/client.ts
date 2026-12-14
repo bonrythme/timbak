@@ -356,6 +356,7 @@ const INVOICE_MESSAGES: Record<string, string> = {
   NON_BRANCHEE: "Activez d'abord la réception et l'envoi par la plateforme officielle (« Factures reçues »).",
   CLIENT_HORS_ANNUAIRE: "Ce client ne reçoit pas encore par la plateforme : envoyez-la par email.",
   DEJA_DEPOSEE: "Cette facture est déjà partie par la plateforme.",
+  FACTURE_ANNULEE: "Cette facture est annulée par un avoir : elle ne part pas par la plateforme.",
   EN_COURS: "Un envoi par la plateforme est déjà en cours pour cette facture.",
 };
 

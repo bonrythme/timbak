@@ -27,6 +27,16 @@ async function issued(t: OutT) {
 }
 const state = async (id: string) => (await owner.db.execute<{ state: string; failure: string | null }>(sql`select state, failure from einvoice_outgoing where id = ${id}`))[0]!;
 const outEvents = (invoiceId: string) => owner.db.execute<{ status_code: string; reason_code: string | null; note: string | null }>(sql`select status_code, reason_code, note from einvoice_outgoing_events where invoice_id = ${invoiceId} order by occurred_at, platform_event_id`);
+/** Paiements notés il y a plus de 10 minutes (délai minimum avant « Encaissée », décision de Nicolas du 14/12). */
+async function setPaymentAge(invoiceId: string, minutes: number) {
+  await owner.db.execute(sql`alter table invoice_payments disable trigger invoice_payments_no_change`);
+  try {
+    await owner.db.execute(sql`update invoice_payments set created_at = now() - make_interval(mins => ${minutes}) where invoice_id = ${invoiceId}`);
+  } finally {
+    await owner.db.execute(sql`alter table invoice_payments enable always trigger invoice_payments_no_change`);
+  }
+}
+const age = (invoiceId: string) => setPaymentAge(invoiceId, 11);
 const eventCursor = async (orgId: string) => (await owner.db.execute<{ c: string | null }>(sql`select event_cursor as c from einvoice_connections where organization_id = ${orgId}`))[0]!.c;
 
 describe("lecture planifiée : nos factures", () => {
@@ -95,6 +105,7 @@ describe("lecture planifiée : nos factures", () => {
     const second = (await req(t, "GET", `/invoices/${s.invoiceId}`, s.token)).json().payments.find((x: { amountCents: number }) => x.amountCents === 1_000).id as string;
     expect((await req(t, "POST", `/invoices/${s.invoiceId}/payments/${second}/cancel`, s.token)).statusCode).toBe(200);
     expect((await req(t, "GET", `/invoices/${s.invoiceId}`, s.token)).json().einvoice.paymentReported).toBe(false);
+    await age(s.invoiceId);
     await syncOrg(s.deps, s.orgId);
     await syncOrg(s.deps, s.orgId);
     expect((await req(t, "GET", `/invoices/${s.invoiceId}`, s.token)).json().einvoice.paymentReported).toBe(true);
@@ -115,6 +126,7 @@ describe("« Encaissée » : pannes et rattachement", () => {
     const s = await issued(t);
     await runOutgoing(s.deps, s.orgId, s.outgoingId);
     await req(t, "POST", `/invoices/${s.invoiceId}/payments`, s.token, { paidOn: "2026-12-14", method: "VIREMENT", amountCents: 4_000 });
+    await age(s.invoiceId);
     t.platform.failNext("reportPayment", "INDISPONIBLE");
     await syncOrg(s.deps, s.orgId);
     expect(t.platform.payments).toEqual([]);
@@ -134,6 +146,7 @@ describe("« Encaissée » : pannes et rattachement", () => {
     const real = t.platform.reportPayment.bind(t.platform);
     let n = 0;
     t.platform.reportPayment = async (tk, pid, p) => (++n === 2 ? { error: "INCERTAIN" as const } : real(tk, pid, p));
+    await age(s.invoiceId);
     await syncOrg(s.deps, s.orgId);
     await syncOrg(s.deps, s.orgId);
     const rep = await owner.db.execute<{ amount_cents: string; state: string }>(sql`select amount_cents, state from einvoice_payment_reports where invoice_id = ${s.invoiceId} order by created_at`);
@@ -192,5 +205,18 @@ describe("ce que l'écran lit (fiche et liste des factures)", () => {
     const d = await draftInvoice(t, a.token, a.clientId);
     await req(t, "POST", `/invoices/${d.id}/issue`, a.token, seenOf(d));
     expect((await req(t, "GET", `/invoices/${d.id}`, a.token)).json().einvoice).toBeNull();
+  });
+
+  it("« Encaissée » : jamais avant 10 minutes après la saisie du paiement (fenêtre d'annulation garantie)", async () => {
+    const t = outgoingServer(app.db);
+    const s = await issued(t);
+    await runOutgoing(s.deps, s.orgId, s.outgoingId);
+    await req(t, "POST", `/invoices/${s.invoiceId}/payments`, s.token, { paidOn: "2026-12-14", method: "VIREMENT", amountCents: 4_000 });
+    await setPaymentAge(s.invoiceId, 9);
+    await syncOrg(s.deps, s.orgId);
+    expect(t.platform.payments).toEqual([]);
+    await setPaymentAge(s.invoiceId, 11);
+    await syncOrg(s.deps, s.orgId);
+    expect(t.platform.payments).toHaveLength(1);
   });
 });

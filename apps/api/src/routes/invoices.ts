@@ -45,6 +45,7 @@ import {
   quoteEmailRequestSchema,
   quoteEmailResponseSchema,
   explainValidation,
+  outgoingLabel,
   type FrozenInvoice,
 } from "@timbak/shared";
 import { eq } from "drizzle-orm";
@@ -129,6 +130,8 @@ export function invoiceRoutes(app: FastifyInstance, deps: InvoiceDeps): void {
     if (!ein?.platform) return null;
     const orig = (await outgoingForInvoices(tx, [originalId])).get(originalId);
     if (orig?.state !== "DEPOSEE") return null;
+    // Facture rejetée par la plateforme (même après dépôt) : jamais arrivée chez le client, son avoir reste interne (14/12).
+    if (outgoingLabel(orig.state, orig.codes) === "REJETEE") return null;
     const q = await queueOutgoing(tx, avoirId, userId, deps.now());
     return "error" in q ? null : q.id;
   };

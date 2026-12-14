@@ -76,6 +76,15 @@ async function deposit(o: SeededOrg, inv: string): Promise<{ outId: string; pid:
   }, "SYSTEM");
   return { outId: q.id, pid };
 }
+/** Paiement noté il y a `minutes` minutes (délai minimum avant « Encaissée », 14/12). */
+async function agePayment(paymentId: string, minutes: number) {
+  await owner.db.execute(sql`alter table invoice_payments disable trigger invoice_payments_no_change`);
+  try {
+    await owner.db.execute(sql`update invoice_payments set created_at = now() - make_interval(mins => ${minutes}) where id = ${paymentId}`);
+  } finally {
+    await owner.db.execute(sql`alter table invoice_payments enable always trigger invoice_payments_no_change`);
+  }
+}
 const reportsOf = (o: SeededOrg, inv: string) =>
   as(o, async (tx) => tx.execute<{ payment_id: string; state: string; amount_cents: string }>(sql`select payment_id, state, amount_cents from einvoice_payment_reports where invoice_id = ${inv} order by created_at`));
 
@@ -179,8 +188,11 @@ describe("« Encaissée »", () => {
     expect(await as(A, (tx) => duePaymentReports(tx, 50), "SYSTEM")).not.toContain(cancelled);
 
     const p2 = await pay(A, inv, 2000);
-    const due = await as(A, (tx) => duePaymentReports(tx, 50), "SYSTEM");
     const mine = (await as(A, async (tx) => tx.execute<{ id: string }>(sql`select id from einvoice_payment_reports where payment_id = ${p2}`)))[0]!.id;
+    // Moins de 10 minutes après la saisie : pas encore dû ; au-delà : dû.
+    expect(await as(A, (tx) => duePaymentReports(tx, 50), "SYSTEM")).not.toContain(mine);
+    await agePayment(p2, 11);
+    const due = await as(A, (tx) => duePaymentReports(tx, 50), "SYSTEM");
     expect(due).toContain(mine);
     const claimed = await as(A, (tx) => claimPaymentReport(tx, mine, NOW), "SYSTEM");
     expect(claimed).toMatchObject({ id: mine, amountCents: 2000, paidOn: "2026-12-13", platformInvoiceId: expect.any(Number) });

@@ -1,4 +1,4 @@
-import { claimOutgoing, getConnection, getFrozenInvoice, getInvoicePdf, keepOutgoingFile, settleOutgoing, withOrgContext } from "@timbak/db";
+import { cancelQueuedOutgoing, claimOutgoing, fullyCancelled, getConnection, getFrozenInvoice, getInvoicePdf, keepOutgoingFile, outgoingInvoiceId, settleOutgoing, withOrgContext } from "@timbak/db";
 import type { PlatformError } from "../providers/einvoice.js";
 import { enInvoiceOf, type OutgoingDeps } from "./outgoing-input.js";
 import { freshTokens, markUnauthorized, withOrgSyncLock } from "./tokens.js";
@@ -10,7 +10,7 @@ import { freshTokens, markUnauthorized, withOrgSyncLock } from "./tokens.js";
  * Sérialisé avec la lecture et le renouvellement du jeton (`withOrgSyncLock`). Journaux : identifiants seulement.
  */
 
-export type OutgoingJobResult = { retryAt: Date } | "DEPOSEE" | "PAS_ENVOYEE" | "INCERTAIN" | "SKIPPED";
+export type OutgoingJobResult = { retryAt: Date } | "DEPOSEE" | "PAS_ENVOYEE" | "INCERTAIN" | "SKIPPED" | "ANNULE";
 const BUSY_RETRY_MS = 5_000;
 
 export const FAILURES = {
@@ -30,6 +30,14 @@ export async function runOutgoing(deps: OutgoingDeps, orgId: string, outgoingId:
 /** Dépôt, verrou de l'entreprise déjà tenu (tâche dédiée ou lecture planifiée). */
 export async function depositLocked(deps: OutgoingDeps, orgId: string, outgoingId: string): Promise<Exclude<OutgoingJobResult, { retryAt: Date }>> {
   const sys = { orgId, role: "SYSTEM" as const };
+  // Contrôles avant de réclamer (décisions du 14/12) : branchement « à reconnecter » → le dépôt attend la reconnexion
+  // (la lecture planifiée le relance) ; facture entièrement annulée par avoir entre-temps → dépôt annulé, aucun appel.
+  const pre = await withOrgContext(deps.db, sys, async (tx) => {
+    const invoiceId = await outgoingInvoiceId(tx, outgoingId);
+    return { conn: await getConnection(tx), cancelled: invoiceId ? await fullyCancelled(tx, invoiceId) : false };
+  });
+  if (pre.conn?.state === "A_RECONNECTER") return "SKIPPED";
+  if (pre.cancelled) return (await withOrgContext(deps.db, sys, (tx) => cancelQueuedOutgoing(tx, outgoingId, deps.now()))) ? "ANNULE" : "SKIPPED";
   const claimed = await withOrgContext(deps.db, sys, (tx) => claimOutgoing(tx, outgoingId, deps.now()));
   if (!claimed) return "SKIPPED";
   const fail = async (reason: string) => {

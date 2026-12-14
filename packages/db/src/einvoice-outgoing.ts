@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { paymentReportDue, type FrozenInvoice, type InvoiceKind, type LineNature } from "@timbak/shared";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { fullyCreditedIds } from "./invoice-deposits.js";
 import type { Tx } from "./org-context.js";
 import { auditLogs, einvoiceConnections, einvoiceInvoiceData, einvoiceOutgoing, einvoiceOutgoingEvents, einvoiceOutgoingFiles, einvoicePaymentReports, invoiceLines, invoicePayments, invoices } from "./schema/index.js";
 
@@ -31,10 +32,12 @@ export async function getFrozenInvoice(tx: Tx, invoiceId: string): Promise<Froze
 }
 
 /** Nouvel essai de dépôt d'une facture émise (ou d'un avoir). La facture est verrouillée. */
-export async function queueOutgoing(tx: Tx, invoiceId: string, userId: string, executeAt: Date): Promise<{ id: string } | { error: "INTROUVABLE" | "DEJA_DEPOSEE" | "EN_COURS" }> {
+export async function queueOutgoing(tx: Tx, invoiceId: string, userId: string, executeAt: Date): Promise<{ id: string } | { error: "INTROUVABLE" | "DEJA_DEPOSEE" | "EN_COURS" | "FACTURE_ANNULEE" }> {
   if (!UUID.test(invoiceId)) return { error: "INTROUVABLE" };
-  const [inv] = await tx.select({ status: invoices.status }).from(invoices).where(eq(invoices.id, invoiceId)).for("update");
+  const [inv] = await tx.select({ status: invoices.status, kind: invoices.kind }).from(invoices).where(eq(invoices.id, invoiceId)).for("update");
   if (!inv || inv.status === "BROUILLON") return { error: "INTROUVABLE" };
+  // Décision du 14/12 : une facture entièrement annulée par avoir n'est jamais déposée chez le client.
+  if (await fullyCancelled(tx, invoiceId, inv.kind)) return { error: "FACTURE_ANNULEE" };
   const live = await tx
     .select({ state: einvoiceOutgoing.state })
     .from(einvoiceOutgoing)
@@ -46,6 +49,27 @@ export async function queueOutgoing(tx: Tx, invoiceId: string, userId: string, e
     .values({ organizationId: ORG, invoiceId, state: "EN_ATTENTE", executeAt, requestedBy: userId, requestedAt: new Date() })
     .returning({ id: einvoiceOutgoing.id });
   return { id: row!.id };
+}
+
+/** Facture (pas un avoir) dont toutes les quantités sont reprises par des avoirs émis. */
+export async function fullyCancelled(tx: Tx, invoiceId: string, kind?: string): Promise<boolean> {
+  const k = kind ?? (await tx.select({ kind: invoices.kind }).from(invoices).where(eq(invoices.id, invoiceId)))[0]?.kind;
+  if (!k || k === "AVOIR") return false;
+  return (await fullyCreditedIds(tx, [invoiceId])).has(invoiceId);
+}
+
+/** Dépôt encore en attente dont la facture a été annulée entre-temps : `EN_ATTENTE → ANNULE`, aucun appel. */
+export async function cancelQueuedOutgoing(tx: Tx, id: string, now: Date): Promise<boolean> {
+  if (!UUID.test(id)) return false;
+  const r = await tx.update(einvoiceOutgoing).set({ state: "ANNULE", settledAt: now }).where(and(eq(einvoiceOutgoing.id, id), eq(einvoiceOutgoing.state, "EN_ATTENTE"))).returning({ id: einvoiceOutgoing.id });
+  return r.length > 0;
+}
+
+/** Facture d'un dépôt (pour les contrôles faits avant de le réclamer). */
+export async function outgoingInvoiceId(tx: Tx, id: string): Promise<string | null> {
+  if (!UUID.test(id)) return null;
+  const [r] = await tx.select({ invoiceId: einvoiceOutgoing.invoiceId }).from(einvoiceOutgoing).where(eq(einvoiceOutgoing.id, id));
+  return r?.invoiceId ?? null;
 }
 
 export interface ClaimedOutgoing {
@@ -305,9 +329,21 @@ export async function cancelPaymentReport(tx: Tx, paymentId: string, now: Date):
   return "ANNULE";
 }
 
-/** « Encaissée » en attente (envoyés à la lecture suivante). */
+/** Délai minimum entre la saisie d'un paiement et son « Encaissée » (décision de Nicolas du 14/12). */
+export const PAYMENT_REPORT_DELAY_MINUTES = 10;
+
+/**
+ * « Encaissée » en attente, envoyés à la lecture suivante, mais jamais moins de 10 minutes après la saisie du paiement
+ * (horloge de la base) : un paiement noté par erreur peut toujours être annulé avant l'envoi irréversible.
+ */
 export async function duePaymentReports(tx: Tx, limit: number): Promise<string[]> {
-  const rows = await tx.select({ id: einvoicePaymentReports.id }).from(einvoicePaymentReports).where(eq(einvoicePaymentReports.state, "EN_ATTENTE")).orderBy(asc(einvoicePaymentReports.createdAt)).limit(limit);
+  const rows = await tx
+    .select({ id: einvoicePaymentReports.id })
+    .from(einvoicePaymentReports)
+    .innerJoin(invoicePayments, eq(invoicePayments.id, einvoicePaymentReports.paymentId))
+    .where(and(eq(einvoicePaymentReports.state, "EN_ATTENTE"), sql`${invoicePayments.createdAt} <= now() - make_interval(mins => ${PAYMENT_REPORT_DELAY_MINUTES})`))
+    .orderBy(asc(einvoicePaymentReports.createdAt))
+    .limit(limit);
   return rows.map((r) => r.id);
 }
 
