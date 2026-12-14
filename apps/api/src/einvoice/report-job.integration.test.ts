@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createFakeEInvoicePlatform } from "../providers/einvoice.js";
 import { KEY, outgoingServer, readyOrg, req, type OutT } from "./outgoing-test-support.js";
 import { runReports, type ReportsDeps } from "./report-job.js";
+import { withOrgSyncLock } from "./tokens.js";
 
 /*
  * T2.4 étape 3c (ADR-034) — tâche de nuit des déclarations : régime de TVA, incertains tranchés avant tout envoi,
@@ -174,8 +175,37 @@ describe("tâche de nuit des déclarations", () => {
     await sell(s, DAY, 7_000);
     s.t.clock.now = NIGHT;
     const [a, b] = await Promise.all([runReports(s.deps, s.orgId), runReports(s.deps, s.orgId)]);
-    expect([a, b]).toContainEqual({ skipped: "OCCUPE" });
+    expect([a, b]).toContainEqual({ retryAt: new Date(NIGHT.getTime() + 5_000) });
     expect(s.t.platform.b2cTransactions).toHaveLength(1);
+  });
+
+  it("beaucoup de jours : envois de 150 totaux au plus ; après un envoi incertain, plus rien de la même sorte cette nuit (revue I5)", async () => {
+    const s = await setup();
+    // 160 jours de recettes sans facture (prestations) : 160 totaux de ventes et 160 d'encaissements.
+    await owner.db.execute(sql`insert into receipt_entries (organization_id, kind, received_on, amount_cents, method, nature, created_by)
+      select ${s.orgId}, 'RECETTE', d::date, 1000, 'ESPECES', 'SERVICE', ${s.userId} from generate_series('2027-09-01'::date, '2028-02-07'::date, interval '1 day') d`);
+    s.t.platform.failNext("postB2cTransactions", "INCERTAIN");
+    await night(s, new Date("2028-02-08T00:30:00Z"));
+    const rs = await owner.db.execute<{ kind: string; state: string; n: number }>(
+      sql`select kind::text, state::text, jsonb_array_length(payload)::int as n from einvoice_reports where organization_id = ${s.orgId} order by kind, created_at`,
+    );
+    expect(rs.filter((r) => r.kind === "TRANSACTIONS").map((r) => r.n).sort((a, b) => a - b)).toEqual([10, 150]);
+    expect(rs.every((r) => r.n <= 150)).toBe(true);
+    expect(s.t.platform.calls.postB2cTransactions).toBe(1);
+    expect(rs.filter((r) => r.kind === "TRANSACTIONS").map((r) => r.state).sort()).toEqual(["EN_ATTENTE", "INCERTAIN"]);
+  });
+
+  it("lecture en cours pour l'entreprise : la nuit est repoussée de 5 s, pas perdue (revue C1)", async () => {
+    const s = await setup();
+    await sell(s, DAY, 7_000);
+    s.t.clock.now = NIGHT;
+    let r: unknown;
+    await withOrgSyncLock(app.db, s.orgId, async () => {
+      r = await runReports(s.deps, s.orgId);
+    });
+    expect(r).toEqual({ retryAt: new Date(NIGHT.getTime() + 5_000) });
+    expect(s.t.platform.b2cTransactions).toHaveLength(0);
+    expect(await night(s)).toMatchObject({ sent: 1 });
   });
 
   it("transmission refusée par l'administration : alerte une seule fois, rien n'est renvoyé", async () => {

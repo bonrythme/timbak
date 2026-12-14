@@ -91,6 +91,23 @@ describe("répartition par nature", () => {
     expect(p.reduce((s, x) => s + x.vatCents, 0)).toBe(2_001);
     expect(p.find((x) => x.category === "TPS1")!.vatCents).toBe(1_334);
   });
+  it("ligne offerte à son propre taux (totaux à 0) : taux ignoré, rien ne lève (revue C2)", () => {
+    const p = splitByNature(
+      [
+        { vatBp: 2000, htCents: 10_000, vatCents: 2_000 },
+        { vatBp: 1000, htCents: 0, vatCents: 0 },
+      ],
+      [
+        { vatBp: 2000, nature: "SERVICE", htCents: 10_000 },
+        { vatBp: 1000, nature: "BIEN", htCents: 0 },
+      ],
+    );
+    expect(p).toEqual([{ category: "TPS1", vatBp: 2000, htCents: 10_000, vatCents: 2_000 }]);
+  });
+  it("taux sans ligne positive mais totaux non nuls : réparti sur la valeur des lignes du taux (revue C2)", () => {
+    const p = splitByNature([{ vatBp: 1000, htCents: -500, vatCents: -50 }], [{ vatBp: 1000, nature: "BIEN", htCents: -500 }]);
+    expect(p).toEqual([{ category: "TLB1", vatBp: 1000, htCents: -500, vatCents: -50 }]);
+  });
   it("solde après acomptes : lignes ramenées aux totaux nets du taux", () => {
     const p = splitByNature([{ vatBp: 1000, htCents: 30_000, vatCents: 3_000 }], [{ vatBp: 1000, nature: "SERVICE", htCents: 50_000 }]);
     expect(p).toEqual([{ category: "TPS1", vatBp: 1000, htCents: 30_000, vatCents: 3_000 }]);

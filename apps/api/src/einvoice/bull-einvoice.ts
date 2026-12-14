@@ -167,6 +167,11 @@ export async function startEinvoiceWorker(deps: EinvoiceWorkerDeps): Promise<{ c
       }
       if (data.kind === "declarer") {
         const r = await runReports({ db: deps.db, platform: deps.platform, tokenKey: deps.tokenKey, now, log }, data.orgId);
+        if ("retryAt" in r) {
+          // Lecture en cours pour cette entreprise : repoussée, jamais abandonnée (revue C1).
+          await job.moveToDelayed(r.retryAt.getTime(), token);
+          throw new DelayedError();
+        }
         log("declarations", { orgId: data.orgId, result: "error" in r ? r.error : "skipped" in r ? r.skipped : `envoyes:${r.sent},refuses:${r.refused}` });
         return;
       }

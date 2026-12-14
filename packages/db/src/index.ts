@@ -233,6 +233,7 @@ export {
   type ReportingSetup,
   type ReportsOverview,
   type ReportsState,
+  type ReportsBlocker,
   type ReportKind,
   type DeclarationOutcome,
   type ReportSource,

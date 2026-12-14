@@ -32,6 +32,7 @@ async function vatSetup(page: Page, request: APIRequestContext) {
 /** État « à jour » simulé côté écran : l'horloge réelle est avant le 1er septembre 2027 (rien ne part encore). */
 const upToDate = {
   state: "A_JOUR",
+  blockedBy: null,
   startsOn: "2027-09-01",
   periods: [
     { start: "2027-11-01", end: "2027-12-31", salesCents: 124_000, paymentsCents: 86_000, status: "EN_COURS", sendWindow: { from: "2028-01-25", to: "2028-01-31" }, transmittedOn: null },

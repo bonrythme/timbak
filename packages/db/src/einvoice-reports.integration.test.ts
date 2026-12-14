@@ -30,7 +30,7 @@ async function connect(o: SeededOrg, activatedAt = "2027-01-01T08:00:00Z") {
 }
 
 /** Facture (ou avoir) émise, faite comme le serveur : lignes, totaux par taux, copie figée du client. */
-async function issue(o: SeededOrg, p: { day: string; client?: Client; lines: Line[]; kind?: "FACTURE" | "AVOIR" | "ACOMPTE"; credited?: string; debits?: boolean }): Promise<string> {
+async function issue(o: SeededOrg, p: { day: string; client?: Client; lines: Line[]; kind?: "FACTURE" | "AVOIR" | "ACOMPTE"; credited?: string; debits?: boolean; orphanRate?: { vatBp: number; base: number; vat: number } }): Promise<string> {
   const c = p.client ?? PART;
   const kind = p.kind ?? "FACTURE";
   return as(o, async (tx) => {
@@ -55,6 +55,10 @@ async function issue(o: SeededOrg, p: { day: string; client?: Client; lines: Lin
       ht += base;
       vat += v;
       await tx.execute(sql`insert into invoice_vat_totals (organization_id, invoice_id, vat_bp, base_cents, vat_cents) values (${o.orgId}, ${id}, ${bp}, ${base}, ${v})`);
+    }
+    if (p.orphanRate) {
+      const r = p.orphanRate;
+      await tx.execute(sql`insert into invoice_vat_totals (organization_id, invoice_id, vat_bp, base_cents, vat_cents) values (${o.orgId}, ${id}, ${r.vatBp}, ${r.base}, ${r.vat})`);
     }
     const series = kind === "AVOIR" ? "A" : "F";
     const n = (
@@ -89,6 +93,15 @@ const attachAll = (o: SeededOrg, p: PendingReportItems) =>
     const P = [{ x: 1 }];
     if (p.transactions.length) await createReport(tx, "TRANSACTIONS", P, [], p.transactions.map(({ source, sourceId, day }) => ({ source, sourceId, day })));
     if (p.payments.length) await createReport(tx, "PAIEMENTS", P, [], p.payments.map(({ source, sourceId, day }) => ({ source, sourceId, day })));
+  });
+/** Les envois en attente partent (comme une nuit réussie). */
+const sendAll = (o: SeededOrg) =>
+  as(o, async (tx) => {
+    const rs = await tx.execute<{ id: string }>(sql`select id from einvoice_reports where state = 'EN_ATTENTE'`);
+    for (const r of rs) {
+      await claimReport(tx, r.id, new Date());
+      await settleReport(tx, r.id, { state: "ENVOYE", ids: [1] }, new Date());
+    }
   });
 const ids = (xs: { sourceId: string }[]) => xs.map((x) => x.sourceId).sort();
 
@@ -148,10 +161,29 @@ describe("éléments à déclarer", () => {
     p = await pending(A);
     expect(ids(p.payments)).toContain(sent);
     await attachAll(A, p);
+    await sendAll(A);
     const late = await cancelPay(A, sent, "2027-09-12T10:00:00Z");
     p = await pending(A);
     expect(p.payments).toEqual([{ source: "ANNULATION_PAIEMENT", sourceId: late, day: "2027-09-12", parts: [{ day: "2027-09-12", vatBp: 2000, amountCents: -6_000 }] }]);
     await attachAll(A, p);
+  });
+
+  it("annulation d'un paiement dont l'envoi a été refusé : retenue tant que l'original n'est pas parti (revue I4)", async () => {
+    const o = await seedQuoteReadyOrg(owner, "RepI4");
+    await connect(o);
+    const inv = await issue(o, { day: "2027-09-05", lines: [{ nature: "SERVICE", vatBp: 2000, ht: 10_000 }] });
+    const paid = await pay(o, inv, "2027-09-06", 12_000);
+    await attachAll(o, { ...(await pending(o)), transactions: [] });
+    const rid = (await as(o, (tx) => tx.execute<{ id: string }>(sql`select report_id as id from einvoice_report_items where source_id = ${paid}`)))[0]!.id;
+    await as(o, (tx) => claimReport(tx, rid, new Date()));
+    await as(o, (tx) => settleReport(tx, rid, { state: "REFUSE", failure: "x" }, new Date()));
+    const cancel = await cancelPay(o, paid, "2027-09-08T10:00:00Z");
+    expect(ids((await pending(o)).payments)).not.toContain(cancel);
+    await as(o, (tx) => retryReport(tx, rid, o.adminId));
+    await as(o, (tx) => claimReport(tx, rid, new Date()));
+    expect(ids((await pending(o)).payments)).not.toContain(cancel);
+    await as(o, (tx) => settleReport(tx, rid, { state: "ENVOYE", ids: [1] }, new Date()));
+    expect(ids((await pending(o)).payments)).toContain(cancel);
   });
 
   it("avoir : négatif le jour de son émission ; option sur les débits : aucun encaissement ; biens seuls : aucun encaissement", async () => {
@@ -185,6 +217,18 @@ describe("éléments à déclarer", () => {
     await as(A, (tx) => tx.execute(sql`update clients set postal_code = '75012' where id = (select client_id from invoices where id = ${noCp})`));
     expect(ids((await pending(A)).transactions)).toEqual([noCp, noType, snapPart].sort());
     await attachAll(A, await pending(A));
+  });
+
+  it("ligne offerte à un autre taux : la facture est déclarée ; totaux sans ligne : « à regarder », jamais perdue (revue C2)", async () => {
+    const o = await seedQuoteReadyOrg(owner, "RepC2");
+    await connect(o);
+    const free = await issue(o, { day: "2027-09-05", lines: [{ nature: "SERVICE", vatBp: 2000, ht: 10_000 }, { nature: "BIEN", vatBp: 550, ht: 0 }] });
+    // Cas impossible par le serveur : un taux sans aucune ligne.
+    const odd = await issue(o, { day: "2027-09-06", lines: [{ nature: "SERVICE", vatBp: 2000, ht: 5_000 }], orphanRate: { vatBp: 1000, base: 100, vat: 10 } });
+    const p = await pending(o);
+    expect(ids(p.transactions)).toEqual([free]);
+    expect(p.transactions[0]!.parts).toEqual([{ day: "2027-09-05", category: "TPS1", vatBp: 2000, htCents: 10_000, vatCents: 2_000 }]);
+    expect(p.toReview).toEqual([expect.objectContaining({ invoiceId: odd, reason: "MONTANTS_A_VERIFIER" })]);
   });
 
   it("isolation : B ne voit rien de A ; sans branchement, rien", async () => {

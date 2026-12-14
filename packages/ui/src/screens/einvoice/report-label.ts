@@ -19,7 +19,8 @@ export function longDate(iso: string): string {
   return `${d === 1 ? "1er" : d} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
 }
 
-const adminRefused = (o: ReportsOverviewDto) => o.periods.some((p) => p.status === "REFUSEE_ADMINISTRATION");
+/** Envoi refusé par la plateforme : une phrase simple ; sa réponse brute reste dans Timbak (revue I7). */
+export const REFUSED_REPORT_TEXT = "La plateforme n'a pas accepté cet envoi. Réessayez ; si cela recommence, nous regardons.";
 
 export function reportsHeadline(o: ReportsOverviewDto): { text: string; tone: ReportTone } {
   switch (o.state) {
@@ -34,7 +35,9 @@ export function reportsHeadline(o: ReportsOverviewDto): { text: string; tone: Re
     case "NON_BRANCHE":
       return { text: "Activez les factures électroniques : vos déclarations partiront ensuite toutes seules.", tone: "pending" };
     case "BLOQUE":
-      return adminRefused(o) ? { text: "Une déclaration a été refusée par l'administration : nous nous en occupons", tone: "blocked" } : { text: "Une déclaration n'est pas partie", tone: "blocked" };
+      if (o.blockedBy === "REFUS_ADMINISTRATION") return { text: "Une déclaration a été refusée par l'administration : nous nous en occupons", tone: "blocked" };
+      if (o.blockedBy === "EN_RETARD") return { text: "Une déclaration est en retard : nous nous en occupons", tone: "blocked" };
+      return { text: "Une déclaration n'est pas partie", tone: "blocked" };
   }
 }
 
@@ -56,13 +59,18 @@ const REVIEW: Record<ReviewReason, string> = {
   PROFESSIONNEL: "Professionnel : elle passe par la plateforme, pas par la déclaration.",
   TYPE_A_PRECISER: "Précisez si ce client est un particulier",
   CODE_POSTAL_A_COMPLETER: "Ajoutez le code postal de ce client",
+  MONTANTS_A_VERIFIER: "Montants à vérifier : nous nous en occupons",
 };
 export const reviewText = (r: ReviewReason): string => REVIEW[r];
 
 /** Carte d'accueil : seulement quand il faut répondre (rythme de TVA) ou quand quelque chose bloque. */
 export function homeReportCard(o: ReportsOverviewDto | null): { title: string; text: string; button: string } | null {
   if (o?.state === "RYTHME_TVA") return { title: "Précisez votre rythme de TVA", text: "Vos déclarations attendent cette réponse.", button: "Préciser" };
-  if (o?.state === "BLOQUE") return { title: "Une déclaration n'est pas partie", text: "Regardez ce qui bloque et réessayez.", button: "Voir" };
+  if (o?.state !== "BLOQUE") return null;
+  // Seul un envoi refusé par la plateforme a un bouton [Réessayer] ; sinon la carte ne le promet pas (revue I6).
+  if (o.blockedBy === "REFUS_ADMINISTRATION") return { title: "Une déclaration a été refusée par l'administration", text: "Nous nous en occupons. Rien à faire de votre côté.", button: "Voir" };
+  if (o.blockedBy === "EN_RETARD") return { title: "Une déclaration est en retard", text: "Nous nous en occupons. Rien à faire de votre côté.", button: "Voir" };
+  return { title: "Une déclaration n'est pas partie", text: "Regardez ce qui bloque et réessayez.", button: "Voir" };
   return null;
 }
 

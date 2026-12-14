@@ -81,7 +81,13 @@ const CATEGORY: Record<LineNature, ReportCategory> = { BIEN: "TLB1", SERVICE: "T
 export function splitByNature(rates: { vatBp: number; htCents: number; vatCents: number }[], lines: { vatBp: number; nature: LineNature; htCents: number }[]): NaturePart[] {
   const out: NaturePart[] = [];
   for (const r of rates) {
-    const weights = (["BIEN", "SERVICE"] as const).map((n) => lines.filter((l) => l.vatBp === r.vatBp && l.nature === n && l.htCents > 0).reduce((s, l) => s + l.htCents, 0));
+    // Taux à zéro (ligne offerte) : rien à déclarer à ce taux.
+    if (r.htCents === 0 && r.vatCents === 0) continue;
+    const sum = (f: (l: (typeof lines)[number]) => number) =>
+      (["BIEN", "SERVICE"] as const).map((n) => lines.filter((l) => l.vatBp === r.vatBp && l.nature === n).reduce((s, l) => s + f(l), 0));
+    let weights = sum((l) => Math.max(l.htCents, 0));
+    // Aucune ligne positive à ce taux : la valeur des lignes du taux, quel que soit leur signe.
+    if (weights[0]! + weights[1]! === 0) weights = sum((l) => Math.abs(l.htCents));
     if (weights[0]! + weights[1]! === 0) throw new Error(`splitByNature : aucune ligne au taux ${r.vatBp}`);
     const ht = allocate(r.htCents, weights);
     const vat = allocate(r.vatCents, weights);

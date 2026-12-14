@@ -37,7 +37,7 @@ const ORG = sql`nullif(current_setting('app.org_id', true), '')::uuid`;
 export type ReportKind = "TRANSACTIONS" | "PAIEMENTS";
 export type ReportSource = "FACTURE" | "RECETTE" | "PAIEMENT" | "ANNULATION_PAIEMENT" | "REMBOURSEMENT";
 export type ReportState = "EN_ATTENTE" | "INCERTAIN" | "ENVOYE" | "REFUSE";
-export type ReviewReason = "ETRANGER" | "PROFESSIONNEL" | "TYPE_A_PRECISER" | "CODE_POSTAL_A_COMPLETER";
+export type ReviewReason = "ETRANGER" | "PROFESSIONNEL" | "TYPE_A_PRECISER" | "CODE_POSTAL_A_COMPLETER" | "MONTANTS_A_VERIFIER";
 
 export interface PendingTransaction {
   source: "FACTURE" | "RECETTE";
@@ -71,7 +71,8 @@ interface InvoiceInfo {
   number: string;
   issuedOn: string;
   creditedId: string | null;
-  scope: ReportScope;
+  /** MONTANTS_A_VERIFIER : totaux figés impossibles à répartir (revue C2) ; montrée « à regarder », jamais perdue. */
+  scope: ReportScope | "MONTANTS_A_VERIFIER";
   debits: boolean;
   parts: NaturePart[];
 }
@@ -83,13 +84,16 @@ async function firstActiveOn(tx: Tx, territory: Territory): Promise<string | nul
 }
 
 /** Éléments déjà rattachés à un envoi, par sorte et source : « KIND|SOURCE|id ». */
-async function attached(tx: Tx, ids: string[]): Promise<Set<string>> {
-  if (ids.length === 0) return new Set();
+/** Éléments déjà rattachés à un envoi (`all`), et ceux dont l'envoi est parti (`sent`). */
+async function attached(tx: Tx, ids: string[]): Promise<{ all: Set<string>; sent: Set<string> }> {
+  if (ids.length === 0) return { all: new Set(), sent: new Set() };
   const rows = await tx
-    .select({ kind: einvoiceReportItems.kind, source: einvoiceReportItems.source, id: einvoiceReportItems.sourceId })
+    .select({ kind: einvoiceReportItems.kind, source: einvoiceReportItems.source, id: einvoiceReportItems.sourceId, state: einvoiceReports.state })
     .from(einvoiceReportItems)
+    .innerJoin(einvoiceReports, eq(einvoiceReports.id, einvoiceReportItems.reportId))
     .where(inArray(einvoiceReportItems.sourceId, ids));
-  return new Set(rows.map((r) => `${r.kind}|${r.source}|${r.id}`));
+  const key = (r: (typeof rows)[number]) => `${r.kind}|${r.source}|${r.id}`;
+  return { all: new Set(rows.map(key)), sent: new Set(rows.filter((r) => r.state === "ENVOYE").map(key)) };
 }
 
 /** Factures émises : type, client (copie figée, complétée par la fiche pour un champ vide), parts par nature et taux. */
@@ -135,7 +139,7 @@ async function loadInvoices(tx: Tx, ids: string[], territory: Territory): Promis
     const noRates = rr.length === 0;
     const ll = lines.filter((x) => x.invoice_id === r.id).map((x) => ({ vatBp: noRates ? 0 : (x.vat_bp ?? 0), nature: x.nature, htCents: Number(x.total ?? 0) }));
     const kind = (r.snap_kind ?? r.fiche_kind) as "PARTICULIER" | "PROFESSIONNEL" | null;
-    const scope = reportScope({
+    let scope: InvoiceInfo["scope"] = reportScope({
       orgTerritory: territory,
       clientKind: kind === "PARTICULIER" || kind === "PROFESSIONNEL" ? kind : null,
       clientCountry: r.snap_country ?? "FR",
@@ -146,7 +150,7 @@ async function loadInvoices(tx: Tx, ids: string[], territory: Territory): Promis
     try {
       parts = splitByNature(noRates ? [{ vatBp: 0, htCents: Number(r.total_ht_cents), vatCents: 0 }] : rr, ll);
     } catch {
-      parts = [];
+      if (scope === "DECLAREE") scope = "MONTANTS_A_VERIFIER";
     }
     out.set(r.id, { id: r.id, kind: r.kind, number: r.number, issuedOn: r.issued_on, creditedId: r.credited_invoice_id, scope, debits: r.debits, parts });
   }
@@ -230,7 +234,10 @@ export async function pendingReportItems(tx: Tx, today: string): Promise<Pending
   ];
   const invs = await loadInvoices(tx, invoiceIds, territory);
   const done = await attached(tx, [...invRows.map((r) => r.id), ...payRows.flatMap((p) => [p.id, ...(p.cancels ? [p.cancels] : [])]), ...recRows.flatMap((r) => [r.id, ...(r.cancels ? [r.cancels] : [])])]);
-  const has = (k: ReportKind, s: ReportSource, id: string) => done.has(`${k}|${s}|${id}`);
+  const has = (k: ReportKind, s: ReportSource, id: string) => done.all.has(`${k}|${s}|${id}`);
+  // Une annulation ne part qu'une fois l'élément annulé parti : jamais un négatif seul si son original est refusé,
+  // en attente ou incertain (revue I4).
+  const sentOk = (k: ReportKind, s: ReportSource, id: string) => done.sent.has(`${k}|${s}|${id}`);
   const orgDebits = (await getInvoiceSettings(tx)).vatOnDebits;
   const out = EMPTY();
 
@@ -260,7 +267,7 @@ export async function pendingReportItems(tx: Tx, today: string): Promise<Pending
       const parts = shares(inv, Number(p.amount), p.day);
       if (parts.length > 0) out.payments.push({ source: "PAIEMENT", sourceId: p.id, day: p.day, parts });
     } else {
-      if (has("PAIEMENTS", "ANNULATION_PAIEMENT", p.id) || !has("PAIEMENTS", "PAIEMENT", p.cancels)) continue;
+      if (has("PAIEMENTS", "ANNULATION_PAIEMENT", p.id) || !sentOk("PAIEMENTS", "PAIEMENT", p.cancels)) continue;
       const orig = originals.get(p.cancels);
       const inv = orig ? invs.get(orig.invoice_id) : undefined;
       if (!orig || !inv) continue;
@@ -274,16 +281,16 @@ export async function pendingReportItems(tx: Tx, today: string): Promise<Pending
     const amount = Number(r.amount);
     if (r.kind === "RECETTE") {
       const s: 1 | -1 = r.cancels ? -1 : 1;
-      const txOk = r.cancels ? !has("TRANSACTIONS", "RECETTE", r.id) && has("TRANSACTIONS", "RECETTE", r.cancels) : !r.cancelled && !has("TRANSACTIONS", "RECETTE", r.id);
+      const txOk = r.cancels ? !has("TRANSACTIONS", "RECETTE", r.id) && sentOk("TRANSACTIONS", "RECETTE", r.cancels) : !r.cancelled && !has("TRANSACTIONS", "RECETTE", r.id);
       if (txOk) out.transactions.push({ source: "RECETTE", sourceId: r.id, day: r.day, parts: at(r.day, recetteParts(s * amount, r.vat_bp, r.nature)) });
-      const payOk = r.cancels ? !has("PAIEMENTS", "RECETTE", r.id) && has("PAIEMENTS", "RECETTE", r.cancels) : !r.cancelled && !has("PAIEMENTS", "RECETTE", r.id) && r.nature === "SERVICE" && !orgDebits;
+      const payOk = r.cancels ? !has("PAIEMENTS", "RECETTE", r.id) && sentOk("PAIEMENTS", "RECETTE", r.cancels) : !r.cancelled && !has("PAIEMENTS", "RECETTE", r.id) && r.nature === "SERVICE" && !orgDebits;
       if (payOk) out.payments.push({ source: "RECETTE", sourceId: r.id, day: r.day, parts: [{ day: r.day, vatBp: r.vat_bp ?? 0, amountCents: s * amount }] });
       continue;
     }
     // Remboursement au client : la part prestations de la facture, en négatif ; son annulation en positif.
     if (has("PAIEMENTS", "REMBOURSEMENT", r.id)) continue;
     if (r.cancels) {
-      if (!has("PAIEMENTS", "REMBOURSEMENT", r.cancels)) continue;
+      if (!sentOk("PAIEMENTS", "REMBOURSEMENT", r.cancels)) continue;
       const inv = invs.get(recOriginals.get(r.cancels)?.invoice_id ?? r.invoice_id ?? "");
       if (!inv) continue;
       const parts = shares(inv, amount, r.day);
@@ -481,8 +488,10 @@ export async function oldestOpenPlatformReporting(tx: Tx): Promise<number | null
 // ---------------------------------------------------------------- « Mes déclarations »
 
 export type ReportsState = "AVANT_DEPART" | "A_JOUR" | "BLOQUE" | "RYTHME_TVA" | "TERRITOIRE" | "NON_BRANCHE";
+export type ReportsBlocker = "REFUS_PLATEFORME" | "REFUS_ADMINISTRATION" | "EN_RETARD";
 export interface ReportsOverview {
   state: ReportsState;
+  blockedBy: ReportsBlocker | null;
   startsOn: string;
   periods: {
     start: string;
@@ -494,7 +503,7 @@ export interface ReportsOverview {
     transmittedOn: string | null;
   }[];
   toReview: { invoiceId: string; number: string; reason: ReviewReason }[];
-  refusedReports: { id: string; failure: string }[];
+  refusedReports: { id: string }[];
 }
 
 const TRANSMITTED = new Set(["ppf:ereporting-ack", "ppf:ereporting-response-ok"]);
@@ -502,6 +511,8 @@ const REJECTED = new Set(["ppf:ereporting-rejected", "ppf:ereporting-ack-error"]
 /** Un envoi qui n'est pas parti au bout de ce délai bloque (bandeau et carte d'accueil). */
 const STUCK_MS = 2 * 24 * 60 * 60_000;
 const REVIEW_MAX = 100;
+/** Un refus de l'administration bloque tant que la fin de sa période date de moins de 90 jours (revue I6). */
+const ADMIN_REFUSAL_DAYS = 90;
 
 /**
  * « Mes déclarations » : état d'ensemble, périodes avec les montants calculés par Timbak (totaux par jour des envois)
@@ -511,7 +522,7 @@ export async function reportsOverview(tx: Tx, now: Date): Promise<ReportsOvervie
   const setup = await reportingSetup(tx);
   const today = localDate(now, setup.territory);
   const startsOn = reportingFloor(setup.firstActiveOn) ?? REPORTING_START;
-  const empty = (state: ReportsState): ReportsOverview => ({ state, startsOn, periods: [], toReview: [], refusedReports: [] });
+  const empty = (state: ReportsState): ReportsOverview => ({ state, blockedBy: null, startsOn, periods: [], toReview: [], refusedReports: [] });
   if (setup.territory === "GUYANE" || setup.territory === "MAYOTTE") return empty("TERRITOIRE");
   if (!setup.connected) return empty("NON_BRANCHE");
   const regime = vatRegimeFor(setup);
@@ -519,7 +530,7 @@ export async function reportsOverview(tx: Tx, now: Date): Promise<ReportsOvervie
   if (today < startsOn) return empty("AVANT_DEPART");
 
   const reports = await tx
-    .select({ id: einvoiceReports.id, kind: einvoiceReports.kind, state: einvoiceReports.state, days: einvoiceReports.days, failure: einvoiceReports.failure })
+    .select({ id: einvoiceReports.id, kind: einvoiceReports.kind, state: einvoiceReports.state, days: einvoiceReports.days })
     .from(einvoiceReports)
     .orderBy(einvoiceReports.createdAt);
   const transmissions = await tx
@@ -553,11 +564,17 @@ export async function reportsOverview(tx: Tx, now: Date): Promise<ReportsOvervie
     };
   });
 
-  const refusedReports = reports.filter((r) => r.state === "REFUSE").map((r) => ({ id: r.id, failure: r.failure ?? "Refusé par la plateforme." }));
-  // Pas parti plus de 2 jours après le jour qu'il déclare (le jour part la nuit suivante) : bloqué.
-  const limit = new Date(Date.parse(`${today}T00:00:00Z`) - STUCK_MS).toISOString().slice(0, 10);
-  const stuck = reports.some((r) => (r.state === "EN_ATTENTE" || r.state === "INCERTAIN") && (r.days as { day: string }[]).some((d) => d.day < limit));
-  const blocked = refusedReports.length > 0 || stuck || transmissions.some((t) => REJECTED.has(t.status));
-  const toReview = (await pendingReportItems(tx, today)).toReview.slice(-REVIEW_MAX).map((r) => ({ invoiceId: r.invoiceId, number: r.number, reason: r.reason }));
-  return { state: blocked ? "BLOQUE" : "A_JOUR", startsOn, periods, toReview, refusedReports };
+  const refusedReports = reports.filter((r) => r.state === "REFUSE").map((r) => ({ id: r.id }));
+  const daysBefore = (n: number) => new Date(Date.parse(`${today}T00:00:00Z`) - n * 24 * 60 * 60_000).toISOString().slice(0, 10);
+  // Pas parti plus de 2 jours après le jour qu'il déclare (le jour part la nuit suivante) : en retard. Vaut aussi pour
+  // une vente ou un encaissement jamais mis dans un envoi (la nuit n'a pas tourné, revue I3).
+  const limit = daysBefore(STUCK_MS / (24 * 60 * 60_000));
+  const pending = await pendingReportItems(tx, today);
+  const late =
+    reports.some((r) => (r.state === "EN_ATTENTE" || r.state === "INCERTAIN") && (r.days as { day: string }[]).some((d) => d.day < limit)) ||
+    [...pending.transactions, ...pending.payments].some((x) => x.day < limit);
+  const recentAdminRefusal = transmissions.some((t) => REJECTED.has(t.status) && t.end >= daysBefore(ADMIN_REFUSAL_DAYS));
+  const blockedBy: ReportsBlocker | null = refusedReports.length > 0 ? "REFUS_PLATEFORME" : recentAdminRefusal ? "REFUS_ADMINISTRATION" : late ? "EN_RETARD" : null;
+  const toReview = pending.toReview.slice(-REVIEW_MAX).map((r) => ({ invoiceId: r.invoiceId, number: r.number, reason: r.reason }));
+  return { state: blockedBy ? "BLOQUE" : "A_JOUR", blockedBy, startsOn, periods, toReview, refusedReports };
 }

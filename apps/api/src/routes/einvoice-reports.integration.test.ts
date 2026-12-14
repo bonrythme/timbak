@@ -72,7 +72,7 @@ const overview = async (s: S) => {
 describe("« Mes déclarations »", () => {
   it("avant le départ, puis franchise : bimestres, montants de Timbak, fenêtre d'envoi, transmission lue", async () => {
     const s = await setup();
-    expect(await overview(s)).toEqual({ state: "AVANT_DEPART", startsOn: "2027-09-01", periods: [], toReview: [], refusedReports: [] });
+    expect(await overview(s)).toEqual({ state: "AVANT_DEPART", blockedBy: null, startsOn: "2027-09-01", periods: [], toReview: [], refusedReports: [] });
 
     await sell(s, DAY, 12_000);
     // Client à l'étranger : jamais déclaré, à regarder.
@@ -103,7 +103,9 @@ describe("« Mes déclarations »", () => {
     await relog(s, new Date("2027-09-11T10:00:00Z"));
     const o = await overview(s);
     expect(o.state).toBe("BLOQUE");
-    expect(o.refusedReports).toEqual([{ id: expect.any(String), failure: "Refusé par la plateforme." }]);
+    expect(o.blockedBy).toBe("REFUS_PLATEFORME");
+    // Revue I7 : la réponse brute de la plateforme reste dans Timbak, jamais à l'écran.
+    expect(o.refusedReports).toEqual([{ id: expect.any(String) }]);
     const id = o.refusedReports[0]!.id;
     const sent = (await owner.db.execute<{ id: string }>(sql`select id from einvoice_reports where organization_id = ${s.orgId} and state = 'ENVOYE'`))[0]!.id;
     expect((await req(s.t, "POST", `/einvoice/reports/${sent}/retry`, s.token)).json()).toEqual({ error: "PAS_REFUSE" });
@@ -118,6 +120,30 @@ describe("« Mes déclarations »", () => {
     expect(st[0]!.state).toBe("EN_ATTENTE");
     await relog(s, new Date("2027-09-13T10:00:00Z"));
     expect((await overview(s)).state).toBe("BLOQUE");
+  });
+
+  it("rien n'est parti 3 jours après une vente (la nuit n'a pas tourné) : en retard, sans [Réessayer] (revue I3)", async () => {
+    const s = await setup();
+    await sell(s, DAY, 7_000);
+    await relog(s, new Date("2027-09-11T10:00:00Z"));
+    expect(await overview(s)).toMatchObject({ state: "A_JOUR", blockedBy: null });
+    await relog(s, new Date("2027-09-13T10:00:00Z"));
+    expect(await overview(s)).toMatchObject({ state: "BLOQUE", blockedBy: "EN_RETARD", refusedReports: [] });
+    await night(s, new Date("2027-09-13T23:30:00Z"));
+    await relog(s, new Date("2027-09-14T10:00:00Z"));
+    expect(await overview(s)).toMatchObject({ state: "A_JOUR", blockedBy: null });
+  });
+
+  it("refus de l'administration : bloque tant que la période est récente, puis reste seulement sur la période (revue I6)", async () => {
+    const s = await setup();
+    s.t.platform.addEreporting(s.siren, { kind: "transaction", start: "2027-09-01", end: "2027-10-31", status: "ppf:ereporting-rejected" });
+    await night(s, new Date("2027-11-30T23:30:00Z"));
+    await relog(s, new Date("2027-12-01T10:00:00Z"));
+    expect(await overview(s)).toMatchObject({ state: "BLOQUE", blockedBy: "REFUS_ADMINISTRATION" });
+    await relog(s, new Date("2028-02-15T10:00:00Z"));
+    const o = await overview(s);
+    expect(o).toMatchObject({ state: "A_JOUR", blockedBy: null });
+    expect(o.periods.find((p) => p.start === "2027-09-01")).toMatchObject({ status: "REFUSEE_ADMINISTRATION" });
   });
 
   it("salarié : 403 ; autre entreprise : ne voit rien, 404 sur [Réessayer]", async () => {

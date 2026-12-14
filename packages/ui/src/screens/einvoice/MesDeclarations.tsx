@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
-import { periodStatusText, periodTitle, reportsHeadline, reviewText, VAT_PERIOD_OPTIONS, type ReportTone } from "./report-label.js";
+import { periodStatusText, periodTitle, REFUSED_REPORT_TEXT, reportsHeadline, reviewText, VAT_PERIOD_OPTIONS, type ReportTone } from "./report-label.js";
 
 const TONE_CLASS: Record<ReportTone, string> = { ok: "text-status-success", pending: "text-status-pending", muted: "text-text-muted", blocked: "text-status-warning" };
 
@@ -97,11 +97,7 @@ export function MesDeclarations(props: { api: ApiClient; refreshKey: number; onO
       {refused.length > 0 && (
         <section aria-label="Pas partie" className="flex flex-col gap-2">
           <h2 className="text-lg font-semibold text-text-primary">Pas partie</h2>
-          {refused.map((r) => (
-            <p key={r.id} className="text-base text-text-body">
-              La plateforme a répondu : « {r.failure} »
-            </p>
-          ))}
+          <p className="text-base text-text-body">{REFUSED_REPORT_TEXT}</p>
         </section>
       )}
       {o && o.toReview.length > 0 && (

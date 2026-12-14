@@ -40,18 +40,25 @@ type Log = (event: string, fields?: Record<string, string | number>) => void;
 export type ReportsDeps = EinvoiceDeps & { log?: Log };
 export type ReportsResult =
   | { sent: number; refused: number; pending: number }
-  | { skipped: "NON_BRANCHE" | "RYTHME_TVA" | "TERRITOIRE" | "AVANT_DEPART" | "OCCUPE" }
-  | { error: PlatformError["error"] };
+  | { skipped: "NON_BRANCHE" | "RYTHME_TVA" | "TERRITOIRE" | "AVANT_DEPART" }
+  | { error: PlatformError["error"] }
+  /** Lecture ou dépôt en cours pour l'entreprise : la tâche est repoussée à cette heure (jamais perdue). */
+  | { retryAt: Date };
 
 const RECENT = 200;
-const MAX_BODIES = 1000;
+const BUSY_RETRY_MS = 5_000;
+/**
+ * Totaux par envoi : bien sous les RECENT derniers relus pour trancher un envoi incertain (revue I5) ; et rien de la
+ * même sorte ne part après un envoi incertain, pour qu'il reste parmi les derniers enregistrés à la relecture.
+ */
+const MAX_BODIES = 150;
 const MAX_READ_PAGES = 10;
 /** Un envoi incertain absent chez la plateforme n'est renvoyé qu'après ce délai (l'appel a pu arriver tard). */
 export const UNCERTAIN_RETRY_MS = 10 * 60_000;
 
 export async function runReports(deps: ReportsDeps, orgId: string): Promise<ReportsResult> {
   const r = await withOrgSyncLock(deps.db, orgId, () => reportsLocked(deps, orgId));
-  return r === "OCCUPE" ? { skipped: "OCCUPE" } : r;
+  return r === "OCCUPE" ? { retryAt: new Date(deps.now().getTime() + BUSY_RETRY_MS) } : r;
 }
 
 /** Régime de TVA chez la plateforme : envoyé s'il diffère du dernier envoyé. null : rien à faire ou fait. */
@@ -122,7 +129,7 @@ async function reportsLocked(deps: ReportsDeps, orgId: string): Promise<ReportsR
     }
   }
 
-  // (3) Nouveaux éléments : un envoi par sorte (et par tranche de 1 000 totaux au plus).
+  // (3) Nouveaux éléments : un envoi par sorte (et par tranche de 150 totaux au plus).
   if (floor && floor < today) {
     const p = await withOrgContext(deps.db, sys, (tx) => pendingReportItems(tx, today));
     await withOrgContext(deps.db, sys, async (tx) => {
@@ -140,8 +147,11 @@ async function reportsLocked(deps: ReportsDeps, orgId: string): Promise<ReportsR
   // Envoi : réclamé (« incertain ») avant l'appel, tranché sur la réponse.
   let sent = 0;
   let refused = 0;
-  const waiting = (await withOrgContext(deps.db, sys, (tx) => openReports(tx))).filter((o) => o.state === "EN_ATTENTE");
+  const opened = await withOrgContext(deps.db, sys, (tx) => openReports(tx));
+  const held = new Set<ReportKind>(opened.filter((o) => o.state === "INCERTAIN").map((o) => o.kind));
+  const waiting = opened.filter((o) => o.state === "EN_ATTENTE");
   for (const w of waiting) {
+    if (held.has(w.kind)) continue;
     const e = await tok();
     if (e) return fail(e);
     const claimed = await withOrgContext(deps.db, sys, (tx) => claimReport(tx, w.id, deps.now()));
@@ -153,14 +163,18 @@ async function reportsLocked(deps: ReportsDeps, orgId: string): Promise<ReportsR
     let outcome: DeclarationOutcome | null;
     if (!("error" in r)) outcome = { state: "ENVOYE", ids: r.ids };
     else if (r.error === "REFUSE") outcome = { state: "REFUSE", failure: "message" in r && typeof r.message === "string" ? r.message : "Refusé par la plateforme." };
-    else if (r.error === "INCERTAIN") outcome = null;
+    else if (r.error === "INCERTAIN") {
+      outcome = null;
+      held.add(claimed.kind);
+    }
     else outcome = { state: "EN_ATTENTE" };
     const o = outcome;
     if (o) await withOrgContext(deps.db, sys, (tx) => settleReport(tx, claimed.id, o, deps.now()));
     if (outcome?.state === "ENVOYE") sent++;
     if (outcome?.state === "REFUSE") {
       refused++;
-      log("declaration_refusee", { orgId, reportId: claimed.id });
+      // Réponse de la plateforme gardée en base et au journal, jamais montrée telle quelle (revue I7).
+      log("declaration_refusee", { orgId, reportId: claimed.id, failure: outcome.failure.slice(0, 300) });
     }
     if ("error" in r && (r.error === "NON_AUTORISE" || r.error === "INDISPONIBLE")) {
       if (r.error === "NON_AUTORISE") return fail({ error: "NON_AUTORISE" });
@@ -203,7 +217,7 @@ function dayTotals(xs: (PendingTransaction | PendingPayment)[]): { day: string; 
   return [...m].sort(([a], [b]) => a.localeCompare(b)).map(([day, cents]) => ({ day, cents }));
 }
 
-/** Éléments coupés par jours entiers, pour qu'un envoi ne dépasse jamais 1 000 totaux. */
+/** Éléments coupés par jours entiers, pour qu'un envoi ne dépasse jamais MAX_BODIES totaux. */
 function* chunks<T extends { day: string }>(xs: T[], bodies: (xs: T[]) => number): Generator<T[]> {
   const days = [...new Set(xs.map((x) => x.day))].sort();
   let cur: T[] = [];
