@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { clientInputSchema } from "../quotes/schemas.js";
-import { counterStartSchema, creditNoteRequestSchema, invoiceDraftInputSchema, invoiceSettingsSchema, issueRequestSchema, paymentRequestSchema } from "./schemas.js";
+import { counterStartSchema, creditNoteRequestSchema, depositDraftInputSchema, invoiceDraftInputSchema, invoiceSettingsSchema, issueRequestSchema, paymentRequestSchema } from "./schemas.js";
 
 const line = { catalogItemId: null, label: "Pose", unit: "HEURE", qtyMilli: 2_000, unitPriceCents: 4_500, vatCategory: "NORMAL", nature: "SERVICE" };
 const draft = { clientId: null, quoteId: null, site: null, operationDate: "2026-12-12", purchaseOrder: "", paymentDays: 30, note: null, lines: [line] };
@@ -48,5 +48,17 @@ describe("schémas des factures", () => {
     expect(clientInputSchema.parse({ ...c, kind: "PROFESSIONNEL", siren: "732 829 320" }).siren).toBe("732829320");
     expect(() => clientInputSchema.parse({ ...c, kind: "PROFESSIONNEL", siren: "732829321" })).toThrow();
     expect(() => clientInputSchema.parse({ ...c, kind: "PARTICULIER", siren: "732829320" })).toThrow();
+  });
+});
+
+describe("brouillon de facture d'acompte", () => {
+  const base = { operationDate: "2026-12-14", paymentDays: 30, note: null };
+  it("valeur selon le mode", () => {
+    expect(depositDraftInputSchema.safeParse({ ...base, mode: "DEVIS", value: null }).success).toBe(true);
+    expect(depositDraftInputSchema.safeParse({ ...base, mode: "DEVIS", value: 10 }).success).toBe(false);
+    expect(depositDraftInputSchema.safeParse({ ...base, mode: "POURCENTAGE", value: 3000 }).success).toBe(true);
+    expect(depositDraftInputSchema.safeParse({ ...base, mode: "POURCENTAGE", value: 10_001 }).success).toBe(false);
+    expect(depositDraftInputSchema.safeParse({ ...base, mode: "MONTANT", value: null }).success).toBe(false);
+    expect(depositDraftInputSchema.safeParse({ ...base, mode: "MONTANT", value: 13_608 }).success).toBe(true);
   });
 });

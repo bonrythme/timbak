@@ -191,6 +191,9 @@ export const quoteDetailDtoSchema = z
     replacedByQuoteId: z.uuid().nullable(),
     /** Facture en cours de ce devis (brouillon : numéro null), ou null s'il n'est pas facturé (T2.3). */
     invoice: z.object({ id: z.uuid(), number: z.string().nullable() }).strict().nullable(),
+    /** Factures d'acompte de ce devis (brouillons compris), dans l'ordre de création (T2.3 étape 2). */
+    deposits: z
+      .array(z.object({ id: z.uuid(), number: z.string().nullable(), totalTtcCents: z.number().int().nullable(), state: z.enum(["BROUILLON", "A_PAYER", "EN_RETARD", "PAYEE", "ANNULEE_PAR_AVOIR", "A_REMBOURSER"]) }).strict()),
     updatedAt: z.string(),
     /** Dernier envoi réussi au client (T2.2 étape 2). */
     lastEmail: lastEmailSchema.nullable(),

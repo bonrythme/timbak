@@ -5,6 +5,7 @@ import { QUOTE_LIMITS } from "../quotes/limits.js";
 import { STOCK_UNITS, isWholeForUnit } from "../stock/units.js";
 import { isoDateSchema } from "../tax-rates/schemas.js";
 import { INVOICE_LIMITS, LINE_NATURES, PAYMENT_METHODS } from "./constants.js";
+import { DEPOSIT_MODES } from "./deposit.js";
 
 /** Requêtes des factures (T2.3, ADR-028). Les DTO de lecture sont dans `dto.ts`. */
 
@@ -38,6 +39,23 @@ export const invoiceDraftInputSchema = z
   })
   .strict();
 export type InvoiceDraftInput = z.infer<typeof invoiceDraftInputSchema>;
+
+/**
+ * Brouillon de facture d'acompte (T2.3 étape 2) : comment le montant est choisi. `DEVIS` = acompte prévu au devis ;
+ * `POURCENTAGE` = points de base du TTC du devis ; `MONTANT` = centimes TTC. Les lignes sont calculées par le serveur.
+ */
+export const depositDraftInputSchema = z
+  .object({
+    mode: z.enum(DEPOSIT_MODES),
+    value: z.number().int().min(1).max(INVOICE_LIMITS.maxPaymentCents).nullable(),
+    operationDate: isoDateSchema.nullable(),
+    paymentDays,
+    note: docOptText(1_000, true),
+  })
+  .strict()
+  .refine((d) => (d.mode === "DEVIS" ? d.value === null : d.value !== null), { message: "valeur attendue selon le mode", path: ["value"] })
+  .refine((d) => d.mode !== "POURCENTAGE" || (d.value ?? 0) <= 10_000, { message: "pourcentage entre 0,01 % et 100 %", path: ["value"] });
+export type DepositDraftInput = z.infer<typeof depositDraftInputSchema>;
 
 export const VAT_NUMBER_PATTERN = /^FR[0-9A-Z]{2}[0-9]{9}$/;
 
@@ -101,7 +119,7 @@ export type PaymentRequest = z.infer<typeof paymentRequestSchema>;
 /** Dernier numéro de facture déjà émis cette année par un autre outil (réglé une seule fois). */
 export const counterStartSchema = z.object({ lastNumber: z.number().int().min(0).max(999_999) }).strict();
 
-export const ISSUE_BLOCKERS = ["CLIENT_INCOMPLET", "TVA_NUMERO_MANQUANT", "CAPITAL_MANQUANT", "TAUX_NON_CONFIRMES", "AUCUNE_LIGNE", "DATE_TRAVAUX_INVALIDE", "IDENTITE_MANQUANTE"] as const;
+export const ISSUE_BLOCKERS = ["CLIENT_INCOMPLET", "TVA_NUMERO_MANQUANT", "CAPITAL_MANQUANT", "TAUX_NON_CONFIRMES", "AUCUNE_LIGNE", "DATE_TRAVAUX_INVALIDE", "IDENTITE_MANQUANTE", "ACOMPTE_NON_PREVU", "ACOMPTE_TROP_GRAND", "ACOMPTES_SUPERIEURS"] as const;
 export type IssueBlocker = (typeof ISSUE_BLOCKERS)[number];
 
 export const INVOICE_ERRORS = [
@@ -120,6 +138,9 @@ export const INVOICE_ERRORS = [
   "TOTAL_TROP_GRAND",
   "PAIEMENT_INTROUVABLE",
   "PAIEMENT_DEJA_ANNULE",
+  "SOLDE_DEJA_EMIS",
+  "ACOMPTE_DEJA_DEDUIT",
+  "AVOIR_TOTAL_SEULEMENT",
   ...ISSUE_BLOCKERS,
 ] as const;
 export type InvoiceError = (typeof INVOICE_ERRORS)[number];

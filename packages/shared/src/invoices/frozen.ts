@@ -61,4 +61,17 @@ export interface FrozenInvoice {
   totalTtcCents: number;
   mentions: Mentions;
   territory: Territory;
+  /** Facture de solde : acomptes déduits et total des travaux avant déduction (les totaux ci-dessus sont le reste). */
+  deductions?: FrozenDeduction[];
+  works?: { byRate: RateTotal[]; totalHtCents: number; totalVatCents: number; totalTtcCents: number };
+  /** Avoir d'une facture de solde : part des lignes déjà réglée par les acomptes, non créditée par cet avoir. */
+  coveredByDeposits?: { totalHtCents: number; totalVatCents: number; totalTtcCents: number };
+}
+
+export interface FrozenDeduction {
+  number: string;
+  issuedOn: string;
+  totalHtCents: number;
+  totalVatCents: number;
+  totalTtcCents: number;
 }

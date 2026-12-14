@@ -4,6 +4,7 @@ import { clientDtoSchema, rateTotalSchema } from "../quotes/schemas.js";
 import { lastEmailSchema } from "../quotes/sending.js";
 import { STOCK_UNITS } from "../stock/units.js";
 import { INVOICE_KINDS, INVOICE_STATES, INVOICE_STATUSES, LINE_NATURES, OPERATION_NATURES, PAYMENT_METHODS } from "./constants.js";
+import { DEPOSIT_MODES } from "./deposit.js";
 import { ISSUE_BLOCKERS } from "./schemas.js";
 
 /** Réponses de lecture des factures (T2.3). Réservées au dirigeant : le salarié n'a aucune route. */
@@ -53,6 +54,41 @@ export type InvoicePaymentDto = z.infer<typeof invoicePaymentDtoSchema>;
 
 const linkSchema = z.object({ id: z.uuid(), number: z.string().nullable() }).strict();
 
+/** Facture d'acompte : mode choisi et ce qui reste à demander sur le devis (T2.3 étape 2). */
+export const depositInfoSchema = z
+  .object({
+    mode: z.enum(DEPOSIT_MODES),
+    value: z.number().int().nullable(),
+    /** Acompte prévu au devis (points de base), s'il y en a un. */
+    quoteDepositBp: z.number().int().nullable(),
+    quoteTotalTtcCents: cents,
+    /** Acomptes déjà émis et non annulés sur ce devis (hors celui-ci). */
+    alreadyRequestedCents: cents,
+    remainingCents: cents,
+  })
+  .strict();
+export type DepositInfo = z.infer<typeof depositInfoSchema>;
+
+/** Acompte déduit d'une facture de solde (brouillon : ce qui sera déduit ; émise : ce qui l'a été). */
+export const deductionDtoSchema = z
+  .object({
+    invoiceId: z.uuid(),
+    number: z.string(),
+    issuedOn: z.string(),
+    totalHtCents: cents,
+    totalVatCents: cents,
+    totalTtcCents: cents,
+    /** L'acompte est entièrement payé. */
+    paid: z.boolean(),
+  })
+  .strict();
+export type DeductionDto = z.infer<typeof deductionDtoSchema>;
+
+export const worksTotalsSchema = z
+  .object({ byRate: z.array(rateTotalSchema), totalHtCents: cents, totalVatCents: cents, totalTtcCents: cents })
+  .strict();
+export type WorksTotals = z.infer<typeof worksTotalsSchema>;
+
 export const invoiceDetailDtoSchema = z
   .object({
     id: z.uuid(),
@@ -71,6 +107,12 @@ export const invoiceDetailDtoSchema = z
     paymentDays: z.number().int(),
     note: z.string().nullable(),
     lines: z.array(invoiceLineDtoSchema),
+    /** Facture d'acompte : mode et reste du devis ; sinon null. */
+    deposit: depositInfoSchema.nullable(),
+    /** Facture de solde : acomptes déduits (vide sinon). Les totaux ci-dessous sont alors le reste à payer. */
+    deductions: z.array(deductionDtoSchema),
+    /** Facture de solde avec acomptes : total des travaux avant déduction ; sinon null. */
+    worksTotals: worksTotalsSchema.nullable(),
     chargesVat: z.boolean(),
     vatKnown: z.boolean(),
     byRate: z.array(rateTotalSchema),
@@ -108,6 +150,8 @@ export const invoiceListItemDtoSchema = z
     /** Date du dernier paiement (état « Payée »). */
     paidOn: z.string().nullable(),
     creditedInvoiceNumber: z.string().nullable(),
+    /** Facture de solde (elle déduit au moins un acompte). */
+    isBalance: z.boolean(),
     /** Avoir qui annule entièrement cette facture (état « Annulée par avoir »). */
     cancelledBy: z.string().nullable(),
     updatedAt: z.string(),
