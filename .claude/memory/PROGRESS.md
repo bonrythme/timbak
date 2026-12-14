@@ -63,7 +63,7 @@
 
   * Calcul TVA arrondi sur le total par taux (EN 16931 / ADR-006), numérotation séquentielle sans trou (`SELECT ... FOR UPDATE`), trigger PostgreSQL d'immutabilité (`ISSUED`), gestion des avoirs et table `audit_logs` (*append-only*).
 
-* \[ \] **T2.4 — SuperPDP (Factur-X), Livre des recettes & URSSAF** `[Revue indépendante requise]` — étape 1 livrée (livre des recettes, URSSAF, seuils : ADR-030, PR #14 fusionnée) ; étape 2 banque livrée (ADR-031) ; étape 3a SuperPDP branchement + réception livrée (ADR-032) ; 3b envoi + statuts livrée (ADR-033) ; 3c déclarations des ventes aux particuliers livrée (ADR-034)
+* \[x\] **T2.4 — SuperPDP (Factur-X), Livre des recettes & URSSAF** `[Revue indépendante requise]` — étape 1 livrée (livre des recettes, URSSAF, seuils : ADR-030, PR #14 fusionnée) ; étape 2 banque livrée (ADR-031) ; étape 3a SuperPDP branchement + réception livrée (ADR-032) ; 3b envoi + statuts livrée (ADR-033) ; 3c déclarations des ventes aux particuliers livrée (ADR-034)
 
   * Module unique SuperPDP (émission/réception Factur-X), pointage bancaire 1 clic (V1), calcul du disponible net, livre des recettes et projection des seuils TVA (micro-entreprise).
 
