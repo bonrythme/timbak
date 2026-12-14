@@ -1,5 +1,6 @@
 import { createDb } from "@timbak/db";
 import { createBullScheduler } from "./actions/bull-scheduler.js";
+import { startReminderWorker } from "./actions/reminder-job.js";
 import { startActionWorker } from "./actions/worker-runtime.js";
 import { assertAiReady, einvoicePlatformFor, emailSenderFor, loadConfig } from "./config.js";
 import { startEinvoiceWorker } from "./einvoice/bull-einvoice.js";
@@ -29,6 +30,12 @@ const einvoiceWorker = einvoicePlatform
       log: (event, fields) => console.log(JSON.stringify({ factures_electroniques: event, ...fields })),
     })
   : null;
+// Relances d'impayés (T2.5, ADR-035) : passage chaque heure, préparation à partir de 08:00 heure du territoire.
+const reminderWorker = await startReminderWorker({
+  db,
+  redisUrl: config.redisUrl,
+  log: (event, fields) => console.log(JSON.stringify({ relances: event, ...fields })),
+});
 console.log(JSON.stringify({ worker: "pret" }));
 
 let stopping = false;
@@ -37,6 +44,7 @@ async function stop(): Promise<void> {
   stopping = true;
   await worker.close();
   await einvoiceWorker?.close();
+  await reminderWorker.close();
   await scheduler.close();
   await closeDb();
   process.exit(0);

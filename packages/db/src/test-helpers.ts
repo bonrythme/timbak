@@ -3,6 +3,7 @@ import type { FrozenQuote } from "@timbak/shared";
 import { eq, sql } from "drizzle-orm";
 import { createDb, type DbHandle } from "./client.js";
 import { withOrgContext } from "./org-context.js";
+import { approvePendingAction, claimPendingAction, createPendingAction, finishPendingAction, payloadSha256 } from "./pending-actions.js";
 import { createClient, createDraft, getQuote, signQuote } from "./quotes.js";
 import { leaderSignatures, organizations, organizationTaxSettings, users } from "./schema/index.js";
 
@@ -87,5 +88,54 @@ export async function seedSignedQuote(app: DbHandle, org: SeededOrg, o: { client
     const signed = await signQuote(tx, draft.id, { now, buildPdf: fakeQuotePdf, seen: { updatedAt: seen?.updatedAt ?? "", totalTtcCents: seen?.totalTtcCents ?? 0 } });
     if ("error" in signed) throw new Error(signed.error);
     return { quoteId: draft.id, clientId: client.id, number: signed.number, sha256: signed.sha256 };
+  });
+}
+
+/**
+ * Facture émise minimale (prestation 90 € HT, TVA 20 %, 108 € TTC), faite comme le serveur (T2.5).
+ * `issuedOn` et `dueOn` réglables pour placer l'échéance où le test le veut.
+ */
+export async function seedIssuedInvoice(
+  app: DbHandle,
+  o: SeededOrg,
+  opt: { issuedOn?: string; dueOn?: string; clientEmail?: string | null; pdf?: Buffer; sha256?: string; clientKind?: "PARTICULIER" | "PROFESSIONNEL" | null } = {},
+): Promise<{ invoiceId: string; clientId: string; number: string }> {
+  const q = await seedSignedQuote(app, o, { clientEmail: opt.clientEmail === undefined ? "client@exemple.fr" : opt.clientEmail });
+  const issuedOn = opt.issuedOn ?? "2026-12-14";
+  const dueOn = opt.dueOn ?? "2027-01-13";
+  const year = Number(issuedOn.slice(0, 4));
+  const pdf = opt.pdf ?? Buffer.from("%PDF-1.7 ".padEnd(200, "x"));
+  const sha = opt.sha256 ?? createHash("sha256").update(pdf).digest("hex");
+  return withOrgContext(app.db, { orgId: o.orgId, userId: o.adminId, role: "ADMIN" }, async (tx) => {
+    const id = (
+      await tx.execute<{ id: string }>(sql`insert into invoices (organization_id, kind, client_id, payment_days, operation_date, created_by)
+        values (${o.orgId}, 'FACTURE', ${q.clientId}, 30, ${issuedOn}, ${o.adminId}) returning id`)
+    )[0]!.id;
+    await tx.execute(sql`insert into invoice_lines (organization_id, invoice_id, position, label, unit, qty_milli, unit_price_cents, vat_category, nature)
+      values (${o.orgId}, ${id}, 0, 'Pose', 'HEURE', 1000, 9000, 'NORMAL', 'SERVICE')`);
+    const c = await tx.execute<{ seq: number }>(sql`insert into invoice_counters (organization_id, series, year, last_seq) values (${o.orgId}, 'F', ${year}, 1)
+      on conflict (organization_id, series, year) do update set last_seq = invoice_counters.last_seq + 1 returning last_seq as seq`);
+    const seq = c[0]!.seq;
+    const number = `F-${year}-${String(seq).padStart(4, "0")}`;
+    await tx.execute(sql`update invoice_lines set vat_bp = 2000, line_total_cents = 9000 where invoice_id = ${id}`);
+    await tx.execute(sql`insert into invoice_vat_totals (organization_id, invoice_id, vat_bp, base_cents, vat_cents) values (${o.orgId}, ${id}, 2000, 9000, 1800)`);
+    await tx.execute(sql`insert into invoice_documents (organization_id, invoice_id, pdf, sha256) values (${o.orgId}, ${id}, ${pdf}, ${sha})`);
+    await tx.execute(sql`update invoices set status = 'EMISE', series = 'F', year = ${year}, seq = ${seq}, number = ${number}, issued_on = ${issuedOn},
+      due_on = ${dueOn}, operation_nature = 'SERVICES', charges_vat = true, total_ht_cents = 9000, total_vat_cents = 1800, total_ttc_cents = 10800,
+      company_snapshot = '{"x":1}'::jsonb, client_snapshot = ${JSON.stringify({ name: "Mme Payet", kind: opt.clientKind === undefined ? "PROFESSIONNEL" : opt.clientKind })}::jsonb, mentions_snapshot = '{"vatOnDebits":null}'::jsonb, issued_by = ${o.adminId}, issued_at = now(), updated_at = now() where id = ${id}`);
+    return { invoiceId: id, clientId: q.clientId, number };
+  });
+}
+
+/** La facture est partie au client par email : action INVOICE_EMAIL validée puis terminée (T2.5). */
+export async function markInvoiceEmailed(app: DbHandle, o: SeededOrg, invoiceId: string, number: string): Promise<void> {
+  const payload = { invoiceId, invoiceNumber: number, pdfSha256: "a".repeat(64), totalTtcCents: 10800, to: "client@exemple.fr", subject: "Facture", text: "Bonjour" };
+  const admin = { orgId: o.orgId, userId: o.adminId, role: "ADMIN" as const };
+  const { id } = await withOrgContext(app.db, admin, (tx) => createPendingAction(tx, { orgId: o.orgId, kind: "INVOICE_EMAIL", payload, source: "dirigeant" }));
+  const approvalId = crypto.randomUUID();
+  await withOrgContext(app.db, admin, (tx) => approvePendingAction(tx, { id, userId: o.adminId, payloadSha256: payloadSha256("INVOICE_EMAIL", payload), now: new Date("2020-01-01T00:00:00Z"), approvalId }));
+  await withOrgContext(app.db, { orgId: o.orgId, role: "SYSTEM" }, async (tx) => {
+    await claimPendingAction(tx, { id, approvalId, now: new Date("2020-01-01T00:00:10Z") });
+    await finishPendingAction(tx, { id, outcome: null });
   });
 }

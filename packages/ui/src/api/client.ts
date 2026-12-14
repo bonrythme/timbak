@@ -1,4 +1,5 @@
 import type {
+  RemindersMissingEmail,
   AcceptResultDto,
   ActivationResponse,
   EinvoiceStatusDto,
@@ -220,6 +221,10 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     setCounterStart: (lastNumber: number) => call<InvoiceSettingsDto>("POST", "/invoice-settings/counter-start", { lastNumber }),
     invoices: async () => (await call<{ invoices: InvoiceListItemDto[] }>("GET", "/invoices")).invoices,
     invoice: (id: string) => call<InvoiceDetailDto>("GET", `/invoices/${id}`),
+    /** Relances d'impayés (T2.5) : « Ne plus relancer cette facture » / « Reprendre les relances ». */
+    setRemindersStopped: (id: string, stopped: boolean) => call<void>("PUT", `/invoices/${id}/reminders`, { stopped }),
+    /** Relances dues qui attendent l'adresse email du client (carte d'accueil). */
+    remindersMissingEmail: () => call<RemindersMissingEmail>("GET", "/reminders/missing-email"),
     createInvoice: (input: InvoiceDraftInput) => call<InvoiceDetailDto>("POST", "/invoices", input),
     invoiceFromQuote: (quoteId: string) => call<InvoiceDetailDto>("POST", `/quotes/${quoteId}/invoice`, {}),
     saveInvoice: (id: string, input: InvoiceDraftInput) => call<InvoiceDetailDto>("PUT", `/invoices/${id}`, input),

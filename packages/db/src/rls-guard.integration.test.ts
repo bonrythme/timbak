@@ -147,6 +147,24 @@ describe("garde-fou RLS", () => {
     expect(grants.map((g) => `${g.t}:${g.p}`)).toEqual(["einvoice_activation_links:SELECT", "einvoice_connections:SELECT", "sessions:SELECT"]);
   });
 
+  it("la liste des entreprises à relancer appartient à timbak_jobs, fixe son search_path, et ce rôle ne fait que lire", async () => {
+    const rows = await owner.db.execute<{ fn: string; owner: string; definer: boolean; config: string[] | null }>(sql`
+      select p.proname as fn, pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig as config
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'reminders_private' order by p.proname`);
+    expect(rows.map((r) => r.fn)).toEqual(["orgs_with_open_invoices"]);
+    for (const r of rows) {
+      expect({ owner: r.owner, definer: r.definer, searchPath: r.config?.some((c) => c.startsWith("search_path=")) }).toEqual({ owner: "timbak_jobs", definer: true, searchPath: true });
+    }
+    const pub = await owner.db.execute<{ ok: boolean }>(sql`select has_function_privilege('public', 'reminders_private.orgs_with_open_invoices()', 'EXECUTE') as ok`);
+    expect(pub[0]?.ok).toBe(false);
+    // Sur les factures, timbak_jobs ne fait que lire (politique en lecture seule).
+    const grants = await owner.db.execute<{ p: string }>(sql`
+      select privilege_type as p from information_schema.role_table_grants where grantee = 'timbak_jobs' and table_name = 'invoices'`);
+    expect(grants.map((g) => g.p)).toEqual(["SELECT"]);
+    const pol = await owner.db.execute<{ cmd: string }>(sql`select cmd from pg_policies where tablename = 'invoices' and 'timbak_jobs' = any(roles)`);
+    expect(pol.map((x) => x.cmd)).toEqual(["SELECT"]);
+  });
+
   it("le rôle de l'API ne possède aucune table", async () => {
     const rows = await owner.db.execute<{ n: number }>(
       sql`select count(*)::int as n from pg_tables where schemaname = 'public' and tableowner = 'timbak_app'`,

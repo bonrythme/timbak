@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { paymentReportDue, type FrozenInvoice, type InvoiceKind, type LineNature } from "@timbak/shared";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { fullyCreditedIds } from "./invoice-deposits.js";
+import { withdrawStaleReminders } from "./reminders.js";
 import type { Tx } from "./org-context.js";
 import { auditLogs, einvoiceConnections, einvoiceInvoiceData, einvoiceOutgoing, einvoiceOutgoingEvents, einvoiceOutgoingFiles, einvoicePaymentReports, invoiceLines, invoicePayments, invoices } from "./schema/index.js";
 
@@ -238,6 +239,7 @@ export async function ingestOutgoingEvents(tx: Tx, events: readonly OutgoingEven
   const byPid = new Map(known.map((k) => [k.pid!, k.invoiceId]));
   const now = new Date();
   let inserted = 0;
+  const touched = new Set<string>();
   for (const e of events) {
     const invoiceId = byPid.get(e.platformInvoiceId);
     if (!invoiceId || !CODE.test(e.code)) continue;
@@ -258,6 +260,7 @@ export async function ingestOutgoingEvents(tx: Tx, events: readonly OutgoingEven
       .returning({ id: einvoiceOutgoingEvents.id });
     if (!row) continue;
     inserted++;
+    touched.add(invoiceId);
     if (e.code !== "fr:212") continue;
     // Statut d'un « Encaissée » déjà rattaché (même identifiant d'événement) : il ne tranche aucun autre paiement.
     const [mine] = await tx.select({ id: einvoicePaymentReports.id }).from(einvoicePaymentReports).where(eq(einvoicePaymentReports.platformEventId, e.platformEventId)).limit(1);
@@ -270,6 +273,8 @@ export async function ingestOutgoingEvents(tx: Tx, events: readonly OutgoingEven
       .limit(1);
     if (unsure) await settleReport(tx, unsure.id, { state: "ENVOYEE", eventId: e.platformEventId }, now);
   }
+  // T2.5 (ADR-035) : facture rejetée ou refusée chez le client → sa relance à valider est écartée.
+  for (const id of touched) await withdrawStaleReminders(tx, id);
   return { inserted };
 }
 

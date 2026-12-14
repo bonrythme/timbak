@@ -1,4 +1,4 @@
-import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, StatusRequestBody } from "@timbak/shared";
+import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, ClientDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, StatusRequestBody } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient, errorMessage, type TokenStorage } from "./api/client.js";
 import { BandeauAnnuler, type Scheduled } from "./components/BandeauAnnuler.js";
@@ -6,7 +6,9 @@ import { budgetCardKey } from "./components/BudgetCard.js";
 import { ActionsListe } from "./screens/actions/ActionsListe.js";
 import { AjusterEmail } from "./screens/actions/AjusterEmail.js";
 import { VerifierAvantEnvoi } from "./screens/actions/VerifierAvantEnvoi.js";
-import { Accueil, type RefusedHome } from "./screens/Accueil.js";
+import { Accueil, type MissingEmailHome, type RefusedHome } from "./screens/Accueil.js";
+import { Screen } from "./components/ui.js";
+import { ClientRapide } from "./screens/quotes/ClientRapide.js";
 import { CodeAcces } from "./screens/CodeAcces.js";
 import { Connexion } from "./screens/Connexion.js";
 import { Equipe } from "./screens/Equipe.js";
@@ -55,7 +57,8 @@ type View =
   | { name: "inscription" }
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
-  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; refused?: RefusedHome | null; reports?: ReportsOverviewDto | null }
+  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null }
+  | { name: "client-fiche"; client: ClientDto }
   | { name: "banque-import" }
   | { name: "banque-pointer" }
   | { name: "banque-dispo" }
@@ -470,6 +473,18 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     return { today, declaration, thresholds };
   }
 
+  /** Fiche d'un client (carte « relance attend l'email du client », T2.5), y compris un client archivé. */
+  async function openClient(id: string) {
+    try {
+      const all = [...(await api.clients()), ...(await api.clients(true))];
+      const client = all.find((c) => c.id === id);
+      if (client) setView({ name: "client-fiche", client });
+      else flash("Ce client est introuvable.", "info");
+    } catch (e) {
+      flash(errorMessage(e), "info");
+    }
+  }
+
   async function enter() {
     try {
       const me = await api.me();
@@ -493,7 +508,10 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       const bad = ((await api.invoices().catch(() => null)) ?? []).filter((i) => needsCorrection(i.einvoice) && i.state !== "ANNULEE_PAR_AVOIR");
       const refused: RefusedHome | null = bad.length > 0 ? { labels: bad.map((i) => (i.einvoice!.label === "REJETEE" ? "REJETEE" : "REFUSEE")), firstId: bad[0]!.id } : null;
       const reports = await api.einvoiceReports().catch(() => null);
-      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, refused, reports });
+      // Relances d'impayés (T2.5) : relances dues dont le client n'a pas d'adresse email.
+      const missing = (await api.remindersMissingEmail().catch(() => null))?.items ?? [];
+      const missingEmail: MissingEmailHome | null = missing.length > 0 ? { count: missing.length, firstClientId: missing[0]!.clientId } : null;
+      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, refused, missingEmail, reports });
     } catch {
       setView({ name: "connexion" });
     }
@@ -564,6 +582,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           onReceived={() => setView({ name: "recues" })}
           refused={view.refused ?? null}
           onRefused={(r) => (r.labels.length === 1 ? void openInvoice(r.firstId) : setView({ name: "factures" }))}
+          missingEmail={view.missingEmail ?? null}
+          onMissingEmail={(m) => void openClient(m.firstClientId)}
           reports={view.reports ?? null}
           onReports={() => setView({ name: "declarations", back: "accueil" })}
           onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
@@ -571,6 +591,20 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       );
     case "equipe":
       return <Equipe api={api} onBack={() => void enter()} />;
+    case "client-fiche":
+      return (
+        <Screen title={view.client.name}>
+          <ClientRapide
+            api={api}
+            client={view.client}
+            onCreated={() => {
+              flash("Fiche enregistrée.", "ok");
+              void enter();
+            }}
+            onCancel={() => void enter()}
+          />
+        </Screen>
+      );
     case "recettes":
       return (
         <MesRecettes

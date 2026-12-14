@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { CANCEL_WINDOW_MS, LOST_WAKEUP_MS, STUCK_EXECUTING_MS, parseActionPayload, payloadHashInput, type ActionKind, type ActionOutcome } from "@timbak/shared";
+import { ADJUSTABLE_KINDS, CANCEL_WINDOW_MS, LOST_WAKEUP_MS, STUCK_EXECUTING_MS, parseActionPayload, payloadHashInput, type ActionKind, type ActionOutcome } from "@timbak/shared";
 import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import type { Db, Tx } from "./org-context.js";
 import { pendingActionEvents, pendingActions } from "./schema/index.js";
@@ -102,17 +102,30 @@ export async function rejectPendingAction(tx: Tx, input: { id: string; userId: s
   return { ok: true };
 }
 
-/** Ajuster (email) : objet et texte seulement ; le destinataire ne change pas en T1.2. */
+/**
+ * Mise à l'écart par Timbak (relances, ADR-035) : comme « Ignorer », mais sans utilisateur (`user_id` nul dans
+ * l'historique) ; l'étape n'est donc pas consommée. Permise en contexte ADMIN comme SYSTEM (déclencheur 0006).
+ */
+export async function withdrawPendingAction(tx: Tx, id: string): Promise<boolean> {
+  const row = await lockAction(tx, id);
+  if (!row || row.status !== "PENDING_APPROVAL") return false;
+  await tx.update(pendingActions).set({ status: "REJECTED", updatedAt: sql`now()` }).where(and(eq(pendingActions.id, row.id), eq(pendingActions.status, "PENDING_APPROVAL")));
+  await logEvent(tx, row, "REJECTED", null);
+  return true;
+}
+
+/** Ajuster (email, relance d'impayé — ADR-035) : objet et texte seulement ; destinataire, montant et pièce ne changent pas. */
 export async function adjustPendingAction(
   tx: Tx,
   input: { id: string; userId: string; subject: string; text: string },
 ): Promise<{ ok: true; row: PendingActionRow } | Refusal<"INTROUVABLE" | "DEJA_TRAITEE">> {
   const row = await lockAction(tx, input.id);
   if (!row) return { ok: false, reason: "INTROUVABLE" };
-  if (row.status !== "PENDING_APPROVAL" || row.kind !== "EMAIL") return { ok: false, reason: "DEJA_TRAITEE" };
-  const parsed = parseActionPayload("EMAIL", { ...(row.payload as object), subject: input.subject, text: input.text });
+  const kind = ADJUSTABLE_KINDS.find((k) => k === row.kind);
+  if (row.status !== "PENDING_APPROVAL" || !kind) return { ok: false, reason: "DEJA_TRAITEE" };
+  const parsed = parseActionPayload(kind, { ...(row.payload as object), subject: input.subject, text: input.text });
   if (!parsed.ok) throw new Error("adjustPendingAction : contenu invalide");
-  const sha = payloadSha256("EMAIL", parsed.payload);
+  const sha = payloadSha256(kind, parsed.payload);
   const [updated] = await tx
     .update(pendingActions)
     .set({ payload: parsed.payload, payloadSha256: sha, updatedAt: sql`now()` })

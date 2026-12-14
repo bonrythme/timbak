@@ -148,6 +148,13 @@
       "when": 1797258261822,
       "tag": "0020_einvoice_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797265165264,
+      "tag": "0021_invoice_reminders",
+      "breakpoints": true
     }
   ]
 }

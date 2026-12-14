@@ -8,7 +8,7 @@ export const STUCK_EXECUTING_MS = 600_000;
 /** Une action validée dont le réveil n'est pas venu depuis plus longtemps est replanifiée. */
 export const LOST_WAKEUP_MS = 60_000;
 
-export const ACTION_KINDS = ["EMAIL", "QUOTE_EMAIL", "INVOICE_EMAIL"] as const;
+export const ACTION_KINDS = ["EMAIL", "QUOTE_EMAIL", "INVOICE_EMAIL", "INVOICE_REMINDER"] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
 export const ACTION_OUTCOMES = ["REFUSE", "ERREUR", "INCERTAIN"] as const;
 export type ActionOutcome = (typeof ACTION_OUTCOMES)[number];
@@ -88,7 +88,36 @@ export function invoiceAttachmentName(invoiceNumber: string): string {
   return `${invoiceNumber.startsWith("A-") ? "Avoir" : "Facture"}-${invoiceNumber}.pdf`;
 }
 
-export const actionPayloadSchemas = { EMAIL: emailPayloadSchema, QUOTE_EMAIL: quoteEmailPayloadSchema, INVOICE_EMAIL: invoiceEmailPayloadSchema } as const satisfies Record<ActionKind, z.ZodType>;
+/**
+ * Relance d'une facture impayée (T2.5, ADR-035) : préparée par le passage horaire, jamais par l'IA. L'exécuteur
+ * relit le PDF émis (empreinte `pdfSha256`) et refuse d'envoyer si le reste à payer n'est plus `balanceCents`.
+ * Seuls `subject` et `text` s'ajustent (exception à ADR-027).
+ */
+export const invoiceReminderPayloadSchema = z
+  .object({
+    invoiceId: z.uuid(),
+    invoiceNumber: z.string().regex(/^F-\d{4}-\d{4,}$/),
+    step: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+    pdfSha256: z.string().regex(/^[0-9a-f]{64}$/),
+    balanceCents: z.number().int().min(1),
+    dueOn: z.iso.date(),
+    to: z.email().max(254),
+    toName: line(100).optional(),
+    subject: emailSubjectSchema,
+    text: emailTextSchema,
+  })
+  .strict();
+export type InvoiceReminderPayload = z.infer<typeof invoiceReminderPayloadSchema>;
+
+/** Types d'action dont le dirigeant peut ajuster l'objet et le texte. */
+export const ADJUSTABLE_KINDS = ["EMAIL", "INVOICE_REMINDER"] as const satisfies readonly ActionKind[];
+
+export const actionPayloadSchemas = {
+  EMAIL: emailPayloadSchema,
+  QUOTE_EMAIL: quoteEmailPayloadSchema,
+  INVOICE_EMAIL: invoiceEmailPayloadSchema,
+  INVOICE_REMINDER: invoiceReminderPayloadSchema,
+} as const satisfies Record<ActionKind, z.ZodType>;
 export type ActionPayloadOf<K extends ActionKind> = z.infer<(typeof actionPayloadSchemas)[K]>;
 export type ActionPayload = ActionPayloadOf<ActionKind>;
 
@@ -105,6 +134,7 @@ export const pendingActionDtoSchema = z.discriminatedUnion("kind", [
   z.object({ ...actionDtoBase, kind: z.literal("EMAIL"), payload: emailPayloadSchema }).strict(),
   z.object({ ...actionDtoBase, kind: z.literal("QUOTE_EMAIL"), payload: quoteEmailPayloadSchema }).strict(),
   z.object({ ...actionDtoBase, kind: z.literal("INVOICE_EMAIL"), payload: invoiceEmailPayloadSchema }).strict(),
+  z.object({ ...actionDtoBase, kind: z.literal("INVOICE_REMINDER"), payload: invoiceReminderPayloadSchema }).strict(),
 ]);
 export type PendingActionDto = z.infer<typeof pendingActionDtoSchema>;
 

@@ -94,12 +94,24 @@ export function VerifierAvantEnvoi(props: {
                 </div>
               </>
             )}
+            {action.kind === "INVOICE_REMINDER" && (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  <dt className="text-text-muted">Pièce jointe :</dt>
+                  <dd className="break-all text-text-primary">{invoiceAttachmentName(action.payload.invoiceNumber)}</dd>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <dt className="text-text-muted">Reste à payer :</dt>
+                  <dd className="amount text-text-primary">{formatCents(action.payload.balanceCents)}</dd>
+                </div>
+              </>
+            )}
           </dl>
           <p className="whitespace-pre-wrap break-words rounded-[16px] border border-[var(--border-card)] bg-chrome-surface p-4 text-base text-text-primary">
             {action.payload.text}
           </p>
           <div className="flex gap-3">
-            {action.kind === "EMAIL" && <SecondaryButton onClick={() => props.onAdjust(action)}>Ajuster</SecondaryButton>}
+            {(action.kind === "EMAIL" || action.kind === "INVOICE_REMINDER") && <SecondaryButton onClick={() => props.onAdjust(action)}>Ajuster</SecondaryButton>}
             <SecondaryButton onClick={() => void reject()}>Ignorer</SecondaryButton>
           </div>
           <PrimaryButton type="button" disabled={busy} onClick={() => void approve()}>

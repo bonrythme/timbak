@@ -42,6 +42,7 @@ import {
   type VatCategory,
 } from "@timbak/shared";
 import { outgoingForInvoices } from "./einvoice-outgoing.js";
+import { reminderHistory, remindersStopped, withdrawStaleReminders } from "./reminders.js";
 import { moveMatchToPayment } from "./bank-links.js";
 import { getInvoiceSettings } from "./invoice-settings.js";
 import {
@@ -626,6 +627,8 @@ export async function getInvoice(tx: Tx, id: string, today: string): Promise<Inv
     creditNotes: creditNotes.map((c) => ({ id: c.id, number: c.number!, issuedOn: c.issuedOn!, totalTtcCents: c.totalTtcCents ?? 0 })),
     hasPdf: Boolean(doc),
     lastEmail: inv.status === "EMISE" ? await lastInvoiceEmail(tx, id) : null,
+    paymentReminders: inv.status === "EMISE" && inv.kind !== "AVOIR" ? await reminderHistory(tx, id) : [],
+    remindersStopped: inv.status === "EMISE" && inv.kind !== "AVOIR" ? await remindersStopped(tx, id) : false,
     einvoice: inv.status === "EMISE" ? outgoingInfo((await outgoingForInvoices(tx, [id])).get(id) ?? null) : null,
     updatedAt: inv.updatedAt.toISOString(),
   };
@@ -1143,6 +1146,8 @@ export async function issueCreditNote(tx: Tx, invoiceId: string, req: Omit<Credi
       for (const itemId of lockOrder(back.keys())) await move(tx, { itemId, kind: "RETOUR_CLIENT", qtyMilli: back.get(itemId)!, source: { kind: "FACTURE", id: avoir.id } });
     },
   });
+  // T2.5 (ADR-035) : reste à payer changé ou facture annulée, la relance à valider n'est plus juste.
+  await withdrawStaleReminders(tx, invoiceId);
   return { id: avoir.id, ...r };
 }
 

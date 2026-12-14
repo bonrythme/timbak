@@ -12,6 +12,8 @@ export interface ExecutorDeps {
   loadQuotePdf?: (quoteId: string) => Promise<{ number: string; status: string; pdf: Uint8Array; sha256: string } | null>;
   /** PDF émis d'une facture ou d'un avoir, relu en base dans l'entreprise de l'action (T2.3). */
   loadInvoicePdf?: (invoiceId: string) => Promise<{ number: string; status: string; pdf: Uint8Array; sha256: string } | null>;
+  /** État d'une facture relancée, relu juste avant l'envoi (T2.5) : reste à payer, exclusions (§ 4.1). */
+  loadReminderState?: (invoiceId: string) => Promise<{ status: string; balanceCents: number; excluded: boolean } | null>;
 }
 /** Ce que le serveur ajoute au contenu validé (jamais modifiable par l'IA) : nom de l'entreprise, adresse de réponse. */
 export interface ExecutionContext {
@@ -56,6 +58,29 @@ const executors: Record<ActionKind, Executor> = {
     const parsed = parseActionPayload("INVOICE_EMAIL", payload);
     if (!parsed.ok || !deps.loadInvoicePdf) return { ok: false, outcome: "ERREUR" };
     const p = parsed.payload;
+    const doc = await deps.loadInvoicePdf(p.invoiceId).catch(() => null);
+    if (!doc || doc.status !== "EMISE" || doc.number !== p.invoiceNumber || doc.sha256 !== p.pdfSha256) return { ok: false, outcome: "ERREUR" };
+    if (createHash("sha256").update(doc.pdf).digest("hex") !== p.pdfSha256) return { ok: false, outcome: "ERREUR" };
+    return deps.email.sendEmail({
+      to: p.to,
+      toName: p.toName,
+      subject: p.subject,
+      text: p.text,
+      ...context,
+      attachments: [{ name: invoiceAttachmentName(p.invoiceNumber), content: doc.pdf }],
+    });
+  },
+  /**
+   * Relance d'impayé (T2.5, ADR-035). Garde à l'envoi : facture toujours émise, reste à payer identique à celui du
+   * message, ni payée, ni créditée, ni rejetée ou refusée par la plateforme, ni arrêtée ; PDF identique (empreinte).
+   * Sinon rien ne part (ERREUR) et l'étape revient au passage suivant avec le montant du jour.
+   */
+  INVOICE_REMINDER: async (payload, deps, context) => {
+    const parsed = parseActionPayload("INVOICE_REMINDER", payload);
+    if (!parsed.ok || !deps.loadInvoicePdf || !deps.loadReminderState) return { ok: false, outcome: "ERREUR" };
+    const p = parsed.payload;
+    const state = await deps.loadReminderState(p.invoiceId).catch(() => null);
+    if (!state || state.status !== "EMISE" || state.excluded || state.balanceCents !== p.balanceCents) return { ok: false, outcome: "ERREUR" };
     const doc = await deps.loadInvoicePdf(p.invoiceId).catch(() => null);
     if (!doc || doc.status !== "EMISE" || doc.number !== p.invoiceNumber || doc.sha256 !== p.pdfSha256) return { ok: false, outcome: "ERREUR" };
     if (createHash("sha256").update(doc.pdf).digest("hex") !== p.pdfSha256) return { ok: false, outcome: "ERREUR" };
