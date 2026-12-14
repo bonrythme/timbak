@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { FORBIDDEN_WORDS, issueBannerText, outgoingStatusText, refusedCardTitle, routeLines } from "./outgoing-label.js";
+import { emailActions, FORBIDDEN_WORDS, issueBannerText, outgoingStatusText, refusedCardTitle, routeLines } from "./outgoing-label.js";
 
 const info = (label: Parameters<typeof outgoingStatusText>[0]["label"], o: Partial<Parameters<typeof outgoingStatusText>[0]> = {}) => ({ label, reason: null, note: null, canSend: false, paymentReported: false, ...o });
 
 describe("libellés de l'envoi par la plateforme (T2.4 étape 3b)", () => {
+  it("suivi 3b : facture partie par la plateforme → l'email devient une copie, en bouton secondaire", () => {
+    for (const l of ["EN_COURS", "A_VERIFIER", "DEPOSEE", "RECUE", "APPROUVEE"] as const)
+      expect(emailActions(info(l))).toEqual({ emailButton: "Envoyer une copie par email", emailPrimary: false, correctPrimary: false, noEmailText: "Aucune copie envoyée par email." });
+    expect(emailActions(null)).toEqual({ emailButton: "Envoyer au client", emailPrimary: true, correctPrimary: false, noEmailText: "Pas encore envoyée au client." });
+    expect(emailActions(info("PAS_ENVOYEE"))).toEqual({ emailButton: "Envoyer au client", emailPrimary: true, correctPrimary: false, noEmailText: "Pas encore envoyée au client." });
+  });
+  it("suivi 3b : refusée ou rejetée → « Corrigez-la » est l'action principale", () => {
+    expect(emailActions(info("REFUSEE"))).toEqual({ emailButton: "Envoyer une copie par email", emailPrimary: false, correctPrimary: true, noEmailText: "Aucune copie envoyée par email." });
+    expect(emailActions(info("REJETEE"))).toEqual({ emailButton: "Envoyer au client", emailPrimary: false, correctPrimary: true, noEmailText: "Pas encore envoyée au client." });
+  });
   it("étiquette et couleur de chaque état", () => {
     expect(outgoingStatusText(info("EN_COURS"))).toEqual({ text: "Envoi en cours", tone: "pending" });
     expect(outgoingStatusText(info("A_VERIFIER"))).toEqual({ text: "Envoi à vérifier", tone: "pending" });

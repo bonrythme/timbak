@@ -36,6 +36,10 @@ test("Envoi par la plateforme : un seul bandeau, déposée, pas envoyée puis en
   await shot(page, "01-apercu");
   await page.getByRole("button", { name: "Émettre la facture" }).click();
   await expect(page.getByText("Émission et envoi par la plateforme dans 5 s")).toBeVisible();
+  // Suivi 3b : « Annuler (5 s) » tient sur une ligne.
+  const undo = page.getByRole("button", { name: /^Annuler \(\d s\)$/ });
+  const box = await undo.boundingBox();
+  expect(box!.height).toBeLessThan(60);
   await shot(page, "02-bandeau");
   await page.getByRole("button", { name: "Annuler" }).click();
   await expect(page.getByText("Émission et envoi par la plateforme dans 5 s")).toHaveCount(0);
@@ -51,6 +55,10 @@ test("Envoi par la plateforme : un seul bandeau, déposée, pas envoyée puis en
     await page.getByRole("button", { name: "Actualiser" }).click();
     await expect(page.getByText("Déposée", { exact: true })).toBeVisible({ timeout: 4_000 });
   }).toPass({ timeout: 40_000 });
+  // Suivi 3b : partie par la plateforme, l'email n'est plus qu'une copie (bouton secondaire).
+  await expect(page.getByText("Aucune copie envoyée par email.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Envoyer une copie par email" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Envoyer au client" })).toHaveCount(0);
   await shot(page, "03-deposee");
   await page.getByRole("button", { name: "Retour à mes factures" }).click();
   await expect(page.getByText("Plateforme : Déposée").first()).toBeVisible();
@@ -75,6 +83,9 @@ test("Envoi par la plateforme : un seul bandeau, déposée, pas envoyée puis en
   await expect(page.getByText("Refusée par le client")).toBeVisible();
   await expect(page.getByText("Le client dit : le taux de TVA est faux.")).toBeVisible();
   await expect(page.getByText("Note : « Le taux devait être de 10 %. »")).toBeVisible();
+  // Suivi 3b : « Corrigez-la » est l'action principale (premier bouton du bas), une seule fois.
+  await expect(page.getByRole("button", { name: "Corrigez-la" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Corriger cette facture" })).toHaveCount(0);
   await shot(page, "07-refusee");
   await page.getByRole("button", { name: "Corrigez-la" }).click();
   await page.getByRole("button", { name: "Oui, corriger" }).click();
