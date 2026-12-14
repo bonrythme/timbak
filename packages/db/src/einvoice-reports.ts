@@ -321,14 +321,14 @@ export async function createReport(
   return r!.id;
 }
 
-export interface ClaimedReport {
+export interface ClaimedDeclaration {
   id: string;
   kind: ReportKind;
   payload: unknown[];
 }
 
 /** Réclame un envoi en attente : « incertain » avant l'appel (jamais rejoué seul). null s'il n'est plus en attente. */
-export async function claimReport(tx: Tx, id: string, now: Date): Promise<ClaimedReport | null> {
+export async function claimReport(tx: Tx, id: string, now: Date): Promise<ClaimedDeclaration | null> {
   const [r] = await tx
     .update(einvoiceReports)
     .set({ state: "INCERTAIN", attempts: sql`${einvoiceReports.attempts} + 1`, claimedAt: now })
@@ -337,10 +337,10 @@ export async function claimReport(tx: Tx, id: string, now: Date): Promise<Claime
   return r ? { id: r.id, kind: r.kind, payload: r.payload as unknown[] } : null;
 }
 
-export type ReportOutcome = { state: "ENVOYE"; ids: number[] } | { state: "REFUSE"; failure: string } | { state: "EN_ATTENTE" };
+export type DeclarationOutcome = { state: "ENVOYE"; ids: number[] } | { state: "REFUSE"; failure: string } | { state: "EN_ATTENTE" };
 
 /** Tranche un envoi incertain. `EN_ATTENTE` : l'appel n'est pas parti (ou rien retrouvé), il repartira. */
-export async function settleReport(tx: Tx, id: string, o: ReportOutcome, now: Date): Promise<"OK" | "DEJA_TRANCHE"> {
+export async function settleReport(tx: Tx, id: string, o: DeclarationOutcome, now: Date): Promise<"OK" | "DEJA_TRANCHE"> {
   const set =
     o.state === "ENVOYE"
       ? { state: "ENVOYE" as const, platformIds: o.ids, settledAt: now }
