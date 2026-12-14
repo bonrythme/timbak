@@ -5,8 +5,6 @@ import { emailSubjectSchema, emailTextSchema } from "../actions/schemas.js";
 export const quoteEmailRequestSchema = z
   .object({
     to: z.email().max(254),
-    // eslint-disable-next-line no-control-regex
-    toName: z.string().trim().max(100).refine((v) => !/[\u0000-\u001f\u007f]/.test(v), "caractère interdit").optional(),
     subject: emailSubjectSchema,
     text: emailTextSchema,
     /** Enregistrer l'adresse sur la fiche du client. */

@@ -65,6 +65,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       request.log.error({ errorName: error.name, sqlState: typeof cause?.code === "string" ? cause.code : undefined }, "erreur interne");
       return reply.code(500).send({ error: "ERREUR" });
     }
+    // Enregistrement vocal au-delà de la taille permise : même message que la durée dépassée.
+    if (status === 413 && request.url.startsWith("/quotes/dictation/audio")) return reply.code(413).send({ error: "TROP_LONG" });
     return reply.code(status).send({ error: "DONNEES_INVALIDES" });
   });
 

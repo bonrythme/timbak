@@ -1,4 +1,4 @@
-import { formatCents, type QuoteDetailDto, type QuoteEmailDraft } from "@timbak/shared";
+import { formatCents, quoteEmailRequestSchema, type QuoteDetailDto, type QuoteEmailDraft } from "@timbak/shared";
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
@@ -53,21 +53,43 @@ export function EnvoyerDevis(props: {
     e.preventDefault();
     if (!f || !draft) return;
     const to = f.to.trim();
-    if (!EMAIL_RE.test(to)) return setError("Indiquez l'adresse email du client.");
-    if (!f.subject.trim() || !f.text.trim()) return setError("L'objet et le message ne peuvent pas être vides.");
     const form = { ...f, to };
+    // Mêmes règles que le serveur (schéma partagé) : un refus a toujours un message qui dit quoi corriger.
+    const req = { to, subject: form.subject, text: form.text, saveEmailOnClient: form.saveEmailOnClient && to !== draft.to };
+    const checked = quoteEmailRequestSchema.safeParse(req);
+    if (!checked.success) {
+      const field = checked.error.issues[0]?.path[0];
+      return setError(
+        field === "to"
+          ? "Indiquez une adresse email valide pour le client."
+          : field === "subject"
+            ? "L'objet doit tenir sur une ligne (200 caractères au plus), sans tabulation."
+            : "L'objet et le message ne peuvent pas être vides.",
+      );
+    }
     setBusy(true);
     setError(null);
     let actionId: string | null = null;
     try {
-      const saveEmailOnClient = form.saveEmailOnClient && to !== draft.to;
-      const prepared = await props.api.prepareQuoteEmail(props.quote.id, { to, ...(draft.toName ? { toName: draft.toName } : {}), subject: form.subject, text: form.text, saveEmailOnClient });
+      const prepared = await props.api.prepareQuoteEmail(props.quote.id, checked.data);
       actionId = prepared.actionId;
       await props.api.approveAction(prepared.actionId, prepared.payloadSha256);
       props.onScheduled(prepared.actionId, form);
     } catch (err) {
-      // Préparé mais pas validé : on l'écarte, rien ne reste « à valider ».
-      if (actionId) await props.api.rejectAction(actionId).catch(() => undefined);
+      if (actionId) {
+        // Préparé mais validation sans réponse : la validation a pu passer quand même. On la reprend (annulation)
+        // puis on écarte l'action ; si c'est trop tard, l'envoi est parti et on le dit.
+        const late = await props.api.cancelAction(actionId).then(
+          () => false,
+          (e: unknown) => e instanceof ApiError && e.code === "TROP_TARD",
+        );
+        if (late) {
+          setError("Trop tard, c'est déjà parti.");
+          setBusy(false);
+          return;
+        }
+        await props.api.rejectAction(actionId).catch(() => undefined);
+      }
       setError(err instanceof ApiError && err.code === "ENVOI_INDISPONIBLE" ? "Impossible d'envoyer pour l'instant. Réessayez dans un moment." : errorMessage(err));
       setBusy(false);
     }

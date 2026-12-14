@@ -27,7 +27,7 @@ async function lockAction(tx: Tx, id: string): Promise<PendingActionRow | null> 
   return row ?? null;
 }
 
-export async function createPendingAction(tx: Tx, input: { orgId: string; kind: ActionKind; payload: unknown; source: string }): Promise<{ id: string }> {
+export async function createPendingAction(tx: Tx, input: { orgId: string; kind: ActionKind; payload: unknown; source: string }): Promise<{ id: string; payloadSha256: string }> {
   const parsed = parseActionPayload(input.kind, input.payload);
   if (!parsed.ok) throw new Error("createPendingAction : contenu invalide pour ce type d'action");
   const [row] = await tx
@@ -35,7 +35,7 @@ export async function createPendingAction(tx: Tx, input: { orgId: string; kind: 
     .values({ organizationId: input.orgId, kind: input.kind, payload: parsed.payload, payloadSha256: payloadSha256(input.kind, parsed.payload), source: input.source })
     .returning();
   await logEvent(tx, row!, "CREATED", null);
-  return { id: row!.id };
+  return { id: row!.id, payloadSha256: row!.payloadSha256 };
 }
 
 const FAILED_VISIBLE_MS = 30 * 24 * 60 * 60 * 1000;

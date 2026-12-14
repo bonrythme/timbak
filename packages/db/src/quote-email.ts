@@ -1,7 +1,7 @@
 import { defaultQuoteEmail, quoteAttachmentName, type QuoteEmailDraft, type QuoteEmailRequest } from "@timbak/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Tx } from "./org-context.js";
-import { createPendingAction, payloadSha256 } from "./pending-actions.js";
+import { createPendingAction, rejectPendingAction } from "./pending-actions.js";
 import { getQuote, getQuotePdf } from "./quotes.js";
 import { clients, organizations, pendingActions, quotes, users } from "./schema/index.js";
 
@@ -34,21 +34,38 @@ export async function getQuoteEmailDraft(tx: Tx, id: string, today: string, user
   };
 }
 
-export async function prepareQuoteEmail(tx: Tx, input: { orgId: string; quoteId: string; req: QuoteEmailRequest }): Promise<{ actionId: string; payloadSha256: string } | { error: QuoteEmailError }> {
+/** Nom du destinataire tiré de la fiche client, coupé à 100 caractères (limite du contenu d'une action) sans casser un caractère. */
+function recipientName(name: string | null | undefined): string | undefined {
+  const chars = Array.from((name ?? "").trim());
+  let out = "";
+  for (const ch of chars) {
+    if (out.length + ch.length > 100) break;
+    out += ch;
+  }
+  return out.trim() || undefined;
+}
+
+export async function prepareQuoteEmail(
+  tx: Tx,
+  input: { orgId: string; userId: string; quoteId: string; req: QuoteEmailRequest },
+): Promise<{ actionId: string; payloadSha256: string } | { error: QuoteEmailError }> {
   // Verrou sur le devis : deux demandes simultanées pour le même devis passent l'une après l'autre.
   const [q] = await tx.select({ status: quotes.status, number: quotes.number, total: quotes.totalTtcCents, clientId: quotes.clientId }).from(quotes).where(eq(quotes.id, input.quoteId)).for("update");
   if (!q) return { error: "INTROUVABLE" };
   if (!SENDABLE.has(q.status) || !q.number || q.total === null) return { error: "PAS_ENVOYABLE" };
-  const [inFlight] = await tx
-    .select({ id: pendingActions.id })
+  const previous = await tx
+    .select({ id: pendingActions.id, status: pendingActions.status })
     .from(pendingActions)
-    .where(and(eq(pendingActions.kind, "QUOTE_EMAIL"), inArray(pendingActions.status, ["PENDING_APPROVAL", "APPROVED", "EXECUTING"]), sql`${pendingActions.payload}->>'quoteId' = ${input.quoteId}`))
-    .limit(1);
-  if (inFlight) return { error: "ENVOI_EN_COURS" };
+    .where(and(eq(pendingActions.kind, "QUOTE_EMAIL"), inArray(pendingActions.status, ["PENDING_APPROVAL", "APPROVED", "EXECUTING"]), sql`${pendingActions.payload}->>'quoteId' = ${input.quoteId}`));
+  // Seul un envoi validé (en attente du délai ou en cours) bloque. Un ancien envoi jamais validé (réseau coupé après
+  // [Annuler], écran fermé) est écarté : il ne partirait jamais et bloquerait le dirigeant sans raison visible.
+  if (previous.some((a) => a.status !== "PENDING_APPROVAL")) return { error: "ENVOI_EN_COURS" };
+  for (const old of previous) await rejectPendingAction(tx, { id: old.id, userId: input.userId });
   const doc = await getQuotePdf(tx, input.quoteId);
   if (!doc) return { error: "PAS_ENVOYABLE" };
+  const [client] = q.clientId ? await tx.select({ name: clients.name }).from(clients).where(eq(clients.id, q.clientId)) : [];
   if (input.req.saveEmailOnClient && q.clientId) await tx.update(clients).set({ email: input.req.to, updatedAt: sql`now()` }).where(eq(clients.id, q.clientId));
-  const toName = input.req.toName?.trim();
+  const toName = recipientName(client?.name);
   const payload = {
     quoteId: input.quoteId,
     quoteNumber: q.number,
@@ -59,6 +76,6 @@ export async function prepareQuoteEmail(tx: Tx, input: { orgId: string; quoteId:
     subject: input.req.subject,
     text: input.req.text,
   };
-  const { id } = await createPendingAction(tx, { orgId: input.orgId, kind: "QUOTE_EMAIL", payload, source: "dirigeant" });
-  return { actionId: id, payloadSha256: payloadSha256("QUOTE_EMAIL", payload) };
+  const created = await createPendingAction(tx, { orgId: input.orgId, kind: "QUOTE_EMAIL", payload, source: "dirigeant" });
+  return { actionId: created.id, payloadSha256: created.payloadSha256 };
 }

@@ -46,6 +46,8 @@ export function quoteDictationRoutes(app: FastifyInstance, deps: DictationDeps):
       return refuse(reply, 422, "DICTEE_INCOMPRISE");
     }
     const built = buildDraftFromDictation(r.value as DictationResult, catalog, clients, settings);
+    // Rien de facturable entendu (bruit, phrase hors sujet) : aucun brouillon vide n'est créé.
+    if (built.draft.lines.length === 0) return refuse(reply, 422, "DICTEE_INCOMPRISE");
     const draft = quoteDraftInputSchema.safeParse(built.draft);
     if (!draft.success) return refuse(reply, 422, "DICTEE_INCOMPRISE");
     const created = await withOrgContext(deps.db, ctx, (tx) => createDraft(tx, draft.data, auth.userId));
@@ -67,10 +69,12 @@ export function quoteDictationRoutes(app: FastifyInstance, deps: DictationDeps):
     /** Audio brut ; durée annoncée par l'appareil dans `x-audio-seconds` (refus avant envoi au-delà de 5 min). */
     scope.post("/quotes/dictation/audio", { config: ADMIN_ONLY, bodyLimit: MAX_AUDIO_BYTES }, async (req, reply) => {
       const audio = req.body;
-      const seconds = Number(req.headers["x-audio-seconds"]);
+      const rawSeconds = req.headers["x-audio-seconds"];
+      const seconds = typeof rawSeconds === "string" && /^\d+(\.\d+)?$/.test(rawSeconds.trim()) ? Number(rawSeconds) : NaN;
       const mimeType = String(req.headers["content-type"] ?? "").split(";")[0]!.trim();
       if (!Buffer.isBuffer(audio) || audio.length === 0) return refuse(reply, 415, "PAS_UN_AUDIO");
-      if (!(seconds > 0) || seconds > MAX_AUDIO_SECONDS) return refuse(reply, 413, "TROP_LONG");
+      if (!(seconds > 0)) return refuse(reply, 400, "DONNEES_INVALIDES");
+      if (seconds > MAX_AUDIO_SECONDS) return refuse(reply, 413, "TROP_LONG");
       if (!deps.transcriber || !deps.llm) return refuse(reply, 503, "DICTEE_INDISPONIBLE");
       const auth = authOf(req);
       const t = await meteredTranscriber({ db: deps.db, now: deps.now, transcriber: deps.transcriber }, { orgId: auth.orgId, task: QUOTE_DICTATION }).transcribe({

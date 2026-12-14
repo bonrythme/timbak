@@ -84,6 +84,13 @@ describe("dictée d'un devis", () => {
     expect((await req(s.t, "POST", "/quotes/dictation", s.token, { text: "un truc" })).json()).toEqual({ error: "DICTEE_INCOMPRISE" });
     expect((await req(s.t, "GET", "/quotes", s.token)).json().quotes).toEqual([]);
 
+    // Rien de facturable entendu : 422, aucun brouillon vide.
+    const empty = await setup({ llm: createFakeLlm([final({ lines: [] })]) });
+    const e = await req(empty.t, "POST", "/quotes/dictation", empty.token, { text: "bruit d'atelier" });
+    expect(e.statusCode).toBe(422);
+    expect(e.json()).toEqual({ error: "DICTEE_INCOMPRISE" });
+    expect((await req(empty.t, "GET", "/quotes", empty.token)).json().quotes).toEqual([]);
+
     const off = await setup({ llm: null });
     expect((await req(off.t, "POST", "/quotes/dictation", off.token, { text: "un truc" })).statusCode).toBe(503);
 
@@ -96,9 +103,9 @@ describe("dictée d'un devis", () => {
     expect(llm.calls).toHaveLength(0);
   });
 
-  it("audio : transcrit puis préparé ; trop long → 413 ; sans durée → 413 ; type inconnu → 415", async () => {
+  it("audio : transcrit puis préparé ; trop long → 413 ; durée absente ou illisible → 400 ; type inconnu → 415 ; trop lourd → 413 TROP_LONG ; anonyme → 401", async () => {
     const transcriber = createFakeTranscriber("Pose de carrelage");
-    const s = await setup({ llm: createFakeLlm([final({ lines: [] })]), transcriber });
+    const s = await setup({ llm: createFakeLlm([final({ lines: [{ catalogItemId: null, label: "Pose", qty: "1", unit: "M2" }] })]), transcriber });
     const audio = (headers: Record<string, string>, body = Buffer.alloc(2_000, 1)) =>
       s.t.server.inject({ method: "POST", url: "/quotes/dictation/audio", headers: { authorization: `Bearer ${s.token}`, ...headers }, payload: body });
     const ok = await audio({ "content-type": "audio/webm;codecs=opus", "x-audio-seconds": "4" });
@@ -106,7 +113,13 @@ describe("dictée d'un devis", () => {
     expect(ok.json().heard).toBe("Pose de carrelage");
     expect(transcriber.calls).toBe(1);
     expect((await audio({ "content-type": "audio/webm", "x-audio-seconds": "301" })).statusCode).toBe(413);
-    expect((await audio({ "content-type": "audio/webm" })).statusCode).toBe(413);
+    expect((await audio({ "content-type": "audio/webm" })).statusCode).toBe(400);
+    expect((await audio({ "content-type": "audio/webm", "x-audio-seconds": "4abc" })).statusCode).toBe(400);
+    const heavy = await audio({ "content-type": "audio/webm", "x-audio-seconds": "4" }, Buffer.alloc(10 * 1024 * 1024 + 1, 1));
+    expect(heavy.statusCode).toBe(413);
+    expect(heavy.json()).toEqual({ error: "TROP_LONG" });
+    const anonymous = await s.t.server.inject({ method: "POST", url: "/quotes/dictation/audio", headers: { "content-type": "audio/webm", "x-audio-seconds": "4" }, payload: Buffer.alloc(10, 1) });
+    expect(anonymous.statusCode).toBe(401);
     expect((await audio({ "content-type": "video/webm", "x-audio-seconds": "4" })).statusCode).toBe(415);
     expect(transcriber.calls).toBe(1);
   });

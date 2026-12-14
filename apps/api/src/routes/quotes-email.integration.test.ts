@@ -49,7 +49,7 @@ async function signedQuote(t: T, token: string, clientEmail: string | null) {
   expect(signed.statusCode).toBe(200);
   return { id, clientId, number: signed.json().number as string };
 }
-const body = (over: object = {}) => ({ to: "payet@exemple.fr", toName: "Mme Payet", subject: "Devis", text: "Bonjour", saveEmailOnClient: false, ...over });
+const body = (over: object = {}) => ({ to: "payet@exemple.fr", subject: "Devis", text: "Bonjour", saveEmailOnClient: false, ...over });
 
 describe("envoi d'un devis signé", () => {
   it("texte proposé : adresse de la fiche, modèle fixe, montant, nom de la pièce jointe", async () => {
@@ -96,14 +96,17 @@ describe("envoi d'un devis signé", () => {
     expect((await req(t, "POST", `/actions/${actionId}/prepare-again`, token)).statusCode).toBe(409);
   });
 
-  it("un seul envoi en route par devis ; après [Annuler] puis « Ignorer », un nouvel envoi est possible", async () => {
+  it("un seul envoi validé par devis ; un ancien envoi jamais validé est écarté ; après [Annuler] puis « Ignorer », un nouvel envoi est possible", async () => {
     const t = testServer(app.db, new Date("2026-12-13T10:00:00Z"));
     const { token } = await newAdmin(t);
     const q = await signedQuote(t, token, "payet@exemple.fr");
+    // Envoi préparé puis abandonné (réseau coupé avant la validation) : il ne bloque pas le suivant, il est écarté.
+    const orphan = (await req(t, "POST", `/quotes/${q.id}/email`, token, body())).json();
     const first = (await req(t, "POST", `/quotes/${q.id}/email`, token, body())).json();
-    expect((await req(t, "POST", `/quotes/${q.id}/email`, token, body())).json()).toEqual({ error: "ENVOI_EN_COURS" });
+    expect(first.actionId).not.toBe(orphan.actionId);
+    expect((await req(t, "POST", `/actions/${orphan.actionId}/approve`, token, { payloadSha256: orphan.payloadSha256 })).statusCode).toBe(409);
     await req(t, "POST", `/actions/${first.actionId}/approve`, token, { payloadSha256: first.payloadSha256 });
-    expect((await req(t, "POST", `/quotes/${q.id}/email`, token, body())).statusCode).toBe(409);
+    expect((await req(t, "POST", `/quotes/${q.id}/email`, token, body())).json()).toEqual({ error: "ENVOI_EN_COURS" });
     expect((await req(t, "POST", `/actions/${first.actionId}/cancel`, token)).statusCode).toBe(200);
     expect((await req(t, "POST", `/actions/${first.actionId}/reject`, token)).statusCode).toBe(200);
     expect((await req(t, "POST", `/quotes/${q.id}/email`, token, body())).statusCode).toBe(201);
@@ -120,10 +123,43 @@ describe("envoi d'un devis signé", () => {
     expect((await req(t, "POST", `/quotes/${q.id}/email`, other.token, body())).statusCode).toBe(404);
     expect((await req(t, "GET", `/quotes/${q.id}/email-draft`, other.token)).statusCode).toBe(404);
     expect((await req(t, "POST", `/quotes/${q.id}/email`, token, body({ to: "pas-une-adresse" }))).statusCode).toBe(400);
-    expect((await req(t, "POST", `/quotes/${q.id}/email`, token, body({ toName: "a\u0007b" }))).statusCode).toBe(400);
+    // Le nom du destinataire vient de la fiche client, jamais de la demande.
+    expect((await req(t, "POST", `/quotes/${q.id}/email`, token, body({ toName: "Autre nom" }))).statusCode).toBe(400);
     const fieldCode = (await req(t, "POST", "/team/field-users", token, { displayName: "Léa" })).json().code as string;
     const field = (await t.server.inject({ method: "POST", url: "/auth/pair", payload: { code: fieldCode } })).json().token as string;
     expect((await req(t, "POST", `/quotes/${q.id}/email`, field, body())).statusCode).toBe(403);
     expect((await req(t, "GET", `/quotes/${q.id}/email-draft`, field)).statusCode).toBe(403);
   });
+
+  it("nom de client de 120 caractères : l'envoi se prépare, nom coupé à 100 dans l'envoi", async () => {
+    const t = testServer(app.db, new Date("2026-12-13T10:00:00Z"));
+    const { token } = await newAdmin(t);
+    const q = await signedQuote(t, token, "payet@exemple.fr");
+    const longName = "É".repeat(120);
+    expect((await req(t, "PUT", `/clients/${q.clientId}`, token, { name: longName, email: "payet@exemple.fr", phone: null, addressLine1: "1 chemin", addressLine2: null, postalCode: "97410", city: "Saint-Pierre" })).statusCode).toBe(200);
+    const prep = await req(t, "POST", `/quotes/${q.id}/email`, token, body());
+    expect(prep.statusCode).toBe(201);
+    const action = (await req(t, "GET", `/actions/${prep.json().actionId}`, token)).json();
+    expect(action.payload.toName).toBe("É".repeat(100));
+    expect((await req(t, "POST", `/actions/${prep.json().actionId}/approve`, token, { payloadSha256: prep.json().payloadSha256 })).statusCode).toBe(200);
+  });
+
+  for (const [what, path] of [
+    ["refusé", "refuse"],
+    ["remplacé (Corriger)", "correct"],
+  ] as const) {
+    it(`devis ${what} pendant le délai de 5 s → rien ne part, FAILED`, async () => {
+      const t = testServer(app.db, new Date("2026-12-13T10:00:00Z"));
+      const { token } = await newAdmin(t);
+      const q = await signedQuote(t, token, "payet@exemple.fr");
+      const prep = (await req(t, "POST", `/quotes/${q.id}/email`, token, body())).json();
+      expect((await req(t, "POST", `/actions/${prep.actionId}/approve`, token, { payloadSha256: prep.payloadSha256 })).statusCode).toBe(200);
+      expect((await req(t, "POST", `/quotes/${q.id}/${path}`, token)).statusCode).toBeLessThan(300);
+      t.clock.now = new Date("2026-12-13T10:00:05Z");
+      const before = t.email.sentEmails.length;
+      const job = [...t.scheduler.jobs.values()].at(-1)!.job;
+      expect(await processActionJob({ db: app.db, email: t.email, now: () => t.clock.now }, job)).toBe("FAILED");
+      expect(t.email.sentEmails.length).toBe(before);
+    });
+  }
 });

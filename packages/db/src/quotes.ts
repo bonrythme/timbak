@@ -535,13 +535,13 @@ export async function signQuote(tx: Tx, id: string, deps: SignDeps): Promise<{ n
   return { number, sha256 };
 }
 
-export async function getQuotePdf(tx: Tx, id: string): Promise<{ number: string; pdf: Buffer; sha256: string } | null> {
+export async function getQuotePdf(tx: Tx, id: string): Promise<{ number: string; status: QuoteStatus; pdf: Buffer; sha256: string } | null> {
   const [r] = await tx
-    .select({ number: quotes.number, pdf: quoteDocuments.pdf, sha256: quoteDocuments.sha256 })
+    .select({ number: quotes.number, status: quotes.status, pdf: quoteDocuments.pdf, sha256: quoteDocuments.sha256 })
     .from(quoteDocuments)
     .innerJoin(quotes, eq(quotes.id, quoteDocuments.quoteId))
     .where(eq(quoteDocuments.quoteId, id));
-  return r && r.number ? { number: r.number, pdf: r.pdf, sha256: r.sha256 } : null;
+  return r && r.number ? { number: r.number, status: r.status, pdf: r.pdf, sha256: r.sha256 } : null;
 }
 
 /**

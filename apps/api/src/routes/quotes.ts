@@ -250,7 +250,7 @@ export function quoteRoutes(app: FastifyInstance, deps: QuoteDeps): void {
     const body = quoteEmailRequestSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
     const auth = authOf(request);
-    const r = await run(auth, (tx) => prepareQuoteEmail(tx, { orgId: auth.orgId, quoteId: id, req: body.data }));
+    const r = await run(auth, (tx) => prepareQuoteEmail(tx, { orgId: auth.orgId, userId: auth.userId, quoteId: id, req: body.data }));
     if ("error" in r) return fail(reply, r.error);
     return reply.code(201).send(quoteEmailResponseSchema.parse(r));
   });

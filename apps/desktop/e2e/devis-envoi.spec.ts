@@ -30,7 +30,7 @@ test("envoyer un devis signé : texte proposé, [Annuler] sans envoi, puis envoi
 
   // Client sans email : l'adresse est obligatoire.
   await page.getByRole("button", { name: "Envoyer", exact: true }).click();
-  await expect(page.getByText("Indiquez l'adresse email du client.")).toBeVisible();
+  await expect(page.getByText("Indiquez une adresse email valide pour le client.")).toBeVisible();
   await page.getByLabel(/^Pour/).fill("payet@exemple.fr");
   await expect(page.getByRole("checkbox", { name: "Enregistrer cette adresse sur la fiche du client" })).toBeChecked();
   await page.getByLabel("Message").fill("Bonjour Madame Payet,\nVoici votre devis.");

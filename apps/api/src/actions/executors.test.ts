@@ -40,7 +40,8 @@ describe("exécuteur QUOTE_EMAIL (T2.2 étape 2)", () => {
     subject: "Devis D-2026-0001",
     text: "Bonjour",
   };
-  const loader = (found: { number: string; pdf: Uint8Array; sha256: string } | null) => vi.fn(async () => found);
+  const loader = (found: { number: string; pdf: Uint8Array; sha256: string; status?: string } | null) =>
+    vi.fn(async () => (found ? { status: "SIGNE", ...found } : null));
 
   it("envoie le PDF relu en base, en pièce jointe nommée d'après le numéro, avec le contexte", async () => {
     const email = createFakeSender();
@@ -70,5 +71,21 @@ describe("exécuteur QUOTE_EMAIL (T2.2 étape 2)", () => {
   it("numéro en base différent de celui validé → ERREUR", async () => {
     const email = createFakeSender();
     expect(await executeAction("QUOTE_EMAIL", quotePayload, { email, loadQuotePdf: loader({ number: "D-2026-0002", pdf, sha256: sha }) }, context)).toEqual({ ok: false, outcome: "ERREUR" });
+  });
+  it("devis plus signé ni accepté (refusé, annulé, remplacé) → ERREUR ; accepté → envoyé", async () => {
+    const email = createFakeSender();
+    for (const status of ["REFUSE", "ANNULE", "REMPLACE"]) {
+      expect(await executeAction("QUOTE_EMAIL", quotePayload, { email, loadQuotePdf: loader({ number: "D-2026-0001", pdf, sha256: sha, status }) }, context)).toEqual({ ok: false, outcome: "ERREUR" });
+    }
+    expect(email.sentEmails).toHaveLength(0);
+    expect(await executeAction("QUOTE_EMAIL", quotePayload, { email, loadQuotePdf: loader({ number: "D-2026-0001", pdf, sha256: sha, status: "ACCEPTE" }) }, context)).toEqual({ ok: true });
+  });
+  it("panne de lecture du PDF → ERREUR immédiate, rien n'est envoyé", async () => {
+    const email = createFakeSender();
+    const loadQuotePdf = vi.fn(async () => {
+      throw new Error("base indisponible");
+    });
+    expect(await executeAction("QUOTE_EMAIL", quotePayload, { email, loadQuotePdf }, context)).toEqual({ ok: false, outcome: "ERREUR" });
+    expect(email.sentEmails).toHaveLength(0);
   });
 });

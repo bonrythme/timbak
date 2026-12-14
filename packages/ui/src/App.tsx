@@ -113,14 +113,22 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     setView({ name: "devis-signe", quote });
   }
 
-  /** Le worker envoie juste après le délai : on relit le devis un peu plus tard pour afficher « Envoyé le … ». */
-  function refreshQuoteLater(quoteId: string) {
+  /**
+   * Le worker envoie juste après le délai : on relit le devis un peu plus tard pour afficher « Envoyé le … »,
+   * jusqu'à 3 fois si l'envoi n'est pas encore terminé (worker plus lent).
+   */
+  function refreshQuoteLater(quoteId: string, sentBefore: string | null = null, attempt = 0) {
+    const delays = [2500, 5000, 10_000];
     setTimeout(() => {
       void api.quote(quoteId).then(
-        (fresh) => setView((v) => (v.name === "devis-signe" && v.quote.id === quoteId ? { ...v, quote: fresh } : v)),
+        (fresh) => {
+          setView((v) => (v.name === "devis-signe" && v.quote.id === quoteId ? { ...v, quote: fresh } : v));
+          const done = fresh.lastEmail !== null && fresh.lastEmail.at !== sentBefore;
+          if (!done && attempt + 1 < delays.length) refreshQuoteLater(quoteId, sentBefore, attempt + 1);
+        },
         () => undefined,
       );
-    }, 2500);
+    }, delays[attempt]);
   }
 
   async function newQuote() {
@@ -165,7 +173,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
         setView({ name: "devis-envoi", quote: quoteEmail.quote, initial: quoteEmail.form });
       } catch (e) {
         flash(e instanceof ApiError && e.code === "TROP_TARD" ? "Trop tard, c'est déjà parti." : "Une erreur est survenue. Réessayez.", "info");
-        refreshQuoteLater(quoteEmail.quote.id);
+        refreshQuoteLater(quoteEmail.quote.id, quoteEmail.quote.lastEmail?.at ?? null);
       }
       return;
     }
@@ -190,7 +198,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     const quoteEmail = quoteEmails.current.get(id);
     if (quoteEmail) {
       quoteEmails.current.delete(id);
-      refreshQuoteLater(quoteEmail.quote.id);
+      refreshQuoteLater(quoteEmail.quote.id, quoteEmail.quote.lastEmail?.at ?? null);
     }
     setRefreshKey((n) => n + 1);
   }
