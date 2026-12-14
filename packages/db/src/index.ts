@@ -113,6 +113,7 @@ export {
   countToMatch,
   createAccount,
   getAvailable,
+  getToMatchView,
   listAccounts,
   listImports,
   listMatched,

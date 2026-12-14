@@ -336,6 +336,20 @@ export async function listToMatch(tx: Tx): Promise<ToMatchDto[]> {
   return out.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
 }
 
+/** Écran « À pointer » : opérations et propositions, de quoi choisir une autre facture ou période, pointages récents. */
+export async function getToMatchView(tx: Tx) {
+  const lines = await listToMatch(tx);
+  const ctx = await matchContext(tx);
+  return {
+    lines,
+    openInvoices: ctx.openInvoices.map((i) => ({ id: i.id, number: i.number, clientName: i.clientName, restCents: i.restCents })),
+    unpaidUrssaf: [...ctx.unpaidUrssaf],
+    micro: ctx.micro,
+    franchise: ctx.franchise,
+    matched: await listMatched(tx),
+  };
+}
+
 /** Nombre d'opérations à pointer (carte d'accueil). */
 export async function countToMatch(tx: Tx): Promise<number> {
   return (await listToMatch(tx)).length;
