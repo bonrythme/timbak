@@ -7,3 +7,4 @@ export * from "./actions/index.js";
 export * from "./ai/index.js";
 export * from "./stock/index.js";
 export * from "./catalog/index.js";
+export * from "./quotes/index.js";

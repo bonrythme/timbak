@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stampSvg } from "./stamp.js";
+import { STAMP_FONT, STAMP_TEXT_WIDTH, stampLayout, stampSvg } from "./stamp.js";
 
 const base = { legalName: "PLOMBERIE DU LAGON", addressLine1: "12 RUE DES LILAS", addressLine2: null, postalCode: "97400", city: "SAINT-DENIS", siret: "99900000100019" };
 
@@ -46,5 +46,26 @@ describe("stampSvg", () => {
     expect(long).toHaveLength(2);
     for (const m of long) expect(m[1]).toMatch(/textLength="330" lengthAdjust="spacingAndGlyphs"/);
     expect(stampSvg(base)).not.toContain("textLength");
+  });
+});
+
+describe("stampLayout", () => {
+  it("le SVG est le rendu exact de la mise en page", () => {
+    const layout = stampLayout({ ...base, addressLine2: "BAT B" });
+    const svg = stampSvg({ ...base, addressLine2: "BAT B" });
+    const texts = [...svg.matchAll(/<text x="(\d+)" y="(\d+)"[^>]*font-size="(\d+)"[^>]*>([^<]*)<\/text>/g)].map((m) => ({ x: +m[1]!, y: +m[2]!, size: +m[3]!, text: m[4]! }));
+    expect(texts).toEqual(layout.rows.map((r) => ({ x: r.x, y: r.y, size: r.size, text: r.text })));
+    expect(layout.width).toBe(360);
+    expect(layout.height).toBe(160);
+  });
+  it("police figée : Helvetica (polices standard PDF, ADR-016)", () => {
+    expect(STAMP_FONT).toBe("Helvetica");
+    expect(stampSvg(base)).toContain('font-family="Helvetica, Arial, sans-serif"');
+  });
+  it("utilise la mesure réelle quand elle est fournie", () => {
+    const narrow = stampLayout(base, () => 10);
+    expect(narrow.rows.every((r) => r.fitWidth === null)).toBe(true);
+    const wide = stampLayout(base, () => 1_000);
+    expect(wide.rows.every((r) => r.fitWidth === STAMP_TEXT_WIDTH)).toBe(true);
   });
 });

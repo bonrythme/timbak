@@ -1,0 +1,3494 @@
+{
+  "id": "16957ea1-709b-454e-ad97-0e021002574c",
+  "prevId": "ee0c24c4-7693-4b75-b840-163ad4bf392a",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.company_memory": {
+      "name": "company_memory",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "schema_version": {
+          "name": "schema_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "data": {
+          "name": "data",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "company_memory_organization_id_organizations_id_fk": {
+          "name": "company_memory_organization_id_organizations_id_fk",
+          "tableFrom": "company_memory",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "company_memory_user_same_org_fk": {
+          "name": "company_memory_user_same_org_fk",
+          "tableFrom": "company_memory",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "updated_by"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "company_memory_pk": {
+          "name": "company_memory_pk",
+          "columns": [
+            "organization_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "company_memory_object": {
+          "name": "company_memory_object",
+          "value": "jsonb_typeof(\"company_memory\".\"data\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.login_codes": {
+      "name": "login_codes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code_hash": {
+          "name": "code_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "consumed_at": {
+          "name": "consumed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "login_codes_organization_id_organizations_id_fk": {
+          "name": "login_codes_organization_id_organizations_id_fk",
+          "tableFrom": "login_codes",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "login_codes_user_same_org_fk": {
+          "name": "login_codes_user_same_org_fk",
+          "tableFrom": "login_codes",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.organization_tax_settings": {
+      "name": "organization_tax_settings",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "territory": {
+          "name": "territory",
+          "type": "territory",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_micro": {
+          "name": "is_micro",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "micro_activity": {
+          "name": "micro_activity",
+          "type": "tax_activity_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cfp_category": {
+          "name": "cfp_category",
+          "type": "tax_activity_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "vl_option": {
+          "name": "vl_option",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "activity_start": {
+          "name": "activity_start",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "charges_vat": {
+          "name": "charges_vat",
+          "type": "charges_vat",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "confirmed_rates": {
+          "name": "confirmed_rates",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "confirmed_by": {
+          "name": "confirmed_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "tax_settings_org_latest_idx": {
+          "name": "tax_settings_org_latest_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "confirmed_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "organization_tax_settings_organization_id_organizations_id_fk": {
+          "name": "organization_tax_settings_organization_id_organizations_id_fk",
+          "tableFrom": "organization_tax_settings",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "tax_settings_user_same_org_fk": {
+          "name": "tax_settings_user_same_org_fk",
+          "tableFrom": "organization_tax_settings",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "confirmed_by"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "tax_settings_micro_consistent": {
+          "name": "tax_settings_micro_consistent",
+          "value": "CASE WHEN \"organization_tax_settings\".\"is_micro\" THEN \"organization_tax_settings\".\"micro_activity\" IN ('VENTE', 'SERVICES_BIC', 'LIBERAL_BNC', 'LIBERAL_CIPAV') AND \"organization_tax_settings\".\"cfp_category\" IN ('ARTISAN', 'COMMERCANT', 'LIBERAL') AND \"organization_tax_settings\".\"vl_option\" IS NOT NULL\n          ELSE \"organization_tax_settings\".\"micro_activity\" IS NULL AND \"organization_tax_settings\".\"cfp_category\" IS NULL AND \"organization_tax_settings\".\"vl_option\" IS NULL END"
+        },
+        "tax_settings_rates_array": {
+          "name": "tax_settings_rates_array",
+          "value": "jsonb_typeof(\"organization_tax_settings\".\"confirmed_rates\") = 'array'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.organizations": {
+      "name": "organizations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "siret": {
+          "name": "siret",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "legal_name": {
+          "name": "legal_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "address_line1": {
+          "name": "address_line1",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "address_line2": {
+          "name": "address_line2",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "postal_code": {
+          "name": "postal_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "city": {
+          "name": "city",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "legal_form_code": {
+          "name": "legal_form_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "naf_code": {
+          "name": "naf_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "naf_nomenclature": {
+          "name": "naf_nomenclature",
+          "type": "naf_nomenclature",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "identity_source": {
+          "name": "identity_source",
+          "type": "identity_source",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "identity_confirmed_at": {
+          "name": "identity_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "trade_pack": {
+          "name": "trade_pack",
+          "type": "trade_pack",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "has_accountant": {
+          "name": "has_accountant",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "taxes_deferred_at": {
+          "name": "taxes_deferred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "memory_deferred_at": {
+          "name": "memory_deferred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "signature_deferred_at": {
+          "name": "signature_deferred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "onboarding_completed_at": {
+          "name": "onboarding_completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "organizations_siret_format": {
+          "name": "organizations_siret_format",
+          "value": "\"organizations\".\"siret\" ~ '^[0-9]{14}$'"
+        },
+        "organizations_postal_code_format": {
+          "name": "organizations_postal_code_format",
+          "value": "\"organizations\".\"postal_code\" ~ '^[0-9]{5}$'"
+        },
+        "organizations_legal_form_format": {
+          "name": "organizations_legal_form_format",
+          "value": "\"organizations\".\"legal_form_code\" ~ '^[0-9]{4}$'"
+        },
+        "organizations_naf_format": {
+          "name": "organizations_naf_format",
+          "value": "\"organizations\".\"naf_code\" ~ '^[0-9]{2}\\.?[0-9]{2}[A-Z]$'"
+        },
+        "organizations_text_lengths": {
+          "name": "organizations_text_lengths",
+          "value": "char_length(\"organizations\".\"legal_name\") <= 200 AND char_length(\"organizations\".\"address_line1\") <= 200 AND char_length(\"organizations\".\"address_line2\") <= 200 AND char_length(\"organizations\".\"city\") <= 100"
+        },
+        "organizations_naf_pair": {
+          "name": "organizations_naf_pair",
+          "value": "(\"organizations\".\"naf_code\" IS NULL) = (\"organizations\".\"naf_nomenclature\" IS NULL)"
+        },
+        "organizations_identity_complete": {
+          "name": "organizations_identity_complete",
+          "value": "\"organizations\".\"identity_confirmed_at\" IS NULL OR (\"organizations\".\"legal_name\" IS NOT NULL AND \"organizations\".\"address_line1\" IS NOT NULL AND \"organizations\".\"postal_code\" IS NOT NULL AND \"organizations\".\"city\" IS NOT NULL AND \"organizations\".\"legal_form_code\" IS NOT NULL AND \"organizations\".\"identity_source\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pairing_codes": {
+      "name": "pairing_codes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code_hash": {
+          "name": "code_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "consumed_at": {
+          "name": "consumed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "pairing_codes_organization_id_organizations_id_fk": {
+          "name": "pairing_codes_organization_id_organizations_id_fk",
+          "tableFrom": "pairing_codes",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pairing_codes_user_same_org_fk": {
+          "name": "pairing_codes_user_same_org_fk",
+          "tableFrom": "pairing_codes",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pairing_codes_creator_same_org_fk": {
+          "name": "pairing_codes_creator_same_org_fk",
+          "tableFrom": "pairing_codes",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "created_by"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pairing_codes_code_hash_unique": {
+          "name": "pairing_codes_code_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "code_hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.sessions": {
+      "name": "sessions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_used_at": {
+          "name": "last_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "sessions_organization_id_organizations_id_fk": {
+          "name": "sessions_organization_id_organizations_id_fk",
+          "tableFrom": "sessions",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "sessions_user_same_org_fk": {
+          "name": "sessions_user_same_org_fk",
+          "tableFrom": "sessions",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sessions_token_hash_unique": {
+          "name": "sessions_token_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.tax_rates": {
+      "name": "tax_rates",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "tax": {
+          "name": "tax",
+          "type": "tax_kind",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "territory": {
+          "name": "territory",
+          "type": "territory",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "activity_type": {
+          "name": "activity_type",
+          "type": "tax_activity_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "period": {
+          "name": "period",
+          "type": "tax_period",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "effective_from": {
+          "name": "effective_from",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rate_bp": {
+          "name": "rate_bp",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_url": {
+          "name": "source_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified_on": {
+          "name": "verified_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "tax_rates_version_unique": {
+          "name": "tax_rates_version_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tax",
+            "territory",
+            "activity_type",
+            "period",
+            "effective_from"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "tax_rates_bp_range": {
+          "name": "tax_rates_bp_range",
+          "value": "\"tax_rates\".\"rate_bp\" IS NULL OR \"tax_rates\".\"rate_bp\" BETWEEN 0 AND 10000"
+        },
+        "tax_rates_activity_matches_tax": {
+          "name": "tax_rates_activity_matches_tax",
+          "value": "(tax = 'TVA' AND activity_type IN ('NORMAL', 'INTERMEDIAIRE', 'REDUIT', 'PARTICULIER', 'DOM_1_75', 'DOM_1_05')) OR (tax = 'URSSAF_MICRO' AND activity_type IN ('VENTE', 'SERVICES_BIC', 'LIBERAL_BNC', 'LIBERAL_CIPAV')) OR (tax = 'VL_MICRO' AND activity_type IN ('VENTE', 'SERVICES_BIC', 'LIBERAL_BNC', 'LIBERAL_CIPAV')) OR (tax = 'CFP_MICRO' AND activity_type IN ('ARTISAN', 'COMMERCANT', 'LIBERAL'))"
+        },
+        "tax_rates_source_https": {
+          "name": "tax_rates_source_https",
+          "value": "\"tax_rates\".\"source_url\" ~ '^https://[^/[:space:]]+\\.[^/[:space:]]+'"
+        },
+        "tax_rates_label_not_blank": {
+          "name": "tax_rates_label_not_blank",
+          "value": "btrim(\"tax_rates\".\"label\") <> ''"
+        },
+        "tax_rates_period_matches": {
+          "name": "tax_rates_period_matches",
+          "value": "(\"tax_rates\".\"period\" <> 'ALL') = (\"tax_rates\".\"tax\" = 'URSSAF_MICRO' AND \"tax_rates\".\"territory\" IN ('REUNION', 'GUADELOUPE', 'MARTINIQUE', 'GUYANE'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.users": {
+      "name": "users",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "display_name": {
+          "name": "display_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "user_role",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "user_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'ACTIVE'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "disabled_at": {
+          "name": "disabled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "users_organization_id_organizations_id_fk": {
+          "name": "users_organization_id_organizations_id_fk",
+          "tableFrom": "users",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "users_email_unique": {
+          "name": "users_email_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "email"
+          ]
+        },
+        "users_org_id_unique": {
+          "name": "users_org_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "users_admin_has_email": {
+          "name": "users_admin_has_email",
+          "value": "\"users\".\"role\" <> 'ADMIN' OR \"users\".\"email\" IS NOT NULL"
+        },
+        "users_email_normalized": {
+          "name": "users_email_normalized",
+          "value": "\"users\".\"email\" = lower(btrim(\"users\".\"email\"))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.leader_signatures": {
+      "name": "leader_signatures",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "image_png": {
+          "name": "image_png",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "signature_source",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "replaced_at": {
+          "name": "replaced_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "leader_signatures_one_active": {
+          "name": "leader_signatures_one_active",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"leader_signatures\".\"replaced_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "leader_signatures_org_created_idx": {
+          "name": "leader_signatures_org_created_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "leader_signatures_organization_id_organizations_id_fk": {
+          "name": "leader_signatures_organization_id_organizations_id_fk",
+          "tableFrom": "leader_signatures",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "leader_signatures_user_same_org_fk": {
+          "name": "leader_signatures_user_same_org_fk",
+          "tableFrom": "leader_signatures",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "leader_signatures_size": {
+          "name": "leader_signatures_size",
+          "value": "octet_length(\"leader_signatures\".\"image_png\") BETWEEN 8 AND 204800"
+        },
+        "leader_signatures_sha256": {
+          "name": "leader_signatures_sha256",
+          "value": "\"leader_signatures\".\"sha256\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pending_action_events": {
+      "name": "pending_action_events",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action_id": {
+          "name": "action_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event": {
+          "name": "event",
+          "type": "pending_action_event",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "payload_sha256": {
+          "name": "payload_sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "pending_action_events_action_idx": {
+          "name": "pending_action_events_action_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "action_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "pending_action_events_organization_id_organizations_id_fk": {
+          "name": "pending_action_events_organization_id_organizations_id_fk",
+          "tableFrom": "pending_action_events",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pending_action_events_action_same_org_fk": {
+          "name": "pending_action_events_action_same_org_fk",
+          "tableFrom": "pending_action_events",
+          "tableTo": "pending_actions",
+          "columnsFrom": [
+            "organization_id",
+            "action_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pending_action_events_user_same_org_fk": {
+          "name": "pending_action_events_user_same_org_fk",
+          "tableFrom": "pending_action_events",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "pending_action_events_sha256": {
+          "name": "pending_action_events_sha256",
+          "value": "\"pending_action_events\".\"payload_sha256\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pending_actions": {
+      "name": "pending_actions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "pending_action_kind",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payload_sha256": {
+          "name": "payload_sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "pending_action_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'PENDING_APPROVAL'"
+        },
+        "approval_id": {
+          "name": "approval_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "approved_by": {
+          "name": "approved_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "approved_at": {
+          "name": "approved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "execute_at": {
+          "name": "execute_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "pending_action_outcome",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "pending_actions_org_id_uq": {
+          "name": "pending_actions_org_id_uq",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "pending_actions_org_status_idx": {
+          "name": "pending_actions_org_status_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "pending_actions_organization_id_organizations_id_fk": {
+          "name": "pending_actions_organization_id_organizations_id_fk",
+          "tableFrom": "pending_actions",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pending_actions_approver_same_org_fk": {
+          "name": "pending_actions_approver_same_org_fk",
+          "tableFrom": "pending_actions",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "approved_by"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "pending_actions_sha256": {
+          "name": "pending_actions_sha256",
+          "value": "\"pending_actions\".\"payload_sha256\" ~ '^[0-9a-f]{64}$'"
+        },
+        "pending_actions_source": {
+          "name": "pending_actions_source",
+          "value": "char_length(\"pending_actions\".\"source\") BETWEEN 1 AND 40"
+        },
+        "pending_actions_approval_fields": {
+          "name": "pending_actions_approval_fields",
+          "value": "CASE WHEN \"pending_actions\".\"status\" IN ('PENDING_APPROVAL', 'REJECTED')\n            THEN \"pending_actions\".\"approval_id\" IS NULL AND \"pending_actions\".\"approved_by\" IS NULL AND \"pending_actions\".\"approved_at\" IS NULL AND \"pending_actions\".\"execute_at\" IS NULL\n            ELSE \"pending_actions\".\"approval_id\" IS NOT NULL AND \"pending_actions\".\"approved_by\" IS NOT NULL AND \"pending_actions\".\"approved_at\" IS NOT NULL AND \"pending_actions\".\"execute_at\" IS NOT NULL END"
+        },
+        "pending_actions_outcome": {
+          "name": "pending_actions_outcome",
+          "value": "(\"pending_actions\".\"status\" = 'FAILED') = (\"pending_actions\".\"outcome\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.ai_usage": {
+      "name": "ai_usage",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "provider": {
+          "name": "provider",
+          "type": "ai_provider",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "task": {
+          "name": "task",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input_tokens": {
+          "name": "input_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "output_tokens": {
+          "name": "output_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "audio_seconds": {
+          "name": "audio_seconds",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "pages": {
+          "name": "pages",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "price_version": {
+          "name": "price_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "ai_usage_org_created_idx": {
+          "name": "ai_usage_org_created_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "ai_usage_organization_id_organizations_id_fk": {
+          "name": "ai_usage_organization_id_organizations_id_fk",
+          "tableFrom": "ai_usage",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "ai_usage_counts": {
+          "name": "ai_usage_counts",
+          "value": "\"ai_usage\".\"input_tokens\" >= 0 AND \"ai_usage\".\"output_tokens\" >= 0 AND \"ai_usage\".\"audio_seconds\" >= 0"
+        },
+        "ai_usage_text_lengths": {
+          "name": "ai_usage_text_lengths",
+          "value": "char_length(\"ai_usage\".\"model\") BETWEEN 1 AND 80 AND char_length(\"ai_usage\".\"task\") BETWEEN 1 AND 40 AND char_length(\"ai_usage\".\"price_version\") BETWEEN 1 AND 20"
+        },
+        "ai_usage_pages": {
+          "name": "ai_usage_pages",
+          "value": "\"ai_usage\".\"pages\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.catalog_items": {
+      "name": "catalog_items",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "catalog_kind",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "unit": {
+          "name": "unit",
+          "type": "stock_unit",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "unit_price_cents": {
+          "name": "unit_price_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vat_category": {
+          "name": "vat_category",
+          "type": "tax_activity_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "purchase_price_cents": {
+          "name": "purchase_price_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "catalog_items_org_id_uq": {
+          "name": "catalog_items_org_id_uq",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "catalog_items_org_label_uq": {
+          "name": "catalog_items_org_label_uq",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"label\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"catalog_items\".\"archived_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "catalog_items_organization_id_organizations_id_fk": {
+          "name": "catalog_items_organization_id_organizations_id_fk",
+          "tableFrom": "catalog_items",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "catalog_items_creator_same_org_fk": {
+          "name": "catalog_items_creator_same_org_fk",
+          "tableFrom": "catalog_items",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "created_by"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "catalog_items_label": {
+          "name": "catalog_items_label",
+          "value": "char_length(\"catalog_items\".\"label\") BETWEEN 1 AND 120 AND \"catalog_items\".\"label\" !~ '[[:cntrl:]]'"
+        },
+        "catalog_items_reference": {
+          "name": "catalog_items_reference",
+          "value": "\"catalog_items\".\"reference\" IS NULL OR (char_length(\"catalog_items\".\"reference\") BETWEEN 1 AND 40 AND \"catalog_items\".\"reference\" !~ '[[:cntrl:]]')"
+        },
+        "catalog_items_prices": {
+          "name": "catalog_items_prices",
+          "value": "\"catalog_items\".\"unit_price_cents\" BETWEEN 0 AND 100000000 AND (\"catalog_items\".\"purchase_price_cents\" IS NULL OR \"catalog_items\".\"purchase_price_cents\" BETWEEN 0 AND 100000000)"
+        },
+        "catalog_items_vat": {
+          "name": "catalog_items_vat",
+          "value": "\"catalog_items\".\"vat_category\" IN ('NORMAL', 'INTERMEDIAIRE', 'REDUIT', 'PARTICULIER', 'DOM_1_75', 'DOM_1_05')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.stock_levels": {
+      "name": "stock_levels",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "physical_milli": {
+          "name": "physical_milli",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "reserved_milli": {
+          "name": "reserved_milli",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "stock_levels_organization_id_organizations_id_fk": {
+          "name": "stock_levels_organization_id_organizations_id_fk",
+          "tableFrom": "stock_levels",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "stock_levels_item_same_org_fk": {
+          "name": "stock_levels_item_same_org_fk",
+          "tableFrom": "stock_levels",
+          "tableTo": "catalog_items",
+          "columnsFrom": [
+            "organization_id",
+            "item_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "stock_levels_pk": {
+          "name": "stock_levels_pk",
+          "columns": [
+            "organization_id",
+            "item_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "stock_levels_reserved_non_negative": {
+          "name": "stock_levels_reserved_non_negative",
+          "value": "\"stock_levels\".\"reserved_milli\" >= 0"
+        },
+        "stock_levels_bounds": {
+          "name": "stock_levels_bounds",
+          "value": "abs(\"stock_levels\".\"physical_milli\") <= 1000000000 AND \"stock_levels\".\"reserved_milli\" <= 1000000000"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.stock_movements": {
+      "name": "stock_movements",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "stock_movement_kind",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "physical_delta_milli": {
+          "name": "physical_delta_milli",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reserved_delta_milli": {
+          "name": "reserved_delta_milli",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_kind": {
+          "name": "source_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_id": {
+          "name": "source_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "stock_movements_item_at_idx": {
+          "name": "stock_movements_item_at_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "item_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "stock_movements_organization_id_organizations_id_fk": {
+          "name": "stock_movements_organization_id_organizations_id_fk",
+          "tableFrom": "stock_movements",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "stock_movements_item_same_org_fk": {
+          "name": "stock_movements_item_same_org_fk",
+          "tableFrom": "stock_movements",
+          "tableTo": "catalog_items",
+          "columnsFrom": [
+            "organization_id",
+            "item_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "stock_movements_user_same_org_fk": {
+          "name": "stock_movements_user_same_org_fk",
+          "tableFrom": "stock_movements",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "stock_movements_signs": {
+          "name": "stock_movements_signs",
+          "value": "CASE \"stock_movements\".\"kind\"\n        WHEN 'RECEPTION' THEN \"stock_movements\".\"physical_delta_milli\" > 0 AND \"stock_movements\".\"reserved_delta_milli\" = 0\n        WHEN 'RECOMPTE' THEN \"stock_movements\".\"reserved_delta_milli\" = 0\n        WHEN 'RESERVATION' THEN \"stock_movements\".\"physical_delta_milli\" = 0 AND \"stock_movements\".\"reserved_delta_milli\" > 0\n        WHEN 'LIBERATION' THEN \"stock_movements\".\"physical_delta_milli\" = 0 AND \"stock_movements\".\"reserved_delta_milli\" < 0\n        WHEN 'SORTIE_RESERVEE' THEN \"stock_movements\".\"physical_delta_milli\" < 0 AND \"stock_movements\".\"reserved_delta_milli\" = \"stock_movements\".\"physical_delta_milli\"\n        WHEN 'SORTIE_DIRECTE' THEN \"stock_movements\".\"physical_delta_milli\" < 0 AND \"stock_movements\".\"reserved_delta_milli\" = 0\n      END"
+        },
+        "stock_movements_bounds": {
+          "name": "stock_movements_bounds",
+          "value": "abs(\"stock_movements\".\"physical_delta_milli\") <= 2000000000 AND abs(\"stock_movements\".\"reserved_delta_milli\") <= 1000000000"
+        },
+        "stock_movements_note": {
+          "name": "stock_movements_note",
+          "value": "\"stock_movements\".\"note\" IS NULL OR (char_length(\"stock_movements\".\"note\") <= 200 AND \"stock_movements\".\"note\" !~ '[[:cntrl:]]')"
+        },
+        "stock_movements_source": {
+          "name": "stock_movements_source",
+          "value": "(\"stock_movements\".\"source_kind\" IS NULL) = (\"stock_movements\".\"source_id\" IS NULL) AND (\"stock_movements\".\"source_kind\" IS NULL OR \"stock_movements\".\"source_kind\" IN ('DEVIS', 'FACTURE'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.audit_logs": {
+      "name": "audit_logs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "action": {
+          "name": "action",
+          "type": "audit_action",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_type": {
+          "name": "entity_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "audit_logs_org_entity_idx": {
+          "name": "audit_logs_org_entity_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "entity_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "audit_logs_organization_id_organizations_id_fk": {
+          "name": "audit_logs_organization_id_organizations_id_fk",
+          "tableFrom": "audit_logs",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "audit_logs_user_same_org_fk": {
+          "name": "audit_logs_user_same_org_fk",
+          "tableFrom": "audit_logs",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "audit_logs_entity": {
+          "name": "audit_logs_entity",
+          "value": "\"audit_logs\".\"entity_type\" IN ('QUOTE')"
+        },
+        "audit_logs_sha256": {
+          "name": "audit_logs_sha256",
+          "value": "\"audit_logs\".\"sha256\" IS NULL OR \"audit_logs\".\"sha256\" ~ '^[0-9a-f]{64}$'"
+        },
+        "audit_logs_signed_has_hash": {
+          "name": "audit_logs_signed_has_hash",
+          "value": "\"audit_logs\".\"action\" <> 'QUOTE_SIGNED' OR (\"audit_logs\".\"sha256\" IS NOT NULL AND \"audit_logs\".\"user_id\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.clients": {
+      "name": "clients",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "phone": {
+          "name": "phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "address_line1": {
+          "name": "address_line1",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "address_line2": {
+          "name": "address_line2",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "postal_code": {
+          "name": "postal_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "city": {
+          "name": "city",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "clients_org_id_uq": {
+          "name": "clients_org_id_uq",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "clients_org_name_idx": {
+          "name": "clients_org_name_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"name\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "clients_organization_id_organizations_id_fk": {
+          "name": "clients_organization_id_organizations_id_fk",
+          "tableFrom": "clients",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "clients_creator_same_org_fk": {
+          "name": "clients_creator_same_org_fk",
+          "tableFrom": "clients",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "created_by"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "clients_name": {
+          "name": "clients_name",
+          "value": "char_length(\"clients\".\"name\") BETWEEN 1 AND 120 AND \"clients\".\"name\" !~ '[[:cntrl:]]'"
+        },
+        "clients_email": {
+          "name": "clients_email",
+          "value": "\"clients\".\"email\" IS NULL OR (char_length(\"clients\".\"email\") BETWEEN 3 AND 254 AND \"clients\".\"email\" ~ '^[^[:space:][:cntrl:]@]+@[^[:space:][:cntrl:]@]+$')"
+        },
+        "clients_phone": {
+          "name": "clients_phone",
+          "value": "\"clients\".\"phone\" IS NULL OR (char_length(\"clients\".\"phone\") BETWEEN 1 AND 20 AND \"clients\".\"phone\" !~ '[[:cntrl:]]')"
+        },
+        "clients_address": {
+          "name": "clients_address",
+          "value": "(\"clients\".\"address_line1\" IS NULL OR (char_length(\"clients\".\"address_line1\") BETWEEN 1 AND 120 AND \"clients\".\"address_line1\" !~ '[[:cntrl:]]')) AND (\"clients\".\"address_line2\" IS NULL OR (char_length(\"clients\".\"address_line2\") BETWEEN 1 AND 120 AND \"clients\".\"address_line2\" !~ '[[:cntrl:]]')) AND (\"clients\".\"postal_code\" IS NULL OR (char_length(\"clients\".\"postal_code\") BETWEEN 1 AND 10 AND \"clients\".\"postal_code\" !~ '[[:cntrl:]]')) AND (\"clients\".\"city\" IS NULL OR (char_length(\"clients\".\"city\") BETWEEN 1 AND 80 AND \"clients\".\"city\" !~ '[[:cntrl:]]'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.quote_counters": {
+      "name": "quote_counters",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "year": {
+          "name": "year",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_seq": {
+          "name": "last_seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "quote_counters_organization_id_organizations_id_fk": {
+          "name": "quote_counters_organization_id_organizations_id_fk",
+          "tableFrom": "quote_counters",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "quote_counters_pk": {
+          "name": "quote_counters_pk",
+          "columns": [
+            "organization_id",
+            "year"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "quote_counters_values": {
+          "name": "quote_counters_values",
+          "value": "\"quote_counters\".\"year\" BETWEEN 2000 AND 2999 AND \"quote_counters\".\"last_seq\" >= 1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.quote_documents": {
+      "name": "quote_documents",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quote_id": {
+          "name": "quote_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pdf": {
+          "name": "pdf",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "quote_documents_quote_uq": {
+          "name": "quote_documents_quote_uq",
+          "columns": [
+            {
+              "expression": "quote_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "quote_documents_organization_id_organizations_id_fk": {
+          "name": "quote_documents_organization_id_organizations_id_fk",
+          "tableFrom": "quote_documents",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "quote_documents_quote_same_org_fk": {
+          "name": "quote_documents_quote_same_org_fk",
+          "tableFrom": "quote_documents",
+          "tableTo": "quotes",
+          "columnsFrom": [
+            "organization_id",
+            "quote_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "quote_documents_size": {
+          "name": "quote_documents_size",
+          "value": "octet_length(\"quote_documents\".\"pdf\") BETWEEN 100 AND 2097152"
+        },
+        "quote_documents_sha256": {
+          "name": "quote_documents_sha256",
+          "value": "\"quote_documents\".\"sha256\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.quote_lines": {
+      "name": "quote_lines",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quote_id": {
+          "name": "quote_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "catalog_item_id": {
+          "name": "catalog_item_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "unit": {
+          "name": "unit",
+          "type": "stock_unit",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "qty_milli": {
+          "name": "qty_milli",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "unit_price_cents": {
+          "name": "unit_price_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vat_category": {
+          "name": "vat_category",
+          "type": "tax_activity_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vat_bp": {
+          "name": "vat_bp",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "line_total_cents": {
+          "name": "line_total_cents",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "quote_lines_quote_position_uq": {
+          "name": "quote_lines_quote_position_uq",
+          "columns": [
+            {
+              "expression": "quote_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "quote_lines_org_item_idx": {
+          "name": "quote_lines_org_item_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "catalog_item_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "quote_lines_organization_id_organizations_id_fk": {
+          "name": "quote_lines_organization_id_organizations_id_fk",
+          "tableFrom": "quote_lines",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "quote_lines_quote_same_org_fk": {
+          "name": "quote_lines_quote_same_org_fk",
+          "tableFrom": "quote_lines",
+          "tableTo": "quotes",
+          "columnsFrom": [
+            "organization_id",
+            "quote_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "quote_lines_item_same_org_fk": {
+          "name": "quote_lines_item_same_org_fk",
+          "tableFrom": "quote_lines",
+          "tableTo": "catalog_items",
+          "columnsFrom": [
+            "organization_id",
+            "catalog_item_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "quote_lines_position": {
+          "name": "quote_lines_position",
+          "value": "\"quote_lines\".\"position\" BETWEEN 0 AND 199"
+        },
+        "quote_lines_label": {
+          "name": "quote_lines_label",
+          "value": "char_length(\"quote_lines\".\"label\") BETWEEN 1 AND 200 AND \"quote_lines\".\"label\" !~ '[[:cntrl:]]'"
+        },
+        "quote_lines_qty": {
+          "name": "quote_lines_qty",
+          "value": "\"quote_lines\".\"qty_milli\" BETWEEN 1 AND 1000000000 AND (\"quote_lines\".\"unit\" NOT IN ('PIECE', 'FORFAIT') OR \"quote_lines\".\"qty_milli\" % 1000 = 0)"
+        },
+        "quote_lines_price": {
+          "name": "quote_lines_price",
+          "value": "\"quote_lines\".\"unit_price_cents\" BETWEEN 0 AND 100000000"
+        },
+        "quote_lines_vat": {
+          "name": "quote_lines_vat",
+          "value": "\"quote_lines\".\"vat_category\" IN ('NORMAL', 'INTERMEDIAIRE', 'REDUIT', 'PARTICULIER', 'DOM_1_75', 'DOM_1_05') AND (\"quote_lines\".\"vat_bp\" IS NULL OR \"quote_lines\".\"vat_bp\" BETWEEN 0 AND 10000)"
+        },
+        "quote_lines_frozen": {
+          "name": "quote_lines_frozen",
+          "value": "(\"quote_lines\".\"vat_bp\" IS NULL) = (\"quote_lines\".\"line_total_cents\" IS NULL) AND (\"quote_lines\".\"line_total_cents\" IS NULL OR \"quote_lines\".\"line_total_cents\" >= 0)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.quote_settings": {
+      "name": "quote_settings",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "validity_days": {
+          "name": "validity_days",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payment_terms": {
+          "name": "payment_terms",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deposit_bp": {
+          "name": "deposit_bp",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "free_quote": {
+          "name": "free_quote",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "insurer_name": {
+          "name": "insurer_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "insurance_policy": {
+          "name": "insurance_policy",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "insurance_area": {
+          "name": "insurance_area",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "quote_settings_organization_id_organizations_id_fk": {
+          "name": "quote_settings_organization_id_organizations_id_fk",
+          "tableFrom": "quote_settings",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "quote_settings_validity": {
+          "name": "quote_settings_validity",
+          "value": "\"quote_settings\".\"validity_days\" BETWEEN 1 AND 365"
+        },
+        "quote_settings_deposit": {
+          "name": "quote_settings_deposit",
+          "value": "\"quote_settings\".\"deposit_bp\" IS NULL OR \"quote_settings\".\"deposit_bp\" BETWEEN 1 AND 10000"
+        },
+        "quote_settings_terms": {
+          "name": "quote_settings_terms",
+          "value": "char_length(\"quote_settings\".\"payment_terms\") <= 300 AND \"quote_settings\".\"payment_terms\" !~ '[[:cntrl:]]'"
+        },
+        "quote_settings_insurance": {
+          "name": "quote_settings_insurance",
+          "value": "(\"quote_settings\".\"insurer_name\" IS NULL OR (char_length(\"quote_settings\".\"insurer_name\") BETWEEN 1 AND 120 AND \"quote_settings\".\"insurer_name\" !~ '[[:cntrl:]]')) AND (\"quote_settings\".\"insurance_policy\" IS NULL OR (char_length(\"quote_settings\".\"insurance_policy\") BETWEEN 1 AND 120 AND \"quote_settings\".\"insurance_policy\" !~ '[[:cntrl:]]')) AND (\"quote_settings\".\"insurance_area\" IS NULL OR (char_length(\"quote_settings\".\"insurance_area\") BETWEEN 1 AND 120 AND \"quote_settings\".\"insurance_area\" !~ '[[:cntrl:]]'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.quote_vat_totals": {
+      "name": "quote_vat_totals",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quote_id": {
+          "name": "quote_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vat_bp": {
+          "name": "vat_bp",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "base_cents": {
+          "name": "base_cents",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vat_cents": {
+          "name": "vat_cents",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "quote_vat_totals_organization_id_organizations_id_fk": {
+          "name": "quote_vat_totals_organization_id_organizations_id_fk",
+          "tableFrom": "quote_vat_totals",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "quote_vat_totals_quote_same_org_fk": {
+          "name": "quote_vat_totals_quote_same_org_fk",
+          "tableFrom": "quote_vat_totals",
+          "tableTo": "quotes",
+          "columnsFrom": [
+            "organization_id",
+            "quote_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "quote_vat_totals_pk": {
+          "name": "quote_vat_totals_pk",
+          "columns": [
+            "quote_id",
+            "vat_bp"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "quote_vat_totals_values": {
+          "name": "quote_vat_totals_values",
+          "value": "\"quote_vat_totals\".\"vat_bp\" BETWEEN 0 AND 10000 AND \"quote_vat_totals\".\"base_cents\" >= 0 AND \"quote_vat_totals\".\"vat_cents\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.quotes": {
+      "name": "quotes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "quote_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'BROUILLON'"
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "site": {
+          "name": "site",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "validity_days": {
+          "name": "validity_days",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deposit_bp": {
+          "name": "deposit_bp",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "year": {
+          "name": "year",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "number": {
+          "name": "number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "signed_at": {
+          "name": "signed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "signed_by": {
+          "name": "signed_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "signature_id": {
+          "name": "signature_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "valid_until": {
+          "name": "valid_until",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "charges_vat": {
+          "name": "charges_vat",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "total_ht_cents": {
+          "name": "total_ht_cents",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "total_vat_cents": {
+          "name": "total_vat_cents",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "total_ttc_cents": {
+          "name": "total_ttc_cents",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deposit_cents": {
+          "name": "deposit_cents",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "company_snapshot": {
+          "name": "company_snapshot",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "client_snapshot": {
+          "name": "client_snapshot",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_at": {
+          "name": "accepted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refused_at": {
+          "name": "refused_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancelled_at": {
+          "name": "cancelled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "replaced_by_quote_id": {
+          "name": "replaced_by_quote_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "quotes_org_id_uq": {
+          "name": "quotes_org_id_uq",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "quotes_org_number_uq": {
+          "name": "quotes_org_number_uq",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "quotes_org_year_seq_uq": {
+          "name": "quotes_org_year_seq_uq",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "year",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "quotes_org_updated_idx": {
+          "name": "quotes_org_updated_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "quotes_organization_id_organizations_id_fk": {
+          "name": "quotes_organization_id_organizations_id_fk",
+          "tableFrom": "quotes",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "quotes_signature_id_leader_signatures_id_fk": {
+          "name": "quotes_signature_id_leader_signatures_id_fk",
+          "tableFrom": "quotes",
+          "tableTo": "leader_signatures",
+          "columnsFrom": [
+            "signature_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "quotes_client_same_org_fk": {
+          "name": "quotes_client_same_org_fk",
+          "tableFrom": "quotes",
+          "tableTo": "clients",
+          "columnsFrom": [
+            "organization_id",
+            "client_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "quotes_creator_same_org_fk": {
+          "name": "quotes_creator_same_org_fk",
+          "tableFrom": "quotes",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "created_by"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "quotes_signer_same_org_fk": {
+          "name": "quotes_signer_same_org_fk",
+          "tableFrom": "quotes",
+          "tableTo": "users",
+          "columnsFrom": [
+            "organization_id",
+            "signed_by"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "quotes_validity": {
+          "name": "quotes_validity",
+          "value": "\"quotes\".\"validity_days\" BETWEEN 1 AND 365"
+        },
+        "quotes_deposit": {
+          "name": "quotes_deposit",
+          "value": "\"quotes\".\"deposit_bp\" IS NULL OR \"quotes\".\"deposit_bp\" BETWEEN 1 AND 10000"
+        },
+        "quotes_site": {
+          "name": "quotes_site",
+          "value": "\"quotes\".\"site\" IS NULL OR (char_length(\"quotes\".\"site\") BETWEEN 1 AND 300 AND \"quotes\".\"site\" !~ '[\\x01-\\x09\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f]')"
+        },
+        "quotes_note": {
+          "name": "quotes_note",
+          "value": "\"quotes\".\"note\" IS NULL OR (char_length(\"quotes\".\"note\") BETWEEN 1 AND 1000 AND \"quotes\".\"note\" !~ '[\\x01-\\x09\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f]')"
+        },
+        "quotes_signed_fields": {
+          "name": "quotes_signed_fields",
+          "value": "CASE WHEN \"quotes\".\"status\" = 'BROUILLON' THEN\n            \"quotes\".\"number\" IS NULL AND \"quotes\".\"signed_at\" IS NULL AND \"quotes\".\"total_ttc_cents\" IS NULL AND \"quotes\".\"company_snapshot\" IS NULL\n            AND \"quotes\".\"year\" IS NULL AND \"quotes\".\"seq\" IS NULL AND \"quotes\".\"valid_until\" IS NULL AND \"quotes\".\"signed_by\" IS NULL AND \"quotes\".\"signature_id\" IS NULL\n          ELSE\n            \"quotes\".\"number\" IS NOT NULL AND \"quotes\".\"year\" IS NOT NULL AND \"quotes\".\"seq\" >= 1 AND \"quotes\".\"signed_at\" IS NOT NULL AND \"quotes\".\"signed_by\" IS NOT NULL\n            AND \"quotes\".\"signature_id\" IS NOT NULL AND \"quotes\".\"valid_until\" IS NOT NULL AND \"quotes\".\"charges_vat\" IS NOT NULL AND \"quotes\".\"client_id\" IS NOT NULL\n            AND \"quotes\".\"total_ht_cents\" >= 0 AND \"quotes\".\"total_vat_cents\" >= 0 AND \"quotes\".\"total_ttc_cents\" = \"quotes\".\"total_ht_cents\" + \"quotes\".\"total_vat_cents\"\n            AND \"quotes\".\"total_ttc_cents\" <= 10000000000 AND \"quotes\".\"company_snapshot\" IS NOT NULL AND \"quotes\".\"client_snapshot\" IS NOT NULL\n            AND (\"quotes\".\"deposit_bp\" IS NULL) = (\"quotes\".\"deposit_cents\" IS NULL)\n          END"
+        },
+        "quotes_accepted": {
+          "name": "quotes_accepted",
+          "value": "(\"quotes\".\"accepted_at\" IS NOT NULL) = (\"quotes\".\"status\" IN ('ACCEPTE', 'ANNULE'))"
+        },
+        "quotes_refused": {
+          "name": "quotes_refused",
+          "value": "(\"quotes\".\"refused_at\" IS NOT NULL) = (\"quotes\".\"status\" = 'REFUSE')"
+        },
+        "quotes_cancelled": {
+          "name": "quotes_cancelled",
+          "value": "(\"quotes\".\"cancelled_at\" IS NOT NULL) = (\"quotes\".\"status\" = 'ANNULE')"
+        },
+        "quotes_replaced": {
+          "name": "quotes_replaced",
+          "value": "(\"quotes\".\"replaced_by_quote_id\" IS NOT NULL) = (\"quotes\".\"status\" = 'REMPLACE')"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {
+    "public.charges_vat": {
+      "name": "charges_vat",
+      "schema": "public",
+      "values": [
+        "YES",
+        "NO"
+      ]
+    },
+    "public.identity_source": {
+      "name": "identity_source",
+      "schema": "public",
+      "values": [
+        "SIRENE",
+        "MANUAL"
+      ]
+    },
+    "public.naf_nomenclature": {
+      "name": "naf_nomenclature",
+      "schema": "public",
+      "values": [
+        "NAFRev2",
+        "NAF2025"
+      ]
+    },
+    "public.tax_activity_type": {
+      "name": "tax_activity_type",
+      "schema": "public",
+      "values": [
+        "NORMAL",
+        "INTERMEDIAIRE",
+        "REDUIT",
+        "PARTICULIER",
+        "DOM_1_75",
+        "DOM_1_05",
+        "VENTE",
+        "SERVICES_BIC",
+        "LIBERAL_BNC",
+        "LIBERAL_CIPAV",
+        "ARTISAN",
+        "COMMERCANT",
+        "LIBERAL"
+      ]
+    },
+    "public.tax_kind": {
+      "name": "tax_kind",
+      "schema": "public",
+      "values": [
+        "TVA",
+        "URSSAF_MICRO",
+        "CFP_MICRO",
+        "VL_MICRO"
+      ]
+    },
+    "public.tax_period": {
+      "name": "tax_period",
+      "schema": "public",
+      "values": [
+        "ALL",
+        "DOM_P1",
+        "DOM_P2",
+        "DOM_P3"
+      ]
+    },
+    "public.territory": {
+      "name": "territory",
+      "schema": "public",
+      "values": [
+        "FR_METRO",
+        "REUNION",
+        "GUADELOUPE",
+        "MARTINIQUE",
+        "GUYANE",
+        "MAYOTTE"
+      ]
+    },
+    "public.trade_pack": {
+      "name": "trade_pack",
+      "schema": "public",
+      "values": [
+        "CHANTIER",
+        "INTERVENTION",
+        "COMMANDE",
+        "DOSSIER"
+      ]
+    },
+    "public.user_role": {
+      "name": "user_role",
+      "schema": "public",
+      "values": [
+        "ADMIN",
+        "FIELD"
+      ]
+    },
+    "public.user_status": {
+      "name": "user_status",
+      "schema": "public",
+      "values": [
+        "ACTIVE",
+        "DISABLED"
+      ]
+    },
+    "public.signature_source": {
+      "name": "signature_source",
+      "schema": "public",
+      "values": [
+        "DRAWN",
+        "PHOTO"
+      ]
+    },
+    "public.pending_action_event": {
+      "name": "pending_action_event",
+      "schema": "public",
+      "values": [
+        "CREATED",
+        "ADJUSTED",
+        "APPROVED",
+        "CANCELLED",
+        "EXECUTING",
+        "DONE",
+        "FAILED",
+        "REJECTED"
+      ]
+    },
+    "public.pending_action_kind": {
+      "name": "pending_action_kind",
+      "schema": "public",
+      "values": [
+        "EMAIL"
+      ]
+    },
+    "public.pending_action_outcome": {
+      "name": "pending_action_outcome",
+      "schema": "public",
+      "values": [
+        "REFUSE",
+        "ERREUR",
+        "INCERTAIN"
+      ]
+    },
+    "public.pending_action_status": {
+      "name": "pending_action_status",
+      "schema": "public",
+      "values": [
+        "PENDING_APPROVAL",
+        "APPROVED",
+        "EXECUTING",
+        "DONE",
+        "FAILED",
+        "REJECTED"
+      ]
+    },
+    "public.ai_provider": {
+      "name": "ai_provider",
+      "schema": "public",
+      "values": [
+        "MISTRAL",
+        "GLADIA"
+      ]
+    },
+    "public.catalog_kind": {
+      "name": "catalog_kind",
+      "schema": "public",
+      "values": [
+        "ARTICLE",
+        "PRESTATION"
+      ]
+    },
+    "public.stock_movement_kind": {
+      "name": "stock_movement_kind",
+      "schema": "public",
+      "values": [
+        "RECEPTION",
+        "RECOMPTE",
+        "RESERVATION",
+        "LIBERATION",
+        "SORTIE_RESERVEE",
+        "SORTIE_DIRECTE"
+      ]
+    },
+    "public.stock_unit": {
+      "name": "stock_unit",
+      "schema": "public",
+      "values": [
+        "PIECE",
+        "HEURE",
+        "JOUR",
+        "M2",
+        "M3",
+        "METRE",
+        "KG",
+        "LITRE",
+        "FORFAIT"
+      ]
+    },
+    "public.audit_action": {
+      "name": "audit_action",
+      "schema": "public",
+      "values": [
+        "QUOTE_SIGNED",
+        "QUOTE_ACCEPTED",
+        "QUOTE_REFUSED",
+        "QUOTE_CANCELLED",
+        "QUOTE_REPLACED"
+      ]
+    },
+    "public.quote_status": {
+      "name": "quote_status",
+      "schema": "public",
+      "values": [
+        "BROUILLON",
+        "SIGNE",
+        "ACCEPTE",
+        "REFUSE",
+        "REMPLACE",
+        "ANNULE"
+      ]
+    }
+  },
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

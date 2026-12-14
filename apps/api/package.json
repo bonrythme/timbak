@@ -12,6 +12,7 @@
     "dev:ia": "tsx scripts/dev-ia.ts"
   },
   "dependencies": {
+    "@cantoo/pdf-lib": "2.11.1",
     "@fastify/cors": "11.4.3",
     "@timbak/db": "workspace:*",
     "@timbak/shared": "workspace:*",

@@ -1,4 +1,4 @@
-import type { AiBudgetDto, CatalogItemAdminDto, Me, OnboardingState, PendingActionDto } from "@timbak/shared";
+import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, Me, OnboardingState, PendingActionDto, QuoteDetailDto } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient, errorMessage, type TokenStorage } from "./api/client.js";
 import { BandeauAnnuler, type Scheduled } from "./components/BandeauAnnuler.js";
@@ -17,6 +17,11 @@ import { FicheArticle } from "./screens/catalog/FicheArticle.js";
 import { Historique } from "./screens/catalog/Historique.js";
 import { ReprendreMemoire } from "./screens/catalog/ReprendreMemoire.js";
 import { SaisieStock } from "./screens/catalog/SaisieStock.js";
+import { DevisApercu } from "./screens/quotes/DevisApercu.js";
+import { DevisBrouillon } from "./screens/quotes/DevisBrouillon.js";
+import { DevisSigne } from "./screens/quotes/DevisSigne.js";
+import { MesDevis } from "./screens/quotes/MesDevis.js";
+import { ReglagesDevis } from "./screens/quotes/ReglagesDevis.js";
 
 type View =
   | { name: "chargement" }
@@ -33,15 +38,24 @@ type View =
   | { name: "fiche"; item: CatalogItemAdminDto | null }
   | { name: "saisie"; item: CatalogItemAdminDto; mode: "reception" | "recount" }
   | { name: "historique"; item: CatalogItemAdminDto }
-  | { name: "reprendre" };
+  | { name: "reprendre" }
+  | { name: "devis" }
+  | { name: "devis-brouillon"; quote: QuoteDetailDto }
+  | { name: "devis-apercu"; id: string }
+  | { name: "devis-signe"; quote: QuoteDetailDto; result?: AcceptResultDto | null }
+  | { name: "reglages-devis" };
 
 export interface AppProps {
   apiUrl: string;
   storage?: TokenStorage;
+  /** false sur mobile : une vue web mobile ne télécharge pas de PDF (T2.2, étape 1). */
+  canDownload?: boolean;
 }
 
+const acceptKey = (quoteId: string) => `devis-accord-${quoteId}`;
+
 /** Navigation simple par état (pas de routeur en T0.2). */
-export function App({ apiUrl, storage }: AppProps) {
+export function App({ apiUrl, storage, canDownload = true }: AppProps) {
   const api = useMemo(() => createApiClient(apiUrl, storage ?? window.localStorage), [apiUrl, storage]);
   const [view, setView] = useState<View>({ name: "chargement" });
   // Envois validés en délai d'annulation (bandeau), et message bref après coup.
@@ -49,8 +63,8 @@ export function App({ apiUrl, storage }: AppProps) {
   const [message, setMessage] = useState<{ text: string; tone: "ok" | "info" } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const messageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // Saisies de stock en attente (T2.1) : enregistrées par l'écran à la fin des 5 s, sauf [Annuler].
-  const localPending = useRef(new Map<string, () => Promise<CatalogItemAdminDto>>());
+  // Saisies de stock (T2.1) et accords de devis (T2.2) en attente : enregistrés par l'écran à la fin des 5 s, sauf [Annuler].
+  const localPending = useRef(new Map<string, () => Promise<void>>());
 
   function flash(text: string, tone: "ok" | "info") {
     setMessage({ text, tone });
@@ -66,17 +80,46 @@ export function App({ apiUrl, storage }: AppProps) {
 
   function scheduleStock(item: CatalogItemAdminDto, mode: "reception" | "recount", quantity: string, note: string) {
     const id = `stock-${crypto.randomUUID()}`;
-    localPending.current.set(id, () => (mode === "reception" ? api.reception(item.id, quantity, note || undefined) : api.recount(item.id, quantity, note || undefined)));
+    localPending.current.set(id, async () => {
+      const updated = await (mode === "reception" ? api.reception(item.id, quantity, note || undefined) : api.recount(item.id, quantity, note || undefined));
+      flash("Enregistré.", "ok");
+      setView((v) => (v.name === "fiche" && v.item?.id === updated.id ? { name: "fiche", item: updated } : v));
+    });
     setScheduled((list) => [...list, { id, deadline: Date.now() + 5000, label: "Enregistrement programmé" }]);
     setView({ name: "fiche", item });
   }
 
-  async function runLocal(id: string, run: () => Promise<CatalogItemAdminDto>) {
+  /** « Le client a accepté » : rien n'est enregistré avant la fin des 5 s (bandeau [Annuler]), comme le stock. */
+  function scheduleAccept(quote: QuoteDetailDto) {
+    const id = acceptKey(quote.id);
+    localPending.current.set(id, async () => {
+      const result = await api.acceptQuote(quote.id);
+      const fresh = await api.quote(quote.id);
+      flash(result.alreadyAccepted ? "Ce devis était déjà accepté." : "Accord du client enregistré.", "ok");
+      setView((v) => (v.name === "devis-signe" && v.quote.id === quote.id ? { name: "devis-signe", quote: fresh, result } : v));
+    });
+    setScheduled((list) => [...list, { id, deadline: Date.now() + 5000, label: "Accord programmé" }]);
+  }
+
+  async function newQuote() {
+    const settings = await api.quoteSettings();
+    const quote = await api.createQuote({ clientId: null, site: null, note: null, validityDays: settings.validityDays, depositBp: settings.depositBp, lines: [] });
+    setView({ name: "devis-brouillon", quote });
+  }
+
+  async function openQuote(id: string) {
+    try {
+      const quote = await api.quote(id);
+      setView(quote.status === "BROUILLON" ? { name: "devis-brouillon", quote } : { name: "devis-signe", quote });
+    } catch (e) {
+      flash(errorMessage(e), "info");
+    }
+  }
+
+  async function runLocal(id: string, run: () => Promise<void>) {
     setScheduled((list) => list.filter((s) => s.id !== id));
     try {
-      const updated = await run();
-      flash("Enregistré.", "ok");
-      setView((v) => (v.name === "fiche" && v.item?.id === updated.id ? { name: "fiche", item: updated } : v));
+      await run();
     } catch (e) {
       flash(errorMessage(e), "info");
     }
@@ -184,6 +227,7 @@ export function App({ apiUrl, storage }: AppProps) {
           onSignature={() => setView({ name: "parcours", me: view.me, only: "SIGNATURE" })}
           onTeam={() => setView({ name: "equipe", me: view.me })}
           onCatalog={() => setView({ name: "catalogue" })}
+          onQuotes={() => setView({ name: "devis" })}
           onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
         />
       );
@@ -213,6 +257,61 @@ export function App({ apiUrl, storage }: AppProps) {
       return <Historique api={api} item={view.item} onBack={() => setView({ name: "fiche", item: view.item })} />;
     case "reprendre":
       return <ReprendreMemoire api={api} onDone={() => { flash("Prestations ajoutées.", "ok"); setView({ name: "catalogue" }); }} onBack={() => setView({ name: "catalogue" })} />;
+    case "devis":
+      return <MesDevis api={api} refreshKey={refreshKey} onOpen={(q) => void openQuote(q.id)} onNew={newQuote} onSettings={() => setView({ name: "reglages-devis" })} onBack={() => void enter()} />;
+    case "reglages-devis":
+      return <ReglagesDevis api={api} onSaved={() => { flash("Réglages enregistrés.", "ok"); setView({ name: "devis" }); }} onBack={() => setView({ name: "devis" })} />;
+    case "devis-brouillon":
+      return (
+        <DevisBrouillon
+          key={view.quote.id}
+          api={api}
+          quote={view.quote}
+          onPreview={(id) => setView({ name: "devis-apercu", id })}
+          onBack={() => setView({ name: "devis" })}
+          onDiscarded={() => {
+            flash("Brouillon supprimé.", "info");
+            setView({ name: "devis" });
+          }}
+        />
+      );
+    case "devis-apercu":
+      return (
+        <DevisApercu
+          key={view.id}
+          api={api}
+          id={view.id}
+          onSigned={(quote) => {
+            flash(`Devis ${quote.number ?? ""} signé et tamponné.`, "ok");
+            setView({ name: "devis-signe", quote });
+          }}
+          onEdit={(quote) => setView({ name: "devis-brouillon", quote })}
+          onSignature={() => api.me().then((me) => setView({ name: "parcours", me, only: "SIGNATURE" }), () => undefined)}
+          onTaxes={() => api.me().then((me) => setView({ name: "parcours", me, only: "TAXES" }), () => undefined)}
+          onBack={() => setView({ name: "devis" })}
+        />
+      );
+    case "devis-signe":
+      return (
+        <DevisSigne
+          key={view.quote.id}
+          api={api}
+          quote={view.quote}
+          result={view.result ?? null}
+          acceptPending={scheduled.some((s) => s.id === acceptKey(view.quote.id))}
+          canDownload={canDownload}
+          onAccept={scheduleAccept}
+          onChanged={(quote, text) => {
+            flash(text, "ok");
+            setView({ name: "devis-signe", quote });
+          }}
+          onCorrected={(quote) => {
+            flash("Copie prête à corriger. L'ancien devis est classé « Remplacé ».", "ok");
+            setView({ name: "devis-brouillon", quote });
+          }}
+          onBack={() => setView({ name: "devis" })}
+        />
+      );
     case "actions":
       return <ActionsListe api={api} refreshKey={refreshKey} onOpen={(id) => setView({ name: "verifier", id })} onBack={() => void enter()} />;
     case "verifier":

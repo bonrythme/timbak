@@ -71,6 +71,13 @@
       "when": 1797158418051,
       "tag": "0009_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797162324537,
+      "tag": "0010_quotes",
+      "breakpoints": true
     }
   ]
 }

@@ -4,6 +4,8 @@ import type { Server } from "node:http";
 import Fastify, { type FastifyError, type FastifyHttpOptions, type FastifyInstance, type FastifyServerOptions } from "fastify";
 import type { ActionScheduler } from "./actions/scheduler.js";
 import { catalogRoutes } from "./routes/catalog.js";
+import { buildQuotePdf } from "./pdf/quote-pdf.js";
+import { quoteRoutes } from "./routes/quotes.js";
 import { aiBudgetRoutes } from "./routes/ai-budget.js";
 import { registerAuth } from "./auth/plugin.js";
 import type { Config } from "./config.js";
@@ -71,6 +73,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   actionRoutes(app, { db: deps.db, scheduler: deps.scheduler, now });
   aiBudgetRoutes(app, { db: deps.db, now });
   catalogRoutes(app, { db: deps.db, now });
+  quoteRoutes(app, { db: deps.db, now, buildPdf: buildQuotePdf });
 
   return app;
 }
