@@ -38,6 +38,10 @@ describe("territoire d'un code postal", () => {
   it("DOM, COM/TAAF, métropole, vide", () => {
     expect(territoryOfPostalCode("97400")).toBe("REUNION");
     expect(territoryOfPostalCode("97100")).toBe("GUADELOUPE");
+    // Saint-Barthélemy et Saint-Martin : collectivités hors du champ de la TVA (art. 294 CGI), malgré le 971 (Nicolas, 14/12).
+    expect(territoryOfPostalCode("97133")).toBe("HORS_TVA");
+    expect(territoryOfPostalCode("97150")).toBe("HORS_TVA");
+    expect(reportScope({ orgTerritory: "GUADELOUPE", clientKind: "PARTICULIER", clientCountry: "FR", clientPostalCode: "97133", platformRejected: false })).toBe("ETRANGER");
     expect(territoryOfPostalCode("97200")).toBe("MARTINIQUE");
     expect(territoryOfPostalCode("97300")).toBe("GUYANE");
     expect(territoryOfPostalCode("97600")).toBe("MAYOTTE");

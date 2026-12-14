@@ -21,13 +21,15 @@ export function reportingFloor(firstActiveOn: string | null): string | null {
 const DOM_BY_PREFIX: Record<string, Territory> = { "971": "GUADELOUPE", "972": "MARTINIQUE", "973": "GUYANE", "974": "REUNION", "976": "MAYOTTE" };
 /** Collectivités d'outre-mer et terres australes : hors du champ de la TVA française. */
 const COM_PREFIXES = new Set(["975", "977", "978", "984", "986", "987", "988"]);
+/** Saint-Barthélemy et Saint-Martin : codes postaux en 971 mais collectivités hors TVA (art. 294 CGI, Nicolas 14/12). */
+const COM_POSTAL_CODES = new Set(["97133", "97150"]);
 
 /** Territoire d'un code postal français ; null si vide ou mal formé. */
 export function territoryOfPostalCode(cp: string | null): Territory | "HORS_TVA" | null {
   const v = (cp ?? "").trim();
   if (!/^\d{5}$/.test(v)) return null;
   const p = v.slice(0, 3);
-  if (COM_PREFIXES.has(p)) return "HORS_TVA";
+  if (COM_PREFIXES.has(p) || COM_POSTAL_CODES.has(v)) return "HORS_TVA";
   return DOM_BY_PREFIX[p] ?? "FR_METRO";
 }
 
