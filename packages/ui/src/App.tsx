@@ -33,6 +33,12 @@ import { FactureBrouillon } from "./screens/invoices/FactureBrouillon.js";
 import { FactureEmise } from "./screens/invoices/FactureEmise.js";
 import { MesFactures } from "./screens/invoices/MesFactures.js";
 import { ReglagesFactures } from "./screens/invoices/ReglagesFactures.js";
+import type { MicroHome } from "./screens/Accueil.js";
+import { ADeclarer } from "./screens/micro/ADeclarer.js";
+import { AjouterRecette } from "./screens/micro/AjouterRecette.js";
+import { MesRecettes } from "./screens/micro/MesRecettes.js";
+import { MesSeuils } from "./screens/micro/MesSeuils.js";
+import type { MicroTab } from "./screens/micro/MicroNav.js";
 
 type View =
   | { name: "chargement" }
@@ -40,7 +46,11 @@ type View =
   | { name: "inscription" }
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
-  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null }
+  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; micro?: MicroHome | null }
+  | { name: "recettes" }
+  | { name: "recette-ajout" }
+  | { name: "declarer"; periodStart: string | null }
+  | { name: "seuils" }
   | { name: "actions" }
   | { name: "verifier"; id: string }
   | { name: "ajuster"; action: PendingActionDto }
@@ -103,6 +113,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
   const [inFlight, setInFlight] = useState<string[]>([]);
   const [message, setMessage] = useState<{ text: string; tone: "ok" | "info" } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  /** Profil micro-entrepreneur confirmé (T2.4) : TVA facturée, activité mixte, vente. Null sinon. */
+  const [micro, setMicro] = useState<{ chargesVat: boolean; mixed: boolean; sellsGoods: boolean } | null>(null);
   const messageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Saisies de stock (T2.1) et accords de devis (T2.2) en attente : enregistrés par l'écran à la fin des 5 s, sauf [Annuler].
   const localPending = useRef(new Map<string, () => Promise<void>>());
@@ -364,6 +376,31 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
   }
 
   /** Après la connexion : le dirigeant passe par le parcours d'inscription tant qu'il n'est pas terminé. */
+  /** Mes chiffres (T2.4) : ajout, annulation et « J'ai déclaré » partent après les 5 s du bandeau [Annuler]. */
+  function scheduleMicro(id: string, label: string, done: string, run: () => Promise<unknown>) {
+    localPending.current.set(id, async () => {
+      try {
+        await run();
+        flash(done, "ok");
+      } catch (e) {
+        flash(errorMessage(e, "chiffres"), "info");
+      }
+      setRefreshKey((n) => n + 1);
+    });
+    setScheduled((list) => [...list, { id, deadline: Date.now() + 5000, label }]);
+  }
+  const microTab = (t: MicroTab) => setView(t === "recettes" ? { name: "recettes" } : t === "declarer" ? { name: "declarer", periodStart: null } : { name: "seuils" });
+
+  /** Cartes « Mes chiffres » de l'accueil : déclaration à faire (la plus ancienne non notée) et seuils. */
+  async function microHome(): Promise<MicroHome | null> {
+    const today = deviceToday();
+    let declaration = await api.microDeclaration().catch(() => null);
+    const late = declaration?.undeclared[0];
+    if (declaration && late && late.start !== declaration.period.start) declaration = await api.microDeclaration(late.start).catch(() => declaration);
+    const thresholds = await api.microThresholds().catch(() => null);
+    return { today, declaration, thresholds };
+  }
+
   async function enter() {
     try {
       const me = await api.me();
@@ -375,7 +412,11 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       // Budget de l'assistant (dirigeant seul) : la carte ne s'affiche qu'à 80 % ou 100 %, sauf si « Compris » sur cet appareil.
       const budget = await api.aiBudget().catch(() => null);
       const visibleBudget = budget && budget.state !== "NORMAL" && !window.localStorage.getItem(budgetCardKey(budget)) ? budget : null;
-      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget });
+      const a = onboarding.taxes?.answers;
+      const profile = a?.isMicro ? { chargesVat: a.chargesVat === "YES", mixed: a.secondMicroActivity !== null, sellsGoods: a.microActivity === "VENTE" || a.secondMicroActivity === "VENTE" } : null;
+      setMicro(profile);
+      const microData = profile && a?.declarationPeriod ? await microHome() : null;
+      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData });
     } catch {
       setView({ name: "connexion" });
     }
@@ -438,11 +479,65 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           onCatalog={() => setView({ name: "catalogue" })}
           onQuotes={() => setView({ name: "devis" })}
           onInvoices={() => setView({ name: "factures" })}
+          micro={view.micro ?? null}
+          onFigures={microTab}
           onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
         />
       );
     case "equipe":
       return <Equipe api={api} onBack={() => void enter()} />;
+    case "recettes":
+      return (
+        <MesRecettes
+          api={api}
+          refreshKey={refreshKey}
+          chargesVat={micro?.chargesVat ?? false}
+          canDownload={canDownload}
+          pendingCancel={scheduled.map((x) => x.id).filter((id) => id.startsWith("recette-annul-")).map((id) => id.slice("recette-annul-".length))}
+          onAdd={() => setView({ name: "recette-ajout" })}
+          onCancel={(row) => scheduleMicro(`recette-annul-${row.id}`, "Annulation programmée", "Écriture annulée.", () => api.cancelReceipt(row.id))}
+          onTab={microTab}
+          onBack={() => void enter()}
+        />
+      );
+    case "recette-ajout":
+      return (
+        <AjouterRecette
+          mixed={micro?.mixed ?? false}
+          defaultNature={micro?.sellsGoods && !micro.mixed ? "BIEN" : "SERVICE"}
+          onSchedule={(input) => {
+            scheduleMicro(`recette-${crypto.randomUUID()}`, "Recette programmée", "Recette ajoutée.", () => api.addReceipt(input));
+            setView({ name: "recettes" });
+          }}
+          onBack={() => setView({ name: "recettes" })}
+        />
+      );
+    case "declarer":
+      return (
+        <ADeclarer
+          key={view.periodStart ?? "courante"}
+          api={api}
+          refreshKey={refreshKey}
+          periodStart={view.periodStart}
+          pendingStart={scheduled.map((x) => x.id).find((id) => id.startsWith("declaration-"))?.slice("declaration-".length) ?? null}
+          onDeclare={(d) => scheduleMicro(`declaration-${d.period.start}`, "Déclaration notée dans 5 secondes", "Noté comme déclaré.", () => api.declare(d.period.start))}
+          onOpen={(periodStart) => setView({ name: "declarer", periodStart })}
+          onConfirmTaxes={() => api.me().then((me) => setView({ name: "parcours", me, only: "TAXES", then: { name: "declarer", periodStart: view.periodStart } }), () => undefined)}
+          onTab={microTab}
+          onBack={() => void enter()}
+        />
+      );
+    case "seuils":
+      return (
+        <MesSeuils
+          api={api}
+          mixed={micro?.mixed ?? false}
+          sellsGoods={micro?.sellsGoods ?? false}
+          onConfirmTaxes={() => api.me().then((me) => setView({ name: "parcours", me, only: "TAXES" }), () => undefined)}
+          onTab={microTab}
+          onBack={() => void enter()}
+        />
+      );
     case "catalogue":
       return <CatalogueListe api={api} refreshKey={refreshKey} onOpen={(item) => setView({ name: "fiche", item })} onReprendre={() => setView({ name: "reprendre" })} onBack={() => void enter()} />;
     case "fiche":
