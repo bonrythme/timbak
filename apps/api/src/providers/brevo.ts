@@ -5,6 +5,8 @@ import { loginCodeText, textToHtml, type EmailSender } from "./email.js";
  * API « send a transactional email » : POST https://api.brevo.com/v3/smtp/email, en-tête `api-key`,
  * réponse 201 en cas de succès, 400 si la demande est refusée (documentation officielle consultée le 2026-12-13 ;
  * champs `sender`, `to[].name`, `replyTo`, `textContent`, `htmlContent` revérifiés le 2026-12-13 sur le SDK officiel getbrevo/brevo-node).
+ * Pièces jointes (revérifié le 2026-12-14, developers.brevo.com/reference/send-transac-email) : `attachment` =
+ * liste de `{ content (base64), name }`, `pdf` autorisé ; 20 Mo au plus par email, pièces jointes comprises.
  */
 const BREVO_URL = "https://api.brevo.com/v3/smtp/email";
 
@@ -41,6 +43,7 @@ export function createBrevoSender(o: { apiKey: string; from: string; fetchFn?: t
             subject: msg.subject,
             textContent: msg.text,
             htmlContent: textToHtml(msg.text),
+            ...(msg.attachments?.length ? { attachment: msg.attachments.map((a) => ({ name: a.name, content: Buffer.from(a.content).toString("base64") })) } : {}),
           }),
         });
         // Le corps de la réponse n'est jamais lu ni repris (il pourrait contenir la clé ou le contenu).

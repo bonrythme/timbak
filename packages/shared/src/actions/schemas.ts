@@ -8,7 +8,7 @@ export const STUCK_EXECUTING_MS = 600_000;
 /** Une action validée dont le réveil n'est pas venu depuis plus longtemps est replanifiée. */
 export const LOST_WAKEUP_MS = 60_000;
 
-export const ACTION_KINDS = ["EMAIL"] as const;
+export const ACTION_KINDS = ["EMAIL", "QUOTE_EMAIL"] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
 export const ACTION_OUTCOMES = ["REFUSE", "ERREUR", "INCERTAIN"] as const;
 export type ActionOutcome = (typeof ACTION_OUTCOMES)[number];
@@ -42,22 +42,46 @@ export const emailPayloadSchema = z
   .strict();
 export type EmailPayload = z.infer<typeof emailPayloadSchema>;
 
-export const actionPayloadSchemas = { EMAIL: emailPayloadSchema } as const satisfies Record<ActionKind, z.ZodType>;
-export type ActionPayload = EmailPayload;
-
-/** Ce que voit le dirigeant (jamais renvoyé à un salarié). */
-export const pendingActionDtoSchema = z
+/**
+ * Envoi d'un devis signé (T2.2 étape 2, ADR-027). Le PDF n'est pas recopié ici : l'exécuteur le relit en base
+ * et refuse d'envoyer si son empreinte n'est plus `pdfSha256`. Jamais proposé à l'IA (aucun outil).
+ */
+export const quoteEmailPayloadSchema = z
   .object({
-    id: z.uuid(),
-    kind: z.enum(ACTION_KINDS),
-    payload: emailPayloadSchema,
-    payloadSha256: z.string().regex(/^[0-9a-f]{64}$/),
-    status: z.enum(ACTION_STATUSES),
-    executeAt: z.string().nullable(),
-    outcome: z.enum(ACTION_OUTCOMES).nullable(),
-    createdAt: z.string(),
+    quoteId: z.uuid(),
+    quoteNumber: z.string().regex(/^D-\d{4}-\d{4,}$/),
+    pdfSha256: z.string().regex(/^[0-9a-f]{64}$/),
+    totalTtcCents: z.number().int().min(0),
+    to: z.email().max(254),
+    toName: line(100).optional(),
+    subject: emailSubjectSchema,
+    text: emailTextSchema,
   })
   .strict();
+export type QuoteEmailPayload = z.infer<typeof quoteEmailPayloadSchema>;
+
+/** Nom de la pièce jointe d'un devis envoyé. */
+export function quoteAttachmentName(quoteNumber: string): string {
+  return `Devis-${quoteNumber}.pdf`;
+}
+
+export const actionPayloadSchemas = { EMAIL: emailPayloadSchema, QUOTE_EMAIL: quoteEmailPayloadSchema } as const satisfies Record<ActionKind, z.ZodType>;
+export type ActionPayloadOf<K extends ActionKind> = z.infer<(typeof actionPayloadSchemas)[K]>;
+export type ActionPayload = ActionPayloadOf<ActionKind>;
+
+/** Ce que voit le dirigeant (jamais renvoyé à un salarié). */
+const actionDtoBase = {
+  id: z.uuid(),
+  payloadSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  status: z.enum(ACTION_STATUSES),
+  executeAt: z.string().nullable(),
+  outcome: z.enum(ACTION_OUTCOMES).nullable(),
+  createdAt: z.string(),
+};
+export const pendingActionDtoSchema = z.discriminatedUnion("kind", [
+  z.object({ ...actionDtoBase, kind: z.literal("EMAIL"), payload: emailPayloadSchema }).strict(),
+  z.object({ ...actionDtoBase, kind: z.literal("QUOTE_EMAIL"), payload: quoteEmailPayloadSchema }).strict(),
+]);
 export type PendingActionDto = z.infer<typeof pendingActionDtoSchema>;
 
 export const actionListSchema = z.object({ toApprove: z.array(pendingActionDtoSchema), failed: z.array(pendingActionDtoSchema) }).strict();

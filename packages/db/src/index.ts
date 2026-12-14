@@ -45,6 +45,7 @@ export {
   listQuotes,
   lockOrder,
   putQuoteSettings,
+  recordQuoteEmailed,
   QuoteStockError,
   refuseQuote,
   saveDraft,

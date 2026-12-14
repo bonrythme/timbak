@@ -531,6 +531,14 @@ export async function getQuotePdf(tx: Tx, id: string): Promise<{ number: string;
   return r && r.number ? { number: r.number, pdf: r.pdf, sha256: r.sha256 } : null;
 }
 
+/**
+ * Envoi réussi d'un devis par email (T2.2 étape 2, ADR-027) : qui a validé, quand, et l'empreinte du PDF parti.
+ * Appelé par le worker (`SYSTEM`) dans la transaction qui termine l'action.
+ */
+export async function recordQuoteEmailed(tx: Tx, input: { quoteId: string; userId: string | null; sha256: string }): Promise<void> {
+  await tx.insert(auditLogs).values({ organizationId: ORG, userId: input.userId, action: "QUOTE_EMAILED", entityType: "QUOTE", entityId: input.quoteId, sha256: input.sha256 });
+}
+
 // ---------------------------------------------------------------- Suites : accord, refus, annulation, correction
 
 export type FollowUpError = "INTROUVABLE" | "STATUT_INCOMPATIBLE";

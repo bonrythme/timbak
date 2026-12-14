@@ -201,6 +201,11 @@ export const QUOTE_ERRORS = [
   "TOTAL_TROP_GRAND",
   "DEVIS_CHANGE",
   "STOCK_HORS_BORNES",
+  "PAS_ENVOYABLE",
+  "ENVOI_EN_COURS",
+  "DICTEE_INCOMPRISE",
+  "DICTEE_EN_PAUSE",
+  "DICTEE_INDISPONIBLE",
   ...SIGN_BLOCKERS,
 ] as const;
 export type QuoteError = (typeof QUOTE_ERRORS)[number];
