@@ -34,8 +34,9 @@ export const pastDateSchema = z
 /** Avant cette date, la table des taux n'a rien : une activité plus ancienne relève de la période la plus ancienne. */
 const OLDEST_KNOWN_START = "2000-01-01";
 
-/** Réponses du dirigeant à l'écran « Vos taux ». Rien n'y est déduit de l'annuaire sans sa confirmation. */
-export const taxAnswersSchema = z
+export const DECLARATION_RHYTHMS = ["MENSUELLE", "TRIMESTRIELLE"] as const;
+
+const taxAnswersObject = z
   .object({
     territory: territorySchema,
     isMicro: z.boolean(),
@@ -44,12 +45,32 @@ export const taxAnswersSchema = z
     vlOption: z.boolean().nullable(),
     activityStart: pastDateSchema.nullable(),
     chargesVat: z.enum(CHARGES_VAT),
+    /** T2.4 : rythme de déclaration URSSAF (micro seulement). */
+    declarationPeriod: z.enum(DECLARATION_RHYTHMS).nullable(),
+    /** T2.4 : activité mixte = vente + une activité de services ou libérale. Vide = une seule activité. */
+    secondMicroActivity: z.enum(MICRO_ACTIVITIES).nullable(),
   })
-  .strict()
-  .refine(
-    (a) => (a.isMicro ? a.microActivity !== null && a.cfpCategory !== null && a.vlOption !== null : a.microActivity === null && a.cfpCategory === null && a.vlOption === null),
-    "réponses micro-entrepreneur incohérentes",
-  );
+  .strict();
+type RawAnswers = z.infer<typeof taxAnswersObject>;
+
+const microCoherent = (a: RawAnswers) =>
+  a.isMicro ? a.microActivity !== null && a.cfpCategory !== null && a.vlOption !== null : a.microActivity === null && a.cfpCategory === null && a.vlOption === null;
+/** Vente + une autre activité, dans un sens ou dans l'autre ; rien pour une société. */
+const secondCoherent = (a: RawAnswers) =>
+  a.secondMicroActivity === null || (a.isMicro && a.microActivity !== null && (a.microActivity === "VENTE") !== (a.secondMicroActivity === "VENTE"));
+const rhythmCoherent = (a: RawAnswers) => (a.isMicro ? a.declarationPeriod !== null : a.declarationPeriod === null);
+
+/** Réponses du dirigeant à l'écran « Vos taux ». Rien n'y est déduit de l'annuaire sans sa confirmation. */
+export const taxAnswersSchema = taxAnswersObject
+  .refine(microCoherent, "réponses micro-entrepreneur incohérentes")
+  .refine(secondCoherent, "deuxième activité incohérente")
+  .refine(rhythmCoherent, "rythme de déclaration incohérent");
+
+/** Réponses déjà enregistrées : une confirmation d'avant T2.4 n'a pas de rythme (carte « Complétez vos taux »). */
+export const storedTaxAnswersSchema = taxAnswersObject
+  .refine(microCoherent, "réponses micro-entrepreneur incohérentes")
+  .refine(secondCoherent, "deuxième activité incohérente")
+  .refine((a) => a.isMicro || a.declarationPeriod === null, "rythme de déclaration incohérent");
 export type TaxAnswers = z.infer<typeof taxAnswersSchema>;
 
 /** Un taux tel qu'il a été montré au dirigeant et confirmé par lui. */
@@ -119,7 +140,11 @@ export function selectRates(rates: readonly TaxRate[], answers: TaxAnswers, date
       ["URSSAF_MICRO", answers.microActivity!, period],
       ["CFP_MICRO", answers.cfpCategory!, "ALL"],
     ];
-    if (answers.vlOption) wanted.push(["VL_MICRO", answers.microActivity!, "ALL"]);
+    if (answers.secondMicroActivity) wanted.push(["URSSAF_MICRO", answers.secondMicroActivity, period]);
+    if (answers.vlOption) {
+      wanted.push(["VL_MICRO", answers.microActivity!, "ALL"]);
+      if (answers.secondMicroActivity) wanted.push(["VL_MICRO", answers.secondMicroActivity, "ALL"]);
+    }
     for (const [tax, activityType, p] of wanted) {
       const r = findRate(rates, { tax, territory, activityType, period: p, date: day });
       if (!r) return cannot("NO_RATES_FOR_TERRITORY");

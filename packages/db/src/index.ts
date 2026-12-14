@@ -89,3 +89,22 @@ export {
 export { getInvoiceSettings, getInvoiceSettingsDto, putInvoiceSettings, setCounterStart } from "./invoice-settings.js";
 export { cancelPayment, recordPayment, type PaymentError } from "./invoice-payments.js";
 export { getInvoiceEmailDraft, prepareInvoiceEmail, recordInvoiceEmailed, type InvoiceEmailError } from "./invoice-email.js";
+export {
+  addReceipt,
+  cancelReceipt,
+  getDeclaration,
+  getThresholds,
+  listLedger,
+  recordDeclaration,
+  type CancelReceiptError,
+  type DeclarationDto,
+  type DeclarationReadError,
+  type DeclarationWriteError,
+  type LedgerDto,
+  type LedgerRow,
+  type LedgerTotal,
+  type MicroError,
+  type ReceiptError,
+  type ReceiptInput,
+  type ThresholdsDto,
+} from "./micro.js";

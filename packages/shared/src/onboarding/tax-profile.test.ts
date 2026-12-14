@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TAX_RATES_2026 } from "../tax-rates/seed-2026.js";
-import { sameRates, selectRates, taxAnswersSchema, type TaxAnswers } from "./tax-profile.js";
+import { sameRates, selectRates, storedTaxAnswersSchema, taxAnswersSchema, type TaxAnswers } from "./tax-profile.js";
 
 const micro = (over: Partial<TaxAnswers> = {}): TaxAnswers => ({
   territory: "FR_METRO",
@@ -10,6 +10,8 @@ const micro = (over: Partial<TaxAnswers> = {}): TaxAnswers => ({
   vlOption: true,
   activityStart: "2025-05-01",
   chargesVat: "YES",
+  declarationPeriod: "TRIMESTRIELLE",
+  secondMicroActivity: null,
   ...over,
 });
 const company = (over: Partial<TaxAnswers> = {}): TaxAnswers => ({
@@ -20,6 +22,8 @@ const company = (over: Partial<TaxAnswers> = {}): TaxAnswers => ({
   vlOption: null,
   activityStart: null,
   chargesVat: "YES",
+  declarationPeriod: null,
+  secondMicroActivity: null,
   ...over,
 });
 const seed = (tax: string, territory: string, activityType: string, period = "ALL") =>
@@ -98,5 +102,30 @@ describe("taxAnswersSchema", () => {
     expect(taxAnswersSchema.safeParse(micro()).success).toBe(true);
     expect(taxAnswersSchema.safeParse(micro({ activityStart: "1987-06-01" })).success).toBe(true);
     expect(taxAnswersSchema.safeParse(micro({ activityStart: "1899-12-31" })).success).toBe(false);
+  });
+});
+
+describe("rythme de déclaration et 2e activité (T2.4)", () => {
+  it("un micro-entrepreneur doit choisir son rythme ; une société n'en a pas", () => {
+    expect(taxAnswersSchema.safeParse(micro({ declarationPeriod: null })).success).toBe(false);
+    expect(taxAnswersSchema.safeParse(micro({ declarationPeriod: "MENSUELLE" })).success).toBe(true);
+    expect(taxAnswersSchema.safeParse(company({ declarationPeriod: "MENSUELLE" })).success).toBe(false);
+    expect(taxAnswersSchema.safeParse(company({ secondMicroActivity: "VENTE" })).success).toBe(false);
+  });
+  it("2e activité facultative : toujours la vente avec une activité de services ou libérale", () => {
+    expect(taxAnswersSchema.safeParse(micro({ microActivity: "SERVICES_BIC", secondMicroActivity: "VENTE" })).success).toBe(true);
+    expect(taxAnswersSchema.safeParse(micro({ microActivity: "VENTE", secondMicroActivity: "LIBERAL_BNC" })).success).toBe(true);
+    expect(taxAnswersSchema.safeParse(micro({ microActivity: "VENTE", secondMicroActivity: "VENTE" })).success).toBe(false);
+    expect(taxAnswersSchema.safeParse(micro({ microActivity: "SERVICES_BIC", secondMicroActivity: "LIBERAL_BNC" })).success).toBe(false);
+  });
+  it("une confirmation enregistrée avant T2.4 (sans rythme) se relit", () => {
+    expect(storedTaxAnswersSchema.safeParse(micro({ declarationPeriod: null })).success).toBe(true);
+    expect(storedTaxAnswersSchema.safeParse(micro({ microActivity: "VENTE", secondMicroActivity: "VENTE" })).success).toBe(false);
+  });
+  it("activité mixte : les taux confirmés listent les deux activités", () => {
+    const rates = ok(selectRates(TAX_RATES_2026, micro({ microActivity: "SERVICES_BIC", secondMicroActivity: "VENTE", vlOption: true, chargesVat: "NO" }), "2026-12-13"));
+    expect(rates.filter((r) => r.tax === "URSSAF_MICRO").map((r) => r.activityType)).toEqual(["SERVICES_BIC", "VENTE"]);
+    expect(rates.filter((r) => r.tax === "VL_MICRO").map((r) => r.activityType)).toEqual(["SERVICES_BIC", "VENTE"]);
+    expect(rates.filter((r) => r.tax === "CFP_MICRO")).toHaveLength(1);
   });
 });

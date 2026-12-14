@@ -1,11 +1,16 @@
-import { appDb } from "@timbak/db/testing";
+import { organizationTaxSettings } from "@timbak/db";
+import { appDb, ownerDb } from "@timbak/db/testing";
 import { onboardingStateSchema, taxPreviewResponseSchema, type TaxAnswers } from "@timbak/shared";
 import { afterAll, describe, expect, it } from "vitest";
 import { FAKE_SIRETS } from "../providers/sirene-fake.js";
 import { testServer } from "../test-support.js";
 
 const app = appDb();
-afterAll(() => app.close());
+const owner = ownerDb();
+afterAll(async () => {
+  await app.close();
+  await owner.close();
+});
 
 type T = ReturnType<typeof testServer>;
 const req = (t: T, method: "GET" | "POST" | "PUT", url: string, token: string, payload?: object) =>
@@ -44,6 +49,8 @@ const answers: TaxAnswers = {
   vlOption: false,
   activityStart: "2025-03-01",
   chargesVat: "YES",
+  declarationPeriod: "TRIMESTRIELLE",
+  secondMicroActivity: null,
 };
 const memory = { offers: [{ label: "Réparation fuite", usualPriceCents: 9000 }], workDays: ["MON"], workHours: null, clientAddress: "VOUS", tone: null };
 
@@ -121,7 +128,7 @@ describe("parcours d'inscription", () => {
     const t = testServer(app.db, new Date("2026-12-13T08:00:00Z"));
     const admin = await newAdmin(t);
     await req(t, "PUT", "/company/identity", admin, identity);
-    const company: TaxAnswers = { territory: "REUNION", isMicro: false, microActivity: null, cfpCategory: null, vlOption: null, activityStart: null, chargesVat: "YES" };
+    const company: TaxAnswers = { territory: "REUNION", isMicro: false, microActivity: null, cfpCategory: null, vlOption: null, activityStart: null, chargesVat: "YES", declarationPeriod: null, secondMicroActivity: null };
     const p = await preview(t, admin, company);
     if (p.status !== "OK") throw new Error("aperçu attendu");
     await req(t, "POST", "/company/tax-settings", admin, { answers: company, rates: p.rates });
@@ -168,5 +175,43 @@ describe("parcours d'inscription", () => {
     const sb = await state(t, b);
     expect(sb.identity).toBeNull();
     expect(sb.memory).toBeNull();
+  });
+});
+
+describe("rythme de déclaration et 2e activité (T2.4)", () => {
+  it("micro sans rythme refusé ; activité mixte confirmée avec les taux des deux activités", async () => {
+    const t = testServer(app.db, new Date("2026-12-13T08:00:00Z"));
+    const admin = await newAdmin(t);
+    await req(t, "PUT", "/company/identity", admin, identity);
+    expect((await req(t, "POST", "/company/tax-settings/preview", admin, { ...answers, declarationPeriod: null })).statusCode).toBe(400);
+    const mixed: TaxAnswers = { ...answers, microActivity: "SERVICES_BIC", secondMicroActivity: "VENTE", declarationPeriod: "MENSUELLE" };
+    const p = await preview(t, admin, mixed);
+    if (p.status !== "OK") throw new Error("aperçu attendu");
+    expect(p.rates.filter((r) => r.tax === "URSSAF_MICRO").map((r) => r.activityType).sort()).toEqual(["SERVICES_BIC", "VENTE"]);
+    expect((await req(t, "POST", "/company/tax-settings", admin, { answers: mixed, rates: p.rates })).statusCode).toBe(201);
+    const s = await state(t, admin);
+    expect(s.taxes?.answers).toEqual(mixed);
+    expect(s.taxesIncomplete).toBe(false);
+  });
+
+  it("confirmation d'avant T2.4 (micro sans rythme) : à compléter", async () => {
+    const t = testServer(app.db, new Date("2026-12-13T08:00:00Z"));
+    const admin = await newAdmin(t);
+    const me = (await req(t, "GET", "/me", admin)).json();
+    await owner.db.insert(organizationTaxSettings).values({
+      organizationId: me.organization.id,
+      territory: "FR_METRO",
+      isMicro: true,
+      microActivity: "VENTE",
+      cfpCategory: "COMMERCANT",
+      vlOption: false,
+      activityStart: "2025-03-01",
+      chargesVat: "NO",
+      confirmedRates: [],
+      confirmedBy: me.user.id,
+    });
+    const s = await state(t, admin);
+    expect(s.taxesIncomplete).toBe(true);
+    expect(s.taxes?.answers.declarationPeriod).toBeNull();
   });
 });

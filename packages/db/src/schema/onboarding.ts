@@ -5,6 +5,8 @@ import { taxActivityType, territory } from "./tax-rates.js";
 import { users } from "./users.js";
 
 export const chargesVat = pgEnum("charges_vat", ["YES", "NO"]);
+/** Rythme des déclarations URSSAF du micro-entrepreneur (T2.4, ADR-030). */
+export const declarationPeriod = pgEnum("declaration_period", ["MENSUELLE", "TRIMESTRIELLE"]);
 
 /**
  * Confirmations des taux par le dirigeant (T1.1, ADR-020/021). Ajout seulement (déclencheur dans 0004) :
@@ -23,6 +25,10 @@ export const organizationTaxSettings = pgTable(
     microActivity: taxActivityType("micro_activity"),
     cfpCategory: taxActivityType("cfp_category"),
     vlOption: boolean("vl_option"),
+    /** T2.4 : vide pour un non-micro, et pour une confirmation antérieure (carte « Complétez vos taux »). */
+    declarationPeriod: declarationPeriod("declaration_period"),
+    /** T2.4 : activité mixte = vente + une activité de services ou libérale. Vide = une seule activité. */
+    secondMicroActivity: taxActivityType("second_micro_activity"),
     activityStart: date("activity_start", { mode: "string" }),
     chargesVat: chargesVat("charges_vat").notNull(),
     confirmedRates: jsonb("confirmed_rates").notNull(),
@@ -35,6 +41,13 @@ export const organizationTaxSettings = pgTable(
       "tax_settings_micro_consistent",
       sql`CASE WHEN ${t.isMicro} THEN ${t.microActivity} IN ('VENTE', 'SERVICES_BIC', 'LIBERAL_BNC', 'LIBERAL_CIPAV') AND ${t.cfpCategory} IN ('ARTISAN', 'COMMERCANT', 'LIBERAL') AND ${t.vlOption} IS NOT NULL
           ELSE ${t.microActivity} IS NULL AND ${t.cfpCategory} IS NULL AND ${t.vlOption} IS NULL END`,
+    ),
+    check(
+      "tax_settings_second_activity",
+      sql`(NOT ${t.isMicro} AND ${t.declarationPeriod} IS NULL AND ${t.secondMicroActivity} IS NULL)
+          OR (${t.isMicro} AND (${t.secondMicroActivity} IS NULL
+            OR (${t.microActivity} = 'VENTE' AND ${t.secondMicroActivity} IN ('SERVICES_BIC', 'LIBERAL_BNC', 'LIBERAL_CIPAV'))
+            OR (${t.secondMicroActivity} = 'VENTE' AND ${t.microActivity} IN ('SERVICES_BIC', 'LIBERAL_BNC', 'LIBERAL_CIPAV'))))`,
     ),
     check("tax_settings_rates_array", sql`jsonb_typeof(${t.confirmedRates}) = 'array'`),
     index("tax_settings_org_latest_idx").on(t.organizationId, t.confirmedAt.desc()),

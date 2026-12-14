@@ -1,5 +1,9 @@
 import type {
   AcceptResultDto,
+  DeclarationDtoOut,
+  LedgerDtoOut,
+  ReceiptInputDto,
+  ThresholdsDtoOut,
   ClientDto,
   ClientInput,
   DictationResponse,
@@ -213,6 +217,15 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     recordPayment: (id: string, req: PaymentRequest) => call<InvoiceDetailDto>("POST", `/invoices/${id}/payments`, req),
     cancelPayment: (id: string, paymentId: string) => call<InvoiceDetailDto>("POST", `/invoices/${id}/payments/${paymentId}/cancel`, {}),
     invoicePdf: (id: string) => blob(`/invoices/${id}/pdf`),
+
+    /** Mes chiffres (T2.4) : livre des recettes, déclaration URSSAF, seuils. */
+    microLedger: (year?: number) => call<LedgerDtoOut>("GET", `/micro/receipts${year ? `?year=${year}` : ""}`),
+    addReceipt: (input: ReceiptInputDto) => call<{ id: string }>("POST", "/micro/receipts", input),
+    cancelReceipt: (id: string) => call<void>("POST", `/micro/receipts/${id}/cancel`, {}),
+    ledgerExport: (format: "pdf" | "csv", year: number) => blob(`/micro/receipts/export.${format}?year=${year}`),
+    microDeclaration: (periodStart?: string) => call<DeclarationDtoOut>("GET", `/micro/declaration${periodStart ? `?period=${periodStart}` : ""}`),
+    declare: (periodStart: string) => call<DeclarationDtoOut>("POST", "/micro/declarations", { periodStart }),
+    microThresholds: (year?: number) => call<ThresholdsDtoOut>("GET", `/micro/thresholds${year ? `?year=${year}` : ""}`),
     invoiceEmailDraft: (id: string) => call<InvoiceEmailDraft>("GET", `/invoices/${id}/email-draft`),
     prepareInvoiceEmail: (id: string, req: QuoteEmailRequest) => call<QuoteEmailResponse>("POST", `/invoices/${id}/email`, req),
 
@@ -285,6 +298,7 @@ const INVOICE_MESSAGES: Record<string, string> = {
   ARTICLE_INTROUVABLE: "Un article de cette facture n'existe plus dans votre catalogue.",
   PAIEMENT_INTROUVABLE: "Ce paiement est introuvable.",
   PAIEMENT_DEJA_ANNULE: "Ce paiement est déjà annulé.",
+  REMBOURSEMENT_A_ANNULER: "Ce paiement a été remboursé au client : annulez d'abord le remboursement dans « Mes recettes ».",
   STOCK_HORS_BORNES: "Quantité trop grande pour votre stock : rien n'a été émis.",
   CLIENT_INCOMPLET: "Complétez d'abord la fiche du client (adresse, particulier ou professionnel).",
   TVA_NUMERO_MANQUANT: "Ajoutez d'abord votre numéro de TVA dans les réglages des factures.",
@@ -296,10 +310,23 @@ const INVOICE_MESSAGES: Record<string, string> = {
   ENVOI_EN_COURS: "Un envoi de cette facture est déjà en cours. Attendez qu'il soit parti.",
 };
 
+const MICRO_MESSAGES: Record<string, string> = {
+  TVA_FACTUREE: "Vous facturez la TVA : chaque recette passe par une facture.",
+  DATE_FUTURE: "La date ne peut pas être dans le futur.",
+  DEJA_ANNULEE: "Cette écriture est déjà annulée.",
+  DEJA_DECLAREE: "Cette période est déjà notée comme déclarée.",
+  PERIODE_NON_TERMINEE: "Vous pourrez déclarer cette période une fois qu'elle sera terminée.",
+  TAUX_MANQUANT: "Un taux manque pour cette période : vérifiez vos taux.",
+  REGLAGES_INCOMPLETS: "Dites-nous d'abord à quel rythme vous déclarez à l'URSSAF.",
+  REMBOURSEMENT_TROP_GRAND: "Ce remboursement dépasse ce que le client a payé.",
+  PAS_MICRO: "Cet écran est réservé aux micro-entreprises.",
+};
+
 /** Message simple pour le dirigeant ou le salarié, sans jargon. */
-export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" = "general"): string {
+export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" | "chiffres" = "general"): string {
   if (!(error instanceof ApiError)) return "Une erreur est survenue. Réessayez.";
   if (context === "facture" && INVOICE_MESSAGES[error.code]) return INVOICE_MESSAGES[error.code]!;
+  if (context === "chiffres" && MICRO_MESSAGES[error.code]) return MICRO_MESSAGES[error.code]!;
   if (error.status === 0) return "Impossible de joindre Timbak. Vérifiez votre connexion internet.";
   if (error.status === 429 && error.code !== "DICTEE_EN_PAUSE") return "Trop d'essais. Réessayez dans un quart d'heure.";
   if (error.status === 401 && context === "connexion") return "Le code n'est pas bon ou a expiré. Demandez-en un nouveau.";

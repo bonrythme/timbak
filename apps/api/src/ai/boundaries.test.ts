@@ -70,3 +70,16 @@ describe("factures hors de portée de l'assistant", () => {
     }
   });
 });
+
+describe("Mes chiffres hors de portée de l'assistant (T2.4, niveau 3)", () => {
+  it("aucun fichier de l'assistant ne connaît le livre, les recettes ni « J'ai déclaré »", () => {
+    const files = all.filter((x) => x.path.startsWith("apps/api/src/ai/") || x.path.startsWith("packages/shared/src/ai/"));
+    for (const f of files) expect({ file: f.path, bad: /\b(addReceipt|cancelReceipt|recordDeclaration|\/micro\/)/.test(f.text) }).toEqual({ file: f.path, bad: false });
+  });
+  it("seul routes/micro.ts ajoute ou annule une recette et note une déclaration", () => {
+    for (const fn of ["addReceipt", "cancelReceipt", "recordDeclaration"]) {
+      const callers = all.filter((f) => f.path.startsWith("apps/api/") && new RegExp(`\\b${fn}\\(`).test(f.text)).map((f) => f.path);
+      expect({ fn, callers }).toEqual({ fn, callers: ["apps/api/src/routes/micro.ts"] });
+    }
+  });
+});

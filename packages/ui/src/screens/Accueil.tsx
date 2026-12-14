@@ -1,15 +1,46 @@
-import type { AiBudgetDto, Me, OnboardingState } from "@timbak/shared";
+import { formatIsoDate, type AiBudgetDto, type DeclarationDtoOut, type Me, type OnboardingState, type ThresholdsDtoOut } from "@timbak/shared";
 import type { ReactNode } from "react";
 import { BudgetCard } from "../components/BudgetCard.js";
 import { Card } from "../components/shadcn/card.js";
 import { PrimaryButton, Screen, SecondaryButton } from "../components/ui.js";
+import { daysUntil, dueLabel, euros } from "./micro/micro-label.js";
+import type { MicroTab } from "./micro/MicroNav.js";
 
-export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; onLogout: () => void }) {
+/** Chiffres du micro-entrepreneur pour les cartes de l'accueil (T2.4). */
+export interface MicroHome {
+  today: string;
+  declaration: DeclarationDtoOut | null;
+  thresholds: ThresholdsDtoOut | null;
+}
+
+export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; onLogout: () => void }) {
   const o = props.onboarding;
   // Une seule carte calme (ambre) quand les taux restent à confirmer ou ont changé depuis la confirmation.
-  const taxesToCheck = o !== null && (o.taxes === null || o.taxesStale);
+  const taxesToCheck = o !== null && (o.taxes === null || o.taxesStale || o.taxesIncomplete);
+  const taxesTitle = o?.taxesStale ? "Vos taux ont changé, vérifiez-les" : o?.taxesIncomplete ? "Complétez vos taux" : "Confirmer vos taux";
+  const taxesText = o?.taxesIncomplete && !o.taxesStale ? "Dites-nous à quel rythme vous déclarez à l'URSSAF : vos chiffres en ont besoin." : "Vos devis et vos cotisations ont besoin de taux confirmés par vous.";
+  const taxesButton = o?.taxesStale ? "Vérifier mes taux" : o?.taxesIncomplete ? "Compléter mes taux" : "Confirmer mes taux";
   const signatureMissing = o !== null && o.signature === null;
   const cards: ReactNode[] = [];
+  const m = props.micro ?? null;
+  // Seuil majoré de TVA franchi : seul vrai blocage (rouge désaturé). Timbak ne bascule jamais tout seul.
+  if (m?.thresholds?.gauges.some((g) => g.family === "TVA" && g.level === "DEPASSE_MAJORE"))
+    cards.push(
+      <Card key="tva-majore" className="border-status-warning/40">
+        <p className="text-base font-semibold text-status-warning">Vous devez facturer la TVA dès aujourd'hui</p>
+        <p className="text-base text-text-body">Votre chiffre d'affaires a dépassé la limite de la franchise de TVA.</p>
+        <SecondaryButton onClick={props.onConfirmTaxes}>Passer à « je facture la TVA »</SecondaryButton>
+      </Card>,
+    );
+  // Seuil de TVA dépassé l'an dernier : le cumul repart de zéro au 1er janvier, pas l'obligation de facturer la TVA.
+  if (m?.thresholds && !m.thresholds.chargesVat && m.thresholds.lastYearExceeded.some((g) => g.family === "TVA"))
+    cards.push(
+      <Card key="tva-an-dernier" className="border-status-pending/40">
+        <p className="text-base font-semibold text-status-pending">Seuil de TVA dépassé l'an dernier</p>
+        <p className="text-base text-text-body">Vous facturez la TVA depuis le 1er janvier.</p>
+        <SecondaryButton onClick={props.onConfirmTaxes}>Passer à « je facture la TVA »</SecondaryButton>
+      </Card>,
+    );
   if (props.actionsToApprove > 0)
     cards.push(
       <Card key="actions" className="border-status-pending/40">
@@ -23,9 +54,40 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
   if (taxesToCheck)
     cards.push(
       <Card key="taxes" className="border-status-pending/40">
-        <p className="text-base font-semibold text-status-pending">{o.taxesStale ? "Vos taux ont changé, vérifiez-les" : "Confirmer vos taux"}</p>
-        <p className="text-base text-text-body">Vos devis et vos cotisations ont besoin de taux confirmés par vous.</p>
-        <SecondaryButton onClick={props.onConfirmTaxes}>{o.taxesStale ? "Vérifier mes taux" : "Confirmer mes taux"}</SecondaryButton>
+        <p className="text-base font-semibold text-status-pending">{taxesTitle}</p>
+        <p className="text-base text-text-body">{taxesText}</p>
+        <SecondaryButton onClick={props.onConfirmTaxes}>{taxesButton}</SecondaryButton>
+      </Card>,
+    );
+  const d = m?.declaration;
+  if (m && d && d.ended && !d.declared && !("error" in d.figures)) {
+    const ca = d.figures.caByActivity.reduce((t, a) => t + a.roundedEuros, 0);
+    const soon = daysUntil(m.today, d.period.dueOn) <= 7;
+    cards.push(
+      <Card key="urssaf" className={soon ? "border-status-pending/40" : ""}>
+        <p className={`text-base font-semibold ${soon ? "text-status-pending" : "text-text-primary"}`}>
+          Déclaration URSSAF : <span className="amount">{euros(ca)}</span> à déclarer <span className="amount">{dueLabel(d.period.dueOn)}</span>
+        </p>
+        <SecondaryButton onClick={() => props.onFigures?.("declarer")}>Voir</SecondaryButton>
+      </Card>,
+    );
+  }
+  const tva = m?.thresholds?.gauges.find((g) => g.family === "TVA" && (g.level === "PROCHE" || g.level === "DEPASSE_BASE"));
+  if (tva)
+    cards.push(
+      <Card key="seuil" className="border-status-pending/40">
+        <p className="text-base font-semibold text-status-pending">
+          {tva.level === "DEPASSE_BASE" ? (
+            "Seuil de TVA dépassé cette année"
+          ) : tva.estimatedOn ? (
+            <>
+              Seuil de TVA : dépassement estimé vers le <span className="amount">{formatIsoDate(tva.estimatedOn)}</span>
+            </>
+          ) : (
+            "Seuil de TVA bientôt atteint"
+          )}
+        </p>
+        <SecondaryButton onClick={() => props.onFigures?.("seuils")}>Voir mes seuils</SecondaryButton>
       </Card>,
     );
   if (props.budget && props.budget.state !== "NORMAL") cards.push(<BudgetCard key="budget" budget={props.budget} onDismiss={() => props.onDismissBudget?.()} />);
@@ -40,7 +102,7 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
   return (
     <Screen title={`Bonjour ${props.me.user.displayName}`}>
       <p className="text-base text-text-muted">{props.me.organization.name}</p>
-      {/* 3 cartes au maximum, par priorité : actions à valider, taux, budget de l'assistant (T1.3), signature. */}
+      {/* 3 cartes au maximum, par priorité : TVA obligatoire, actions à valider, taux, déclaration URSSAF, seuil de TVA, budget de l'assistant, signature. */}
       {cards.slice(0, 3)}
       {props.me.role === "ADMIN" && (
         <PrimaryButton type="button" onClick={props.onTeam}>
@@ -49,6 +111,7 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
       )}
       {props.me.role === "ADMIN" && props.onQuotes && <SecondaryButton onClick={props.onQuotes}>Mes devis</SecondaryButton>}
       {props.me.role === "ADMIN" && props.onInvoices && <SecondaryButton onClick={props.onInvoices}>Mes factures</SecondaryButton>}
+      {props.me.role === "ADMIN" && props.micro && props.onFigures && <SecondaryButton onClick={() => props.onFigures?.("recettes")}>Mes chiffres</SecondaryButton>}
       {props.me.role === "ADMIN" && props.onCatalog && <SecondaryButton onClick={props.onCatalog}>Mon catalogue</SecondaryButton>}
       <SecondaryButton onClick={props.onLogout}>Me déconnecter</SecondaryButton>
     </Screen>

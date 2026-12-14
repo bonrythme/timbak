@@ -9,7 +9,7 @@ const shot = (page: Page, name: string) => page.screenshot({ path: `${CAPTURES}/
 /** Devis accepté par l'API : taux confirmés (TVA facturée), signature, client sans type, 2 radiateurs pour 1 en stock. */
 async function acceptedQuote(page: Page, request: APIRequestContext) {
   const headers = { authorization: `Bearer ${await page.evaluate(() => window.localStorage.getItem("timbak.session"))}` };
-  const answers = { territory: "FR_METRO", isMicro: false, microActivity: null, cfpCategory: null, vlOption: null, activityStart: null, chargesVat: "YES" };
+  const answers = { territory: "FR_METRO", isMicro: false, microActivity: null, cfpCategory: null, vlOption: null, activityStart: null, chargesVat: "YES", declarationPeriod: null, secondMicroActivity: null };
   const preview = await (await request.post(`${API}/company/tax-settings/preview`, { headers, data: answers })).json();
   if (!(await request.post(`${API}/company/tax-settings`, { headers, data: { answers, rates: preview.rates } })).ok()) throw new Error("taux non confirmés");
   const png = (await photoPng(page, true)).toString("base64");

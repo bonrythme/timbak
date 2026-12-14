@@ -9,7 +9,7 @@ afterAll(() => owner.close());
  * Tables de référence communes à toutes les entreprises (ADR-020) : pas d'`organization_id`,
  * mais l'API n'y a QUE le droit de lecture. Toute autre table reste soumise à la règle complète.
  */
-const REFERENCE_TABLES = ["tax_rates"];
+const REFERENCE_TABLES = ["tax_rates", "tax_thresholds"];
 
 /** Garde-fou pour toute table présente et future (CLAUDE.md §3 règle 1). */
 describe("garde-fou RLS", () => {

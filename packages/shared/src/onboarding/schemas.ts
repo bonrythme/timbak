@@ -4,7 +4,7 @@ import { signatureInfoSchema } from "../signature/schemas.js";
 import { pastDateSchema } from "./tax-profile.js";
 import { companyMemorySchema } from "./company-memory.js";
 import { normalizeSiret } from "./siret.js";
-import { CANNOT_CONFIRM_REASONS, confirmedRateSchema, taxAnswersSchema } from "./tax-profile.js";
+import { CANNOT_CONFIRM_REASONS, confirmedRateSchema, storedTaxAnswersSchema, taxAnswersSchema } from "./tax-profile.js";
 import { NAF_NOMENCLATURES, TRADE_PACKS } from "./trade-pack.js";
 
 export const siretSchema = z
@@ -106,8 +106,10 @@ export const onboardingStateSchema = z.object({
   nextStep: z.enum(ONBOARDING_STEPS).nullable(),
   identity: companyIdentitySchema.nullable(),
   tradePack: z.enum(TRADE_PACKS).nullable(),
-  taxes: z.object({ answers: taxAnswersSchema, rates: z.array(confirmedRateSchema), confirmedAt: z.string() }).nullable(),
+  taxes: z.object({ answers: storedTaxAnswersSchema, rates: z.array(confirmedRateSchema), confirmedAt: z.string() }).nullable(),
   taxesStale: z.boolean(),
+  /** T2.4 : micro-entrepreneur sans rythme de déclaration (confirmation d'avant T2.4) : carte « Complétez vos taux ». */
+  taxesIncomplete: z.boolean(),
   hasAccountant: z.boolean().nullable(),
   memory: companyMemorySchema.nullable(),
   /** Bouton « Remplir à partir de 2 anciennes factures » disponible (ADR-024). */
