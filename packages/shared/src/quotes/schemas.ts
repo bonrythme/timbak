@@ -54,6 +54,8 @@ export const clientInputSchema = z
       .nullable()
       .default(null)
       .transform((v) => (v ? v : null)),
+    /** T2.4 3c : pays du client (code à deux lettres), France par défaut. Hors France : déclaré à part pour l'instant. */
+    country: z.string().regex(/^[A-Z]{2}$/, "Code pays invalide").default("FR"),
   })
   .strict()
   .refine((c) => c.siren === null || c.kind === "PROFESSIONNEL", { message: "SIREN réservé à un client professionnel", path: ["siren"] });
@@ -72,6 +74,7 @@ export const clientDtoSchema = z
     /** Vide pour une fiche d'avant T2.3 : à choisir avant la première facture. */
     kind: z.enum(CLIENT_KINDS).nullable(),
     siren: z.string().nullable(),
+    country: z.string(),
     archived: z.boolean(),
   })
   .strict();

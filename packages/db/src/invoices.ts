@@ -841,6 +841,7 @@ async function emit(tx: Tx, e: EmitInput): Promise<{ number: string; sha256: str
     city: client.city,
     kind: client.kind,
     siren: client.siren,
+    ...(client.country ? { country: client.country } : {}),
   };
   const mentions = invoiceMentions({
     issuedOn: e.today,

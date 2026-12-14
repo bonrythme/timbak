@@ -361,7 +361,9 @@ const INVOICE_MESSAGES: Record<string, string> = {
 };
 
 const MICRO_MESSAGES: Record<string, string> = {
-  TVA_FACTUREE: "Vous facturez la TVA : chaque recette passe par une facture.",
+  TAUX_REQUIS: "Choisissez le taux de TVA de cette recette.",
+  TAUX_NON_CONFIRME: "Ce taux de TVA ne fait pas partie de vos taux confirmés.",
+  TAUX_INTERDIT: "Vous ne facturez pas la TVA : pas de taux à choisir.",
   DATE_FUTURE: "La date ne peut pas être dans le futur.",
   DEJA_ANNULEE: "Cette écriture est déjà annulée.",
   DEJA_DECLAREE: "Cette période est déjà notée comme déclarée.",

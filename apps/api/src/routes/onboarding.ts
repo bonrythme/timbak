@@ -18,6 +18,7 @@ import {
   taxConfirmRequestSchema,
   taxPreviewResponseSchema,
   tradePackRequestSchema,
+  vatPeriodRequestSchema,
   type CompanyIdentity,
   type LookupResponse,
   type OnboardingState,
@@ -83,6 +84,9 @@ interface Snapshot {
   memory: (typeof companyMemory.$inferSelect) | null;
   signature: { source: "DRAWN" | "PHOTO"; createdAt: Date } | null;
 }
+
+/** La dernière confirmation fait foi (tri sur `confirmed_at`) : une nouvelle ligne passe toujours après la précédente. */
+const after = (prev: Date | undefined, now: Date): Date => (prev && prev.getTime() >= now.getTime() ? new Date(prev.getTime() + 1) : now);
 
 async function snapshot(tx: Tx, orgId: string): Promise<Snapshot> {
   const [org] = await tx.select().from(organizations).where(eq(organizations.id, orgId));
@@ -163,6 +167,8 @@ export function onboardingRoutes(app: FastifyInstance, deps: OnboardingDeps): vo
         taxes,
         taxesStale,
         taxesIncomplete: s.taxes !== null && s.taxes.isMicro && s.taxes.declarationPeriod === null,
+        vatPeriod: s.taxes?.vatPeriod ?? null,
+        vatPeriodMissing: s.taxes !== null && s.taxes.chargesVat === "YES" && s.taxes.vatPeriod === null,
         hasAccountant: s.org.hasAccountant,
         memory: s.memory ? companyMemorySchema.parse(s.memory.data) : null,
         memoryImport: deps.memoryImport,
@@ -257,6 +263,8 @@ export function onboardingRoutes(app: FastifyInstance, deps: OnboardingDeps): vo
       // Le dirigeant confirme exactement ce qu'il a vu : si la liste a changé depuis l'aperçu, on refuse.
       if (!sameRates(selection.rates, body.rates)) return "CHANGED" as const;
       const a = body.answers;
+      // 3c : le rythme de TVA déjà donné est gardé tant que l'entreprise facture la TVA (rien à redemander).
+      const [prev] = await tx.select({ vatPeriod: organizationTaxSettings.vatPeriod, confirmedAt: organizationTaxSettings.confirmedAt }).from(organizationTaxSettings).orderBy(desc(organizationTaxSettings.confirmedAt)).limit(1);
       await tx.insert(organizationTaxSettings).values({
         organizationId: auth.orgId,
         territory: a.territory,
@@ -268,10 +276,11 @@ export function onboardingRoutes(app: FastifyInstance, deps: OnboardingDeps): vo
         declarationPeriod: a.declarationPeriod,
         secondMicroActivity: a.secondMicroActivity,
         chargesVat: a.chargesVat === "YES" ? "YES" : "NO",
+        vatPeriod: a.chargesVat === "YES" ? (prev?.vatPeriod ?? null) : null,
         // Taux recalculés par le serveur, jamais ceux envoyés par l'écran.
         confirmedRates: selection.rates,
         confirmedBy: auth.userId,
-        confirmedAt: now,
+        confirmedAt: after(prev?.confirmedAt, now),
       });
       await markCompletedIfDone(tx, auth.orgId, now);
       return "OK" as const;
@@ -279,6 +288,28 @@ export function onboardingRoutes(app: FastifyInstance, deps: OnboardingDeps): vo
     if (outcome === "IMPOSSIBLE") return reply.code(422).send({ error: "CONFIRMATION_IMPOSSIBLE" });
     if (outcome === "CHANGED") return reply.code(409).send({ error: "TAUX_CHANGES" });
     return reply.code(201).send({ ok: true });
+  });
+
+  /**
+   * T2.4 3c : rythme de la TVA. Les confirmations sont en ajout seulement : une nouvelle ligne recopie la dernière
+   * confirmation avec le rythme donné (même taux, même réponses), qui devient le réglage en vigueur.
+   */
+  app.put("/settings/vat-period", { config: ADMIN_ONLY }, async (request, reply) => {
+    const body = parse(vatPeriodRequestSchema, request.body, reply);
+    if (!body) return reply;
+    const auth = authOf(request);
+    const now = deps.now();
+    const outcome = await withOrgContext(deps.db, ctxOf(auth), async (tx) => {
+      const [last] = await tx.select().from(organizationTaxSettings).orderBy(desc(organizationTaxSettings.confirmedAt)).limit(1);
+      if (!last) return "TAUX_A_CONFIRMER" as const;
+      if (last.chargesVat !== "YES") return "FRANCHISE_TVA" as const;
+      if (last.vatPeriod === body.vatPeriod) return "OK" as const;
+      const { id: _id, confirmedAt: _at, confirmedBy: _by, ...rest } = last;
+      await tx.insert(organizationTaxSettings).values({ ...rest, vatPeriod: body.vatPeriod, confirmedBy: auth.userId, confirmedAt: after(last.confirmedAt, now) });
+      return "OK" as const;
+    });
+    if (outcome !== "OK") return reply.code(409).send({ error: outcome });
+    return reply.code(204).send();
   });
 
   app.post("/onboarding/taxes/later", { config: ADMIN_ONLY }, async (request, reply) => {

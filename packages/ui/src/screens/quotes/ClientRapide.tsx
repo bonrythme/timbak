@@ -43,6 +43,7 @@ export function ClientRapide(props: { api: ApiClient; client?: ClientDto; onCrea
       city: f.city.trim() || null,
       kind: f.kind || null,
       siren: siren || null,
+      country: c0?.country ?? "FR",
     };
     setBusy(true);
     setError(null);

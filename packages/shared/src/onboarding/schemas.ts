@@ -4,7 +4,7 @@ import { signatureInfoSchema } from "../signature/schemas.js";
 import { pastDateSchema } from "./tax-profile.js";
 import { companyMemorySchema } from "./company-memory.js";
 import { normalizeSiret } from "./siret.js";
-import { CANNOT_CONFIRM_REASONS, confirmedRateSchema, storedTaxAnswersSchema, taxAnswersSchema } from "./tax-profile.js";
+import { CANNOT_CONFIRM_REASONS, confirmedRateSchema, DECLARATION_RHYTHMS, storedTaxAnswersSchema, taxAnswersSchema } from "./tax-profile.js";
 import { NAF_NOMENCLATURES, TRADE_PACKS } from "./trade-pack.js";
 
 export const siretSchema = z
@@ -110,6 +110,10 @@ export const onboardingStateSchema = z.object({
   taxesStale: z.boolean(),
   /** T2.4 : micro-entrepreneur sans rythme de déclaration (confirmation d'avant T2.4) : carte « Complétez vos taux ». */
   taxesIncomplete: z.boolean(),
+  /** T2.4 3c : rythme de la TVA (vide en franchise et tant qu'il n'est pas donné). */
+  vatPeriod: z.enum(DECLARATION_RHYTHMS).nullable(),
+  /** Entreprise qui facture la TVA sans rythme : carte « Précisez votre rythme de TVA », aucune déclaration ne part. */
+  vatPeriodMissing: z.boolean(),
   hasAccountant: z.boolean().nullable(),
   memory: companyMemorySchema.nullable(),
   /** Bouton « Remplir à partir de 2 anciennes factures » disponible (ADR-024). */
@@ -118,3 +122,7 @@ export const onboardingStateSchema = z.object({
   signature: signatureInfoSchema.nullable(),
 });
 export type OnboardingState = z.infer<typeof onboardingStateSchema>;
+
+/** « Vous déclarez votre TVA : chaque mois / chaque trimestre » (T2.4 3c). */
+export const vatPeriodRequestSchema = z.object({ vatPeriod: z.enum(DECLARATION_RHYTHMS) }).strict();
+export type VatPeriodRequest = z.infer<typeof vatPeriodRequestSchema>;

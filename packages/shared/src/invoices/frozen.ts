@@ -29,6 +29,8 @@ export interface InvoiceClientSnapshot {
   city: string | null;
   kind: ClientKind;
   siren: string | null;
+  /** T2.4 3c : pays du client à l'émission ; absent des factures émises avant (lu comme la fiche). */
+  country?: string;
 }
 
 export interface FrozenInvoiceLine extends FrozenLine {

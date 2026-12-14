@@ -44,6 +44,7 @@ export function AjouterRecette(props: { mixed: boolean; defaultNature: LineNatur
       clientLabel: client.trim() || null,
       invoiceId: null,
       reference: reference.trim() || null,
+      vatBp: null,
     });
   }
 

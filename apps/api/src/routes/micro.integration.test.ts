@@ -19,7 +19,7 @@ type T = ReturnType<typeof testServer>;
 const req = (t: T, method: "GET" | "POST", url: string, token: string, payload?: object) =>
   t.server.inject({ method, url, headers: { authorization: `Bearer ${token}` }, ...(payload ? { payload } : {}) });
 
-async function newAdmin(t: T, micro = true) {
+async function newAdmin(t: T, micro = true, chargesVat: "YES" | "NO" = "NO") {
   const email = `chiffres-${crypto.randomUUID().slice(0, 8)}@exemple.fr`;
   const before = t.email.sent.length;
   await t.server.inject({ method: "POST", url: "/auth/signup", payload: { organizationName: "Nom provisoire", displayName: "Paul", email } });
@@ -36,9 +36,12 @@ async function newAdmin(t: T, micro = true) {
     cfpCategory: micro ? "COMMERCANT" : null,
     vlOption: micro ? false : null,
     activityStart: micro ? "2020-01-01" : null,
-    chargesVat: "NO",
+    chargesVat,
     declarationPeriod: micro ? "TRIMESTRIELLE" : null,
-    confirmedRates: [],
+    confirmedRates:
+      chargesVat === "YES"
+        ? [{ tax: "TVA", activityType: "NORMAL", period: "ALL", rateBp: 2_000, effectiveFrom: "2014-01-01", verifiedOn: "2026-12-13", label: "TVA normale", sourceUrl: "https://www.impots.gouv.fr" }]
+        : [],
     confirmedBy: me.user.id,
   });
   return token;
@@ -114,6 +117,20 @@ describe("Mes chiffres : routes", () => {
     }
     const company = await newAdmin(t, false);
     for (const [m, u, b] of urls.filter(([, u]) => !u.includes("/cancel"))) expect((await req(t, m, u, company, b)).json(), u).toEqual({ error: "PAS_MICRO" });
+  });
+
+  it("recette sans facture avec TVA (3c) : taux obligatoire (400 TAUX_REQUIS), confirmé, livre en HT", async () => {
+    const t = testServer(app.db, new Date("2026-12-14T10:00:00Z"));
+    const token = await newAdmin(t, true, "YES");
+    expect((await req(t, "POST", "/micro/receipts", token, recette({ amountCents: 12_000 }))).json()).toEqual({ error: "TAUX_REQUIS" });
+    const bad = await req(t, "POST", "/micro/receipts", token, recette({ amountCents: 12_000, vatBp: 550 }));
+    expect([bad.statusCode, bad.json()]).toEqual([400, { error: "TAUX_NON_CONFIRME" }]);
+    expect((await req(t, "POST", "/micro/receipts", token, recette({ amountCents: 12_000, vatBp: 2_000 }))).statusCode).toBe(201);
+    const l = ledgerDtoSchema.parse((await req(t, "GET", "/micro/receipts?year=2026", token)).json());
+    expect(l.rows.map((r) => [r.amountCents, r.baseCents])).toEqual([[12_000, 10_000]]);
+    const franchise = await newAdmin(t);
+    const f = await req(t, "POST", "/micro/receipts", franchise, recette({ vatBp: 2_000 }));
+    expect([f.statusCode, f.json()]).toEqual([400, { error: "TAUX_INTERDIT" }]);
   });
 
   it("corps et paramètres invalides : 400, jamais 500", async () => {

@@ -4,7 +4,7 @@ import type { LineNature, PaymentMethod } from "../invoices/constants.js";
  * Livre des recettes du micro-entrepreneur (T2.4, ADR-030) : une ligne par encaissement (paiement noté, recette sans
  * facture) ou par sortie (annulation de paiement, remboursement au client, en négatif). Entiers seulement.
  *
- * Base déclarée : HT si la facture porte la TVA, montant encaissé sinon. Pour qu'une facture payée en plusieurs fois
+ * Base déclarée : HT si la facture (ou la recette sans facture, 3c) porte la TVA, montant encaissé sinon. Pour qu'une facture payée en plusieurs fois
  * donne au total exactement son HT (et sa part de vente exactement celle de ses lignes), chaque part est calculée sur
  * le cumul encaissé de la facture : part = arrondi(cumul après) − arrondi(cumul avant).
  */
@@ -32,6 +32,8 @@ export interface LedgerMovement {
   invoiceId: string | null;
   /** Nature d'une recette sans facture ; ignorée quand une facture est liée. */
   nature: LineNature | null;
+  /** T2.4 3c : taux de TVA d'une recette sans facture (entreprise qui facture la TVA) ; vide en franchise. */
+  vatBp?: number | null;
   clientLabel: string | null;
   reference: string | null;
 }
@@ -62,7 +64,9 @@ export function buildLedger(movements: readonly LedgerMovement[], invoices: Read
     const f = m.invoiceId ? invoices.get(m.invoiceId) : undefined;
     if (!f) {
       const nature = m.nature ?? "SERVICE";
-      return { ...m, baseCents: m.amountCents, byNature: { BIEN: nature === "BIEN" ? m.amountCents : 0, SERVICE: nature === "SERVICE" ? m.amountCents : 0 } };
+      // Recette sans facture avec TVA (3c) : base = HT tiré du montant encaissé TTC, même arrondi que la déclaration.
+      const base = m.vatBp ? scale(m.amountCents, 10_000, 10_000 + m.vatBp) : m.amountCents;
+      return { ...m, baseCents: base, byNature: { BIEN: nature === "BIEN" ? base : 0, SERVICE: nature === "SERVICE" ? base : 0 } };
     }
     const c = cumul.get(f.id) ?? { paid: 0, base: 0, bien: 0 };
     const paid = c.paid + m.amountCents;

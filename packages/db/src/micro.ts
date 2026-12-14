@@ -39,6 +39,8 @@ export type MicroError = "PAS_MICRO" | "REGLAGES_INCOMPLETS";
 interface MicroContext {
   settings: MicroSettings;
   chargesVat: boolean;
+  /** Taux de TVA confirmés par le dirigeant (points de base), pour une recette sans facture (3c). */
+  vatRates: number[];
 }
 
 /** Réglages confirmés les plus récents ; une entreprise qui n'est pas micro n'a pas d'écrans « Mes chiffres ». */
@@ -72,7 +74,13 @@ function toContext(s: typeof organizationTaxSettings.$inferSelect | undefined): 
       declarationPeriod: s.declarationPeriod,
     },
     chargesVat: s.chargesVat === "YES",
+    vatRates: confirmedVatRates(s.confirmedRates),
   };
+}
+
+function confirmedVatRates(rates: unknown): number[] {
+  if (!Array.isArray(rates)) return [];
+  return rates.flatMap((r) => (r && typeof r === "object" && (r as { tax?: unknown }).tax === "TVA" && typeof (r as { rateBp?: unknown }).rateBp === "number" ? [(r as { rateBp: number }).rateBp] : []));
 }
 
 // ---------------------------------------------------------------- Livre
@@ -158,6 +166,7 @@ async function loadLedger(tx: Tx): Promise<LoadedLedger> {
           nature: e.nature as LineNature,
           clientLabel: e.clientLabel,
           reference: e.reference,
+          vatBp: e.vatBp,
         },
         createdAt: e.createdAt,
         cancelsId: e.cancelsEntryId,
@@ -258,12 +267,16 @@ export interface ReceiptInput {
   /** Obligatoire pour un remboursement, interdit pour une recette. */
   invoiceId: string | null;
   reference: string | null;
+  /** T2.4 3c : taux d'une recette sans facture quand l'entreprise facture la TVA à cette date ; vide sinon. */
+  vatBp?: number | null;
 }
 
 export type ReceiptError =
   | MicroError
   | "DATE_FUTURE"
-  | "TVA_FACTUREE"
+  | "TAUX_REQUIS"
+  | "TAUX_NON_CONFIRME"
+  | "TAUX_INTERDIT"
   | "FACTURE_ATTENDUE"
   | "FACTURE_INTERDITE"
   | "FACTURE_INTROUVABLE"
@@ -283,18 +296,24 @@ export async function netCashed(tx: Tx, invoiceId: string): Promise<number> {
 }
 
 /**
- * « Ajouter une recette sans facture » ou « Rembourser un client » (clic du dirigeant). Une recette sans facture est
- * refusée quand l'entreprise facture la TVA : sa part hors taxe ne serait pas connue. Un remboursement ne dépasse
+ * « Ajouter une recette sans facture » ou « Rembourser un client » (clic du dirigeant). Quand l'entreprise facture la
+ * TVA à la date de la recette, son taux est obligatoire et doit être un taux confirmé (3c, ADR-034 lève le refus
+ * d'ADR-030) : le livre et l'URSSAF en retiennent le HT. Un remboursement suit sa facture, sans taux. Un remboursement ne dépasse
  * jamais ce qui a été encaissé sur la facture (facture verrouillée pendant le contrôle).
  */
 export async function addReceipt(tx: Tx, input: ReceiptInput, userId: string, today: string): Promise<{ id: string } | { error: ReceiptError }> {
   const ctx = await microContext(tx);
   if (typeof ctx === "string") return { error: ctx };
   if (input.receivedOn > today) return { error: "DATE_FUTURE" };
+  const vatBp = input.vatBp ?? null;
   if (input.kind === "RECETTE") {
     if (input.invoiceId) return { error: "FACTURE_INTERDITE" };
-    if (ctx.chargesVat) return { error: "TVA_FACTUREE" };
+    const at = await microContextAt(tx, input.receivedOn, ctx);
+    if (!at.chargesVat && vatBp !== null) return { error: "TAUX_INTERDIT" };
+    if (at.chargesVat && vatBp === null) return { error: "TAUX_REQUIS" };
+    if (at.chargesVat && !at.vatRates.includes(vatBp!)) return { error: "TAUX_NON_CONFIRME" };
   } else {
+    if (vatBp !== null) return { error: "TAUX_INTERDIT" };
     if (!input.invoiceId) return { error: "FACTURE_ATTENDUE" };
     const inv = await lockInvoice(tx, input.invoiceId);
     if (!inv || inv.status !== "EMISE" || inv.kind === "AVOIR") return { error: "FACTURE_INTROUVABLE" };
@@ -312,6 +331,7 @@ export async function addReceipt(tx: Tx, input: ReceiptInput, userId: string, to
       clientLabel: input.clientLabel,
       invoiceId: input.invoiceId,
       reference: input.reference,
+      vatBp,
       createdBy: userId,
     })
     .returning({ id: receiptEntries.id });
@@ -338,6 +358,7 @@ export async function cancelReceipt(tx: Tx, id: string, userId: string): Promise
       clientLabel: e.clientLabel,
       invoiceId: e.invoiceId,
       reference: e.reference,
+      vatBp: e.vatBp,
       cancelsEntryId: e.id,
       createdBy: userId,
     })
