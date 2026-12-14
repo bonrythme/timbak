@@ -2,6 +2,7 @@ import { z } from "zod";
 import { VAT_CATEGORIES } from "../catalog/schemas.js";
 import { clientDtoSchema, rateTotalSchema } from "../quotes/schemas.js";
 import { lastEmailSchema } from "../quotes/sending.js";
+import { OUTGOING_LABELS } from "../einvoice/outgoing.js";
 import { STOCK_UNITS } from "../stock/units.js";
 import { INVOICE_KINDS, INVOICE_STATES, INVOICE_STATUSES, LINE_NATURES, OPERATION_NATURES, PAYMENT_METHODS } from "./constants.js";
 import { DEPOSIT_MODES } from "./deposit.js";
@@ -89,6 +90,12 @@ export const worksTotalsSchema = z
   .strict();
 export type WorksTotals = z.infer<typeof worksTotalsSchema>;
 
+/** Envoi par la plateforme officielle : null si la facture n'y est jamais partie. */
+export const einvoiceInfoSchema = z
+  .object({ label: z.enum(OUTGOING_LABELS), reason: z.string().nullable(), note: z.string().nullable(), canSend: z.boolean(), paymentReported: z.boolean() })
+  .strict();
+export type EinvoiceInfoDto = z.infer<typeof einvoiceInfoSchema>;
+
 export const invoiceDetailDtoSchema = z
   .object({
     id: z.uuid(),
@@ -131,6 +138,7 @@ export const invoiceDetailDtoSchema = z
     creditNotes: z.array(z.object({ id: z.uuid(), number: z.string(), issuedOn: z.string(), totalTtcCents: cents }).strict()),
     hasPdf: z.boolean(),
     lastEmail: lastEmailSchema.nullable(),
+    einvoice: einvoiceInfoSchema.nullable(),
     updatedAt: z.string(),
   })
   .strict();
@@ -154,6 +162,7 @@ export const invoiceListItemDtoSchema = z
     isBalance: z.boolean(),
     /** Avoir qui annule entièrement cette facture (état « Annulée par avoir »). */
     cancelledBy: z.string().nullable(),
+    einvoice: einvoiceInfoSchema.nullable(),
     updatedAt: z.string(),
   })
   .strict();

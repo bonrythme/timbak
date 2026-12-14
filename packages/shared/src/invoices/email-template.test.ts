@@ -23,6 +23,11 @@ describe("email d'une facture ou d'un avoir", () => {
     expect(s.subject).toBe("Facture de solde F-2026-0014 — PLOMBERIE DU LAGON");
     expect(s.text).toContain("notre facture de solde n° F-2026-0014 d'un montant de 317,52 € TTC (acomptes déduits)");
   });
+  it("facture déposée sur la plateforme : l'email dit que c'est une copie", () => {
+    const base = { kind: "FACTURE" as const, number: "F-2026-0012", companyName: "PLOMBERIE DU LAGON", senderName: null, totalTtcCents: 16_200, dueOn: "2027-01-12" };
+    expect(defaultInvoiceEmail({ ...base, viaPlatform: true }).text).toContain("\n\nCopie : la facture officielle vous a été transmise par votre plateforme de facturation.\n\nCordialement,");
+    expect(defaultInvoiceEmail(base).text).not.toContain("Copie");
+  });
   it("nom de la pièce jointe", () => {
     expect(invoiceAttachmentName("F-2026-0012")).toBe("Facture-F-2026-0012.pdf");
     expect(invoiceAttachmentName("A-2026-0001")).toBe("Avoir-A-2026-0001.pdf");

@@ -1,6 +1,7 @@
 import type { FrozenInvoice, InvoiceDraftInput, ParsedLine } from "@timbak/shared";
 import { afterAll, describe, expect, it } from "vitest";
 import { commitImport, createAccount, getAvailable, listAccounts, listMatched, listToMatch, markUrssafPaid, markVatPaidUntil, matchLine, previewImport, unmatch, withdrawImport, type ParsedStatement } from "./bank.js";
+import { claimOutgoing, getFrozenInvoice, queueOutgoing, settleOutgoing } from "./einvoice-outgoing.js";
 import { cancelPayment, recordPayment } from "./invoice-payments.js";
 import { putInvoiceSettings } from "./invoice-settings.js";
 import { correctInvoice, createInvoiceDraft, getInvoice, issueInvoice } from "./invoices.js";
@@ -366,5 +367,37 @@ describe("isolation et rôles", () => {
     expect(await withOrgContext(app.db, field, (tx) => listAccounts(tx))).toEqual([]);
     expect(await withOrgContext(app.db, field, (tx) => listToMatch(tx))).toEqual([]);
     await expect(withOrgContext(app.db, field, (tx) => createAccount(tx, { name: "Pirate", last4: null }, A.fieldId))).rejects.toThrow();
+  });
+});
+
+describe("« Encaissée » au pointage (T2.4 étape 3b)", () => {
+  it("facture déposée : le pointage met « Encaissée » en file ; le dépointage avant la lecture l'annule", async () => {
+    const O = await org("BanqueEncaissee", { micro: true, chargesVat: "NO" });
+    const inv = await issuedInvoice(O, [service(30_000)]);
+    await as(O, async (tx) => {
+      const q = await queueOutgoing(tx, inv.id, O.adminId, NOW);
+      if ("error" in q) throw new Error(q.error);
+      await claimOutgoing(tx, q.id, NOW);
+      expect(await settleOutgoing(tx, q.id, { deposited: { platformId: 7_000_000 + Math.floor(Math.random() * 1_000_000) } }, NOW)).toBe("OK");
+    });
+    const acc = await account(O);
+    await importOk(O, acc, stmt("CSV", [L("2026-12-12", `VIR FACTURE ${inv.number}`, 30_000)], { start: "2026-12-12", end: "2026-12-12" }));
+    const [line] = await as(O, (tx) => listToMatch(tx));
+    const m = await match(O, line!.id, { kind: "PAIEMENT_CREE", invoiceId: inv.id, amountCents: 30_000 });
+    expect(await countAs(owner, "einvoice_payment_reports", `invoice_id = '${inv.id}' and state = 'EN_ATTENTE' and amount_cents = 30000 and paid_on = '2026-12-12'`)).toBe(1);
+    expect(await as(O, (tx) => unmatch(tx, m, O.adminId))).toBe("OK");
+    expect(await countAs(owner, "einvoice_payment_reports", `invoice_id = '${inv.id}' and state = 'ANNULEE'`)).toBe(1);
+  });
+});
+
+describe("copie figée pour le dépôt (T2.4 étape 3b)", () => {
+  it("l'émission garde la copie qui a servi au PDF, lisible par la tâche de fond, ajout seulement", async () => {
+    const O = await org("BanqueFigee", { micro: true, chargesVat: "NO" });
+    const inv = await issuedInvoice(O, [service(12_000)]);
+    const f = await as(O, (tx) => getFrozenInvoice(tx, inv.id));
+    expect(f).toMatchObject({ kind: "FACTURE", number: inv.number, totalTtcCents: inv.ttc, lines: [{ label: "Pose", nature: "SERVICE" }] });
+    const sys = await withOrgContext(app.db, { orgId: O.orgId, role: "SYSTEM" }, (tx) => getFrozenInvoice(tx, inv.id));
+    expect(sys?.number).toBe(inv.number);
+    expect(await countAs(owner, "einvoice_invoice_data", `invoice_id = '${inv.id}'`)).toBe(1);
   });
 });

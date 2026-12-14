@@ -1,7 +1,19 @@
+import {
+  advanceOutCursor,
+  claimPaymentReport,
+  dueOutgoing,
+  duePaymentReports,
+  getOutCursor,
+  ingestOutgoingEvents,
+  resolveUncertain,
+  settlePaymentReport,
+  uncertainOutgoing,
+} from "@timbak/db";
 import { getConnection, ingestEvents, ingestReceived, listMissingFiles, markStaleRequestsUncertain, markSynced, storeReceivedFiles, setConnectionState, withOrgContext, type ConnectionState, type IncomingItem } from "@timbak/db";
 import { readReceivedInvoice } from "@timbak/shared";
 import type { EInvoicePlatform, PlatformError, PlatformTokens } from "../providers/einvoice.js";
 import { todayInParis } from "../routes/tax-data.js";
+import { depositLocked } from "./send-job.js";
 import { freshTokens, markUnauthorized, withOrgSyncLock, type EinvoiceDeps } from "./tokens.js";
 
 /*
@@ -17,6 +29,8 @@ const STALE_MS = 2 * 60_000;
 const RETRY_FILES = 20;
 const RETRY_FILES_MS = 31 * 24 * 60 * 60_000;
 const LIVE: ConnectionState[] = ["EN_VERIFICATION", "NON_INSCRIT", "ACTIF"];
+/** Étape 3b : dépôts relancés et « Encaissée » envoyés, au plus, par passage. */
+const OUT_BATCH = 20;
 
 export type SyncResult = { invoices: number; events: number } | { error: PlatformError["error"] | "OCCUPE" | "AUCUNE" };
 
@@ -61,6 +75,7 @@ async function syncLocked(deps: EinvoiceDeps & { log?: (event: string, fields?: 
       return { error: "NON_AUTORISE" };
     }
   }
+  let active = conn.state === "ACTIF";
   if (conn.state !== "ACTIF") {
     const owner = await deps.platform.directoryOwner(t, conn.siren);
     if (typeof owner === "object") return fail(owner);
@@ -68,8 +83,20 @@ async function syncLocked(deps: EinvoiceDeps & { log?: (event: string, fields?: 
       const reg = await deps.platform.registerDirectory(t, conn.siren, todayInParis(deps.now()));
       if ("error" in reg) return fail(reg);
       await setState("ACTIF");
-    } else if (owner === "NOUS") await setState("ACTIF");
-    else await setState("NON_INSCRIT");
+      active = true;
+    } else if (owner === "NOUS") {
+      await setState("ACTIF");
+      active = true;
+    } else await setState("NON_INSCRIT");
+  }
+
+  // Étape 3b (ADR-033), avant toute lecture de statuts : (1) dépôts restés en attente (réveil perdu) déposés ;
+  // (2) dépôts incertains tranchés en relisant nos factures déposées, pour que leurs statuts ne soient jamais sautés.
+  if (active) {
+    const due = await withOrgContext(deps.db, sys, (tx) => dueOutgoing(tx, deps.now(), OUT_BATCH));
+    for (const id of due) await depositLocked({ ...deps }, orgId, id);
+    const resolved = await resolveDeposits(deps, orgId, tok, () => t);
+    if (resolved) return fail(resolved);
   }
 
   // Documents manquants (plateforme en panne ou refus la dernière fois) : repris, 20 au plus, factures du mois.
@@ -132,6 +159,11 @@ async function syncLocked(deps: EinvoiceDeps & { log?: (event: string, fields?: 
     const list = await deps.platform.listEvents(t, evCursor, PAGE);
     if ("error" in list) return fail(list);
     if (list.lastId !== null) {
+      // Nos factures d'abord (idempotent), puis les factures reçues avec le curseur : il n'avance qu'après les deux.
+      if (active) {
+        const mine = list.events.map((x) => ({ platformEventId: x.id, platformInvoiceId: x.invoiceId, code: x.code, at: x.at, ...(x.reasonCode ? { reasonCode: x.reasonCode } : {}), ...(x.note ? { note: x.note } : {}) }));
+        events += (await withOrgContext(deps.db, sys, (tx) => ingestOutgoingEvents(tx, mine))).inserted;
+      }
       events += (await ingestEvents(deps.db, orgId, list.events.map((x) => ({ platformEventId: x.id, platformInvoiceId: x.invoiceId, code: x.code, at: x.at })), list.lastId)).inserted;
       evCursor = list.lastId;
     }
@@ -142,7 +174,72 @@ async function syncLocked(deps: EinvoiceDeps & { log?: (event: string, fields?: 
   }
   // « Lecture complète » : sert à débloquer un envoi incertain qu'elle n'a pas montré.
   if (complete) await markSynced(deps.db, orgId, deps.now());
+
+  // (5) « Encaissée » dus : un essai chacun, réclamé avant l'appel.
+  if (active) {
+    const reports = await withOrgContext(deps.db, sys, (tx) => duePaymentReports(tx, OUT_BATCH));
+    for (const id of reports) {
+      const e = await tok();
+      if (e) return fail(e);
+      const claimed = await withOrgContext(deps.db, sys, (tx) => claimPaymentReport(tx, id, deps.now()));
+      if (!claimed) continue;
+      const r = await deps.platform.reportPayment(t, claimed.platformInvoiceId, { amountCents: claimed.amountCents, paidOn: claimed.paidOn });
+      // Saturée (429) ou accès refusé (401) : rien n'est parti → remis en attente, et la lecture s'arrête là pour ce passage.
+      const notSent = "error" in r && (r.error === "INDISPONIBLE" || r.error === "NON_AUTORISE");
+      const outcome = "ok" in r ? ({ state: "ENVOYEE", eventId: r.eventId } as const) : notSent ? ({ state: "EN_ATTENTE" } as const) : r.error === "INCERTAIN" ? ({ state: "INCERTAINE" } as const) : ({ state: "REFUSEE_PAR_PLATEFORME" } as const);
+      await withOrgContext(deps.db, sys, (tx) => settlePaymentReport(tx, id, outcome, deps.now()));
+      if ("error" in r && r.error === "NON_AUTORISE") return fail(r);
+      if (notSent) break;
+    }
+  }
   return { invoices, events };
+}
+
+/** Délai avant de déclarer absent un dépôt incertain (enregistrement en différé côté plateforme). */
+const ABSENT_AFTER_MS = 10 * 60_000;
+
+/**
+ * Dépôts incertains : nos factures déposées relues depuis le curseur. Retrouvé (même référence Timbak) → déposée ;
+ * relecture complète sans lui, réclamé il y a plus de 10 minutes → pas envoyée. Relecture incomplète : rien n'est déclaré absent (repris au passage suivant).
+ */
+async function resolveDeposits(
+  deps: EinvoiceDeps,
+  orgId: string,
+  tok: () => Promise<PlatformError | null>,
+  tokens: () => PlatformTokens,
+): Promise<PlatformError | null> {
+  const sys = { orgId, role: "SYSTEM" as const };
+  const open = await withOrgContext(deps.db, sys, (tx) => uncertainOutgoing(tx));
+  if (open.length === 0) return null;
+  const pending = new Set(open.map((u) => u.id));
+  // Absent seulement s'il a été réclamé il y a plus de 10 minutes : la plateforme peut l'enregistrer en différé,
+  // et le déclarer absent trop tôt ferait renvoyer une facture déjà reçue (deux dépôts).
+  const oldEnough = new Set(open.filter((u) => u.claimedAt.getTime() <= deps.now().getTime() - ABSENT_AFTER_MS).map((u) => u.id));
+  let cursor = await withOrgContext(deps.db, sys, (tx) => getOutCursor(tx));
+  let complete = false;
+  for (let p = 0; p < MAX_PAGES && pending.size > 0; p++) {
+    const e = await tok();
+    if (e) return e;
+    const list = await deps.platform.listOutgoing(tokens(), cursor, PAGE);
+    if ("error" in list) return list;
+    for (const inv of list.invoices) {
+      if (inv.externalId && pending.has(inv.externalId)) {
+        await withOrgContext(deps.db, sys, (tx) => resolveUncertain(tx, inv.externalId!, inv.id, deps.now()));
+        pending.delete(inv.externalId);
+      }
+    }
+    if (list.lastId !== null) {
+      const last = list.lastId;
+      await withOrgContext(deps.db, sys, (tx) => advanceOutCursor(tx, last));
+      cursor = last;
+    }
+    if (!list.hasAfter) {
+      complete = true;
+      break;
+    }
+  }
+  if (complete) for (const id of pending) if (oldEnough.has(id)) await withOrgContext(deps.db, sys, (tx) => resolveUncertain(tx, id, null, deps.now()));
+  return null;
 }
 
 /**

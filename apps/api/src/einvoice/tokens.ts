@@ -81,3 +81,17 @@ export async function markUnauthorized(deps: EinvoiceDeps, orgId: string, used: 
     if (kept && kept.refreshToken === used.refreshToken && kept.accessToken === used.accessToken) await markUnauthorizedIf(tx, sealed, deps.now());
   });
 }
+
+/**
+ * Jetons pour une lecture courte hors lecture planifiée (annuaire à l'émission, vérification à blanc) : le jeton
+ * d'accès encore valable sert sans verrou (aucune rotation) ; sinon renouvellement sous `withOrgSyncLock`. Verrou pris
+ * par une lecture en cours → INDISPONIBLE (l'appelant traite comme une panne, sans bloquer).
+ */
+export async function readTokens(deps: EinvoiceDeps, orgId: string): Promise<PlatformTokens | PlatformError> {
+  const sealed = await withOrgContext(deps.db, { orgId, role: "SYSTEM" }, (tx) => getSealedToken(tx));
+  if (!sealed) return { error: "NON_AUTORISE" };
+  const current = openTokens(sealed, deps.tokenKey, orgId);
+  if (current && new Date(current.accessExpiresAt).getTime() - deps.now().getTime() > EARLY_MS) return current;
+  const r = await withOrgSyncLock(deps.db, orgId, () => freshTokens(deps, orgId));
+  return r === "OCCUPE" ? { error: "INDISPONIBLE" } : r;
+}

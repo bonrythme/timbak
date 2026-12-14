@@ -17,6 +17,8 @@ export function defaultInvoiceEmail(i: {
   totalTtcCents: number;
   dueOn: string | null;
   creditedNumber?: string | null;
+  /** Déjà transmise par la plateforme officielle (T2.4 étape 3b) : l'email n'en est qu'une copie. */
+  viaPlatform?: boolean;
 }): { subject: string; text: string } {
   const signature = i.senderName ? `${i.senderName} — ${i.companyName}` : i.companyName;
   const word = i.kind === "AVOIR" ? "avoir" : i.kind === "ACOMPTE" ? "facture d'acompte" : i.balance ? "facture de solde" : "facture";
@@ -29,6 +31,6 @@ export function defaultInvoiceEmail(i: {
       : `${i.balance ? " (acomptes déduits)" : ""}${i.dueOn ? `, à régler avant le ${frDate(i.dueOn)}` : ""}`;
   return {
     subject: `${title} ${i.number} — ${i.companyName}`,
-    text: `Bonjour,\n\nVeuillez trouver ci-joint notre ${word} n° ${i.number} d'un montant de ${formatCents(i.totalTtcCents)} TTC${tail}.\n\nCordialement,\n${signature}`,
+    text: `Bonjour,\n\nVeuillez trouver ci-joint notre ${word} n° ${i.number} d'un montant de ${formatCents(i.totalTtcCents)} TTC${tail}.${i.viaPlatform ? "\n\nCopie : la facture officielle vous a été transmise par votre plateforme de facturation." : ""}\n\nCordialement,\n${signature}`,
   };
 }

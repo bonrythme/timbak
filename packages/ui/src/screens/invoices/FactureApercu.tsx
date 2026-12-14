@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { OUTGOING_TONE_CLASS, routeLines, type EinvoiceCheck } from "../einvoice/outgoing-label.js";
 import { frDate } from "../quotes/quote-label.js";
 import { documentTitle, ISSUE_BLOCKER_TEXT, paymentDaysLabel, REMINDER_TEXT } from "./invoice-label.js";
 
@@ -100,14 +101,29 @@ function BalanceTable({ i }: { i: InvoiceDetailDto }) {
  * Aperçu avant émission (T2.3). Un seul bouton principal : « Émettre la facture ». Rien n'est enregistré avant la fin
  * du bandeau de 5 s ; c'est le serveur qui numérote, fige taux et totaux, fabrique le PDF et sort le stock.
  */
-export function FactureApercu(props: { api: ApiClient; id: string; pending: boolean; onIssue: (i: InvoiceDetailDto) => void; onEdit: (i: InvoiceDetailDto) => void; onSettings: () => void; onTaxes: () => void; onIdentity: () => void; onBack: () => void }) {
+export function FactureApercu(props: { api: ApiClient; id: string; pending: boolean; onIssue: (i: InvoiceDetailDto, route: EinvoiceCheck["route"] | null) => void; onEdit: (i: InvoiceDetailDto) => void; onSettings: () => void; onTaxes: () => void; onIdentity: () => void; onBack: () => void }) {
   const [inv, setInv] = useState<InvoiceDetailDto | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Vérification à blanc par la plateforme officielle (T2.4 étape 3b) : aucun numéro donné ; panne → émission permise.
+  const [check, setCheck] = useState<EinvoiceCheck | null>(null);
+  const [checking, setChecking] = useState(false);
 
   useEffect(() => {
     let alive = true;
     props.api.invoice(props.id).then(
-      (d) => alive && setInv(d),
+      (d) => {
+        if (!alive) return;
+        setInv(d);
+        if (d.status !== "BROUILLON" || d.issueBlockers.length > 0 || d.client?.kind !== "PROFESSIONNEL" || !d.client.siren) return;
+        setChecking(true);
+        props.api
+          .einvoiceCheck(d.id, { updatedAt: d.updatedAt, totalTtcCents: d.totalTtcCents })
+          .then(
+            (c) => alive && setCheck(c),
+            () => alive && setCheck({ route: "A_VERIFIER", problems: [], outsideDirectory: false }),
+          )
+          .finally(() => alive && setChecking(false));
+      },
       (e) => alive && setError(errorMessage(e, "facture")),
     );
     return () => {
@@ -116,6 +132,7 @@ export function FactureApercu(props: { api: ApiClient; id: string; pending: bool
   }, [props.api, props.id]);
 
   const blockers = inv?.issueBlockers ?? [];
+  const route = check && inv ? routeLines(check, inv.client?.name ?? "ce client") : null;
   return (
     <StepScreen step={null} title="Vérifier avant d'émettre">
       {error && <Message tone="warning">{error}</Message>}
@@ -145,13 +162,23 @@ export function FactureApercu(props: { api: ApiClient; id: string; pending: bool
           ))}
         </section>
       )}
+      {checking && <p className="text-base text-text-muted">Vérification auprès de la plateforme officielle…</p>}
+      {route && (
+        <section aria-label="Plateforme officielle" className="flex flex-col gap-1">
+          {route.lines.map((l) => (
+            <p key={l} className={`text-base ${OUTGOING_TONE_CLASS[route.tone]}`}>
+              {l}
+            </p>
+          ))}
+        </section>
+      )}
       {inv && (
         <InvoiceBody i={inv}>
           <p className="text-base text-text-muted">Le numéro, la date d'émission et les mentions obligatoires sont ajoutés au moment où vous émettez. Ensuite, la facture ne se modifie plus : une correction passe par un avoir.</p>
         </InvoiceBody>
       )}
       <BottomActions>
-        <Button onClick={() => inv && props.onIssue(inv)} disabled={!inv || blockers.length > 0 || props.pending}>
+        <Button onClick={() => inv && props.onIssue(inv, check?.route ?? null)} disabled={!inv || blockers.length > 0 || props.pending || checking || !!route?.blocking}>
           {props.pending ? "Émission en cours…" : inv?.kind === "ACOMPTE" ? "Émettre la facture d'acompte" : "Émettre la facture"}
         </Button>
         {inv && (

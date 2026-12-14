@@ -6,7 +6,7 @@ import { budgetCardKey } from "./components/BudgetCard.js";
 import { ActionsListe } from "./screens/actions/ActionsListe.js";
 import { AjusterEmail } from "./screens/actions/AjusterEmail.js";
 import { VerifierAvantEnvoi } from "./screens/actions/VerifierAvantEnvoi.js";
-import { Accueil } from "./screens/Accueil.js";
+import { Accueil, type RefusedHome } from "./screens/Accueil.js";
 import { CodeAcces } from "./screens/CodeAcces.js";
 import { Connexion } from "./screens/Connexion.js";
 import { Equipe } from "./screens/Equipe.js";
@@ -28,6 +28,7 @@ import { ClientAPaye } from "./screens/invoices/ClientAPaye.js";
 import { EnvoyerFacture } from "./screens/invoices/EnvoyerFacture.js";
 import { FaireAvoir } from "./screens/invoices/FaireAvoir.js";
 import { FactureAcompte } from "./screens/invoices/FactureAcompte.js";
+import { issueBannerText, needsCorrection, type EinvoiceCheck } from "./screens/einvoice/outgoing-label.js";
 import { FactureApercu } from "./screens/invoices/FactureApercu.js";
 import { FactureBrouillon } from "./screens/invoices/FactureBrouillon.js";
 import { FactureEmise } from "./screens/invoices/FactureEmise.js";
@@ -53,7 +54,7 @@ type View =
   | { name: "inscription" }
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
-  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number }
+  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; refused?: RefusedHome | null }
   | { name: "banque-import" }
   | { name: "banque-pointer" }
   | { name: "banque-dispo" }
@@ -215,8 +216,9 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     setScheduled((list) => [...list, { id, deadline: Date.now() + 5000, label }]);
   }
 
-  function scheduleIssue(invoice: InvoiceDetailDto) {
-    scheduleInvoiceStep("emission", invoice, "Émission programmée", async () => {
+  function scheduleIssue(invoice: InvoiceDetailDto, route: EinvoiceCheck["route"] | null) {
+    // Un seul bandeau de 5 s (ADR-028) : son texte annonce l'envoi par la plateforme ; le dépôt part aussitôt après.
+    scheduleInvoiceStep("emission", invoice, issueBannerText(route), async () => {
       const issued = await api.issueInvoice(invoice.id, { updatedAt: invoice.updatedAt, totalTtcCents: invoice.totalTtcCents });
       flash(`Facture ${issued.number ?? ""} émise.`, "ok");
       setView((v) => (v.name === "facture-apercu" && v.id === invoice.id ? { name: "facture-emise", invoice: issued } : v));
@@ -483,7 +485,10 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       const microData = profile && a?.declarationPeriod ? await microHome() : null;
       const toMatch = (await api.bankAvailable().catch(() => null))?.toMatchCount ?? 0;
       const toReview = (await api.einvoiceStatus().catch(() => null))?.toReview ?? 0;
-      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview });
+      // Factures rejetées ou refusées par le client, pas encore annulées par un avoir : une carte (T2.4 étape 3b).
+      const bad = ((await api.invoices().catch(() => null)) ?? []).filter((i) => needsCorrection(i.einvoice) && i.state !== "ANNULEE_PAR_AVOIR");
+      const refused: RefusedHome | null = bad.length > 0 ? { labels: bad.map((i) => (i.einvoice!.label === "REJETEE" ? "REJETEE" : "REFUSEE")), firstId: bad[0]!.id } : null;
+      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, refused });
     } catch {
       setView({ name: "connexion" });
     }
@@ -552,6 +557,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           onBank={bankTab}
           toReview={view.toReview ?? 0}
           onReceived={() => setView({ name: "recues" })}
+          refused={view.refused ?? null}
+          onRefused={(r) => (r.labels.length === 1 ? void openInvoice(r.firstId) : setView({ name: "factures" }))}
           onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
         />
       );

@@ -120,6 +120,27 @@
       "when": 1797247227408,
       "tag": "0016_einvoice",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797252317030,
+      "tag": "0017_einvoice_outgoing",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797253138119,
+      "tag": "0018_einvoice_invoice_data",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797255205598,
+      "tag": "0019_einvoice_payment_reports_retry",
+      "breakpoints": true
     }
   ]
 }

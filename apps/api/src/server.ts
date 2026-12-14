@@ -94,7 +94,12 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   aiBudgetRoutes(app, { db: deps.db, now });
   catalogRoutes(app, { db: deps.db, now });
   quoteRoutes(app, { db: deps.db, now, buildPdf: buildQuotePdf });
-  invoiceRoutes(app, { db: deps.db, now, buildPdf: buildInvoicePdf });
+  invoiceRoutes(app, {
+    db: deps.db,
+    now,
+    buildPdf: buildInvoicePdf,
+    einvoice: { platform: deps.einvoice?.platform ?? null, tokenKey: deps.einvoice?.tokenKey ?? Buffer.alloc(32, 0x5a), queue: deps.einvoice?.queue ?? null },
+  });
   microRoutes(app, { db: deps.db, now });
   bankRoutes(app, { db: deps.db, now, reader: deps.documentReader ?? null });
   const einvoiceDeps = {

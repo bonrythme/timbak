@@ -17,6 +17,7 @@ import {
   type Proposal,
   type SkipReason,
 } from "@timbak/shared";
+import { queuePaymentReport } from "./einvoice-outgoing.js";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { liveMatchOfPayment } from "./bank-links.js";
 import { cancelPayment } from "./invoice-payments.js";
@@ -429,6 +430,7 @@ export async function matchLine(tx: Tx, lineId: string, choice: MatchChoice, use
         .values({ organizationId: ORG, invoiceId: inv.id, paidOn: line.operationOn, method: "VIREMENT", amountCents: choice.amountCents, note: "Pointé sur le relevé", createdBy: userId })
         .returning({ id: invoicePayments.id });
       await tx.insert(auditLogs).values({ organizationId: ORG, userId: USER, action: "INVOICE_PAYMENT_RECORDED", entityType: "INVOICE_PAYMENT", entityId: p!.id });
+      await queuePaymentReport(tx, p!.id);
       values = { ...base, kind: "PAIEMENT_CREE", paymentId: p!.id };
       break;
     }

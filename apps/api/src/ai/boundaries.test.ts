@@ -103,3 +103,18 @@ describe("banque hors de portée de l'assistant", () => {
     }
   });
 });
+
+/** Envoi par la plateforme officielle (T2.4 étape 3b, ADR-033) : niveau 3, jamais un outil de l'assistant. */
+describe("envoi par la plateforme hors de portée de l'assistant", () => {
+  const SEND = /queueOutgoing|einvoice_outgoing|einvoiceOutgoing|reportPayment|einvoice_payment_reports|einvoicePaymentReports|einvoice-check|einvoice\/send|depositLocked|runOutgoing|scheduleDeposit/;
+  it("aucun fichier de l'assistant ne connaît l'envoi, les statuts ni le signalement des paiements", () => {
+    const files = all.filter((x) => x.path.startsWith("apps/api/src/ai/") || x.path.startsWith("packages/shared/src/ai/"));
+    expect(files.length).toBeGreaterThan(3);
+    for (const f of files) expect({ file: f.path, bad: SEND.test(f.text) }).toEqual({ file: f.path, bad: false });
+  });
+  it("seul routes/invoices.ts met un envoi en file, et seule la tâche d'envoi dépose", () => {
+    const callers = (fn: string) => all.filter((f) => f.path.startsWith("apps/api/") && new RegExp(`\\b${fn}\\(`).test(f.text)).map((f) => f.path).sort();
+    expect(callers("queueOutgoing")).toEqual(["apps/api/src/routes/invoices.ts"]);
+    expect(callers("depositLocked")).toEqual(["apps/api/src/einvoice/send-job.ts", "apps/api/src/einvoice/sync.ts"]);
+  });
+});

@@ -29,6 +29,8 @@ export async function getInvoiceEmailDraft(tx: Tx, id: string, today: string, us
     totalTtcCents: i.totalTtcCents,
     dueOn: i.dueOn,
     creditedNumber: i.creditedInvoice?.number ?? null,
+    // Partie par la plateforme (déposée, quel que soit le devenir chez le client), sauf rejet : l'email n'est qu'une copie.
+    viaPlatform: !!i.einvoice && ["DEPOSEE", "RECUE", "APPROUVEE", "REFUSEE"].includes(i.einvoice.label),
   });
   // Adresse : la fiche client actuelle (l'adresse email n'est pas figée sur la facture).
   const [c] = i.client ? await tx.select({ email: clients.email, name: clients.name }).from(clients).where(eq(clients.id, i.client.id)) : [];
