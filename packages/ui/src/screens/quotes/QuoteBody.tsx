@@ -24,6 +24,7 @@ export function QuoteBody({ q, settings, children }: { q: QuoteDetailDto; settin
               {formatQtyNumber(l.qtyMilli)} {l.qtyMilli >= 2000 ? UNIT_LABELS[l.unit].plural : UNIT_LABELS[l.unit].singular} × {formatCents(l.unitPriceCents)} HT
               {showVat && l.vatBp !== null ? ` · TVA ${formatBasisPoints(l.vatBp)}` : ""}
             </span>
+            {l.unitPriceCents === 0 && <span className="text-base font-semibold text-status-pending">0 € — à vérifier</span>}
           </li>
         ))}
       </ul>

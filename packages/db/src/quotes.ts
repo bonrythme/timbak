@@ -38,6 +38,7 @@ import {
   leaderSignatures,
   organizationTaxSettings,
   organizations,
+  pendingActions,
   quoteCounters,
   quoteDocuments,
   quoteLines,
@@ -352,7 +353,19 @@ export async function getQuote(tx: Tx, id: string, today: string): Promise<Quote
     hasPdf: Boolean(doc),
     replacedByQuoteId: q.replacedByQuoteId,
     updatedAt: q.updatedAt.toISOString(),
+    lastEmail: q.status === "BROUILLON" ? null : await lastQuoteEmail(tx, id),
   };
+}
+
+/** Dernier envoi réussi du devis par email (T2.2 étape 2) : date de fin et destinataire figés dans l'action. */
+export async function lastQuoteEmail(tx: Tx, quoteId: string): Promise<{ to: string; at: string } | null> {
+  const [r] = await tx
+    .select({ to: sql<string>`${pendingActions.payload}->>'to'`, at: pendingActions.updatedAt })
+    .from(pendingActions)
+    .where(and(eq(pendingActions.kind, "QUOTE_EMAIL"), eq(pendingActions.status, "DONE"), sql`${pendingActions.payload}->>'quoteId' = ${quoteId}`))
+    .orderBy(desc(pendingActions.updatedAt))
+    .limit(1);
+  return r ? { to: r.to, at: r.at.toISOString() } : null;
 }
 
 /** 200 devis au plus, les plus récents d'abord. Le total d'un brouillon est calculé avec les taux du jour. */
@@ -522,13 +535,21 @@ export async function signQuote(tx: Tx, id: string, deps: SignDeps): Promise<{ n
   return { number, sha256 };
 }
 
-export async function getQuotePdf(tx: Tx, id: string): Promise<{ number: string; pdf: Buffer; sha256: string } | null> {
+export async function getQuotePdf(tx: Tx, id: string): Promise<{ number: string; status: QuoteStatus; pdf: Buffer; sha256: string } | null> {
   const [r] = await tx
-    .select({ number: quotes.number, pdf: quoteDocuments.pdf, sha256: quoteDocuments.sha256 })
+    .select({ number: quotes.number, status: quotes.status, pdf: quoteDocuments.pdf, sha256: quoteDocuments.sha256 })
     .from(quoteDocuments)
     .innerJoin(quotes, eq(quotes.id, quoteDocuments.quoteId))
     .where(eq(quoteDocuments.quoteId, id));
-  return r && r.number ? { number: r.number, pdf: r.pdf, sha256: r.sha256 } : null;
+  return r && r.number ? { number: r.number, status: r.status, pdf: r.pdf, sha256: r.sha256 } : null;
+}
+
+/**
+ * Envoi réussi d'un devis par email (T2.2 étape 2, ADR-027) : qui a validé, quand, et l'empreinte du PDF parti.
+ * Appelé par le worker (`SYSTEM`) dans la transaction qui termine l'action.
+ */
+export async function recordQuoteEmailed(tx: Tx, input: { quoteId: string; userId: string | null; sha256: string }): Promise<void> {
+  await tx.insert(auditLogs).values({ organizationId: ORG, userId: input.userId, action: "QUOTE_EMAILED", entityType: "QUOTE", entityId: input.quoteId, sha256: input.sha256 });
 }
 
 // ---------------------------------------------------------------- Suites : accord, refus, annulation, correction

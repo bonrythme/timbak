@@ -12,7 +12,8 @@ export default defineConfig({
   use: {
     baseURL: "http://localhost:5174",
     ...devices["Pixel 7"],
-    ...(executablePath ? { launchOptions: { executablePath } } : {}),
+    // Micro simulé (dictée d'un devis, T2.2 étape 2) : un son de test, sans fenêtre d'autorisation.
+    launchOptions: { ...(executablePath ? { executablePath } : {}), args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
   },
   webServer: [
     {
@@ -28,6 +29,8 @@ export default defineConfig({
         SIRENE_MODE: "fake",
         // Assistant simulé (développement) : lecteur de documents de l'import de factures (ADR-024).
         MISTRAL_MODE: "fake",
+        // Transcription simulée (dictée d'un devis) : renvoie toujours « Transcription simulée. ».
+        GLADIA_MODE: "fake",
         REDIS_URL: process.env["REDIS_URL"] ?? "redis://localhost:6379",
         DEV_EMAIL_OUTBOX: OUTBOX,
         PORT: "3000",

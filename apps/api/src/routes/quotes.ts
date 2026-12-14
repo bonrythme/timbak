@@ -6,10 +6,12 @@ import {
   createDraft,
   deleteDraft,
   getQuote,
+  getQuoteEmailDraft,
   getQuotePdf,
   getQuoteSettings,
   listClients,
   listQuotes,
+  prepareQuoteEmail,
   putQuoteSettings,
   QuoteStockError,
   refuseQuote,
@@ -31,6 +33,9 @@ import {
   parisDate,
   quoteDetailDtoSchema,
   quoteDraftInputSchema,
+  quoteEmailDraftSchema,
+  quoteEmailRequestSchema,
+  quoteEmailResponseSchema,
   quoteListDtoSchema,
   quoteSettingsSchema,
   signRequestSchema,
@@ -70,6 +75,8 @@ const STATUS: Record<string, number> = {
   SANS_CLIENT: 409,
   SANS_LIGNE: 409,
   IDENTITE_MANQUANTE: 409,
+  PAS_ENVOYABLE: 409,
+  ENVOI_EN_COURS: 409,
 };
 const fail = (reply: FastifyReply, error: string) => reply.code(STATUS[error] ?? 400).send({ error });
 
@@ -222,6 +229,30 @@ export function quoteRoutes(app: FastifyInstance, deps: QuoteDeps): void {
     const r = await run(auth, (tx) => correctQuote(tx, id, auth.userId));
     if ("error" in r) return fail(reply, r.error);
     return reply.code(201).send(await detail(auth, r.id));
+  });
+
+  /** Envoi au client (T2.2 étape 2, ADR-027) : texte proposé, adresse de la fiche client, nom de la pièce jointe. */
+  app.get("/quotes/:id/email-draft", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const auth = authOf(request);
+    const r = await run(auth, (tx) => getQuoteEmailDraft(tx, id, today(), auth.userId));
+    return "error" in r ? fail(reply, r.error) : quoteEmailDraftSchema.parse(r);
+  });
+
+  /**
+   * Prépare l'envoi (action « à valider », niveau 2) ; l'écran la valide aussitôt par `POST /actions/:id/approve`
+   * avec l'empreinte renvoyée. Rien ne part sans cette validation, puis 5 s d'annulation.
+   */
+  app.post("/quotes/:id/email", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const body = quoteEmailRequestSchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
+    const auth = authOf(request);
+    const r = await run(auth, (tx) => prepareQuoteEmail(tx, { orgId: auth.orgId, userId: auth.userId, quoteId: id, req: body.data }));
+    if ("error" in r) return fail(reply, r.error);
+    return reply.code(201).send(quoteEmailResponseSchema.parse(r));
   });
 
   /** Le PDF tel qu'il a été signé : ses octets sont ceux dont l'empreinte est au journal. */

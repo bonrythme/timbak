@@ -6,6 +6,9 @@ import type { ActionScheduler } from "./actions/scheduler.js";
 import { catalogRoutes } from "./routes/catalog.js";
 import { buildQuotePdf } from "./pdf/quote-pdf.js";
 import { quoteRoutes } from "./routes/quotes.js";
+import { quoteDictationRoutes } from "./routes/quote-dictation.js";
+import type { Llm } from "./providers/llm.js";
+import type { Transcriber } from "./providers/transcriber.js";
 import { aiBudgetRoutes } from "./routes/ai-budget.js";
 import { registerAuth } from "./auth/plugin.js";
 import type { Config } from "./config.js";
@@ -30,6 +33,9 @@ export interface ServerDeps {
   scheduler: ActionScheduler;
   /** Lecture de document pour l'import de factures (ADR-024) ; absent = import indisponible. */
   documentReader?: DocumentReader | null;
+  /** Dictée d'un devis (T2.2 étape 2) : absents = dictée indisponible. */
+  llm?: Llm | null;
+  transcriber?: Transcriber | null;
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
@@ -47,7 +53,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   void app.register(cors, {
     origin: deps.config.appOrigins,
     methods: ["GET", "POST", "PUT"],
-    allowedHeaders: ["authorization", "content-type"],
+    allowedHeaders: ["authorization", "content-type", "x-audio-seconds"],
   });
   registerAuth(app, { db: deps.db, now });
 
@@ -59,6 +65,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       request.log.error({ errorName: error.name, sqlState: typeof cause?.code === "string" ? cause.code : undefined }, "erreur interne");
       return reply.code(500).send({ error: "ERREUR" });
     }
+    // Enregistrement vocal au-delà de la taille permise : même message que la durée dépassée.
+    if (status === 413 && request.url.startsWith("/quotes/dictation/audio")) return reply.code(413).send({ error: "TROP_LONG" });
     return reply.code(status).send({ error: "DONNEES_INVALIDES" });
   });
 
@@ -74,6 +82,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   aiBudgetRoutes(app, { db: deps.db, now });
   catalogRoutes(app, { db: deps.db, now });
   quoteRoutes(app, { db: deps.db, now, buildPdf: buildQuotePdf });
+  quoteDictationRoutes(app, { db: deps.db, now, llm: deps.llm ?? null, transcriber: deps.transcriber ?? null });
 
   return app;
 }

@@ -1,4 +1,5 @@
-import { actionPayloadSchemas, type ActionKind, type ActionPayload } from "./schemas.js";
+import type { z } from "zod";
+import { actionPayloadSchemas, type ActionKind, type ActionPayloadOf } from "./schemas.js";
 
 /** JSON aux clés triées récursivement : même contenu = même chaîne, quel que soit l'ordre des clés. */
 export function canonicalJson(value: unknown): string {
@@ -17,9 +18,9 @@ export function payloadHashInput(kind: ActionKind, payload: unknown): string {
   return canonicalJson({ kind, payload });
 }
 
-export function parseActionPayload(kind: ActionKind, value: unknown): { ok: true; payload: ActionPayload } | { ok: false } {
-  const schema = (actionPayloadSchemas as Record<string, (typeof actionPayloadSchemas)[ActionKind] | undefined>)[kind];
+export function parseActionPayload<K extends ActionKind>(kind: K, value: unknown): { ok: true; payload: ActionPayloadOf<K> } | { ok: false } {
+  const schema = (actionPayloadSchemas as Record<string, z.ZodType | undefined>)[kind];
   if (!schema) return { ok: false };
   const parsed = schema.safeParse(value);
-  return parsed.success ? { ok: true, payload: parsed.data } : { ok: false };
+  return parsed.success ? { ok: true, payload: parsed.data as ActionPayloadOf<K> } : { ok: false };
 }

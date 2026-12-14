@@ -78,6 +78,13 @@
       "when": 1797162324537,
       "tag": "0010_quotes",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797214251302,
+      "tag": "0011_quote_email",
+      "breakpoints": true
     }
   ]
 }

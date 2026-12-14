@@ -6,8 +6,8 @@ import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { quoteStateLabel } from "./quote-label.js";
 
-/** Mes devis (T2.2) : plus récent en haut, un seul bouton principal « Nouveau devis ». */
-export function MesDevis(props: { api: ApiClient; refreshKey: number; onOpen: (q: QuoteListItemDto) => void; onNew: () => Promise<void>; onSettings: () => void; onBack: () => void }) {
+/** Mes devis (T2.2) : plus récent en haut, un seul bouton principal « Nouveau devis » ; « Dicter un devis » à côté (T2.2 étape 2). */
+export function MesDevis(props: { api: ApiClient; refreshKey: number; onOpen: (q: QuoteListItemDto) => void; onNew: () => Promise<void>; onDictate: () => void; onSettings: () => void; onBack: () => void }) {
   const [quotes, setQuotes] = useState<QuoteListItemDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -59,6 +59,9 @@ export function MesDevis(props: { api: ApiClient; refreshKey: number; onOpen: (q
       <BottomActions>
         <Button onClick={() => void create()} disabled={busy}>
           Nouveau devis
+        </Button>
+        <Button variant="secondary" onClick={props.onDictate} disabled={busy}>
+          Dicter un devis
         </Button>
         <Button variant="link" onClick={props.onSettings}>
           Réglages des devis

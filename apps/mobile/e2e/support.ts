@@ -185,3 +185,38 @@ export async function signupViaApi(page: Page, request: APIRequestContext, name:
   await page.reload();
   return email;
 }
+
+/**
+ * Devis signé prêt à envoyer, entièrement par l'API (T2.2 étape 2) : taux confirmés, signature enregistrée,
+ * client (avec ou sans email), une ligne de catalogue à 189 € HT, signature du devis comme l'aperçu.
+ */
+export async function signedQuoteViaApi(page: Page, request: APIRequestContext, o: { clientEmail: string | null }): Promise<{ id: string; number: string }> {
+  const headers = { authorization: `Bearer ${await page.evaluate(() => window.localStorage.getItem("timbak.session"))}` };
+  const answers = { territory: "FR_METRO", isMicro: true, microActivity: "VENTE", cfpCategory: "ARTISAN", vlOption: false, activityStart: "2025-03-01", chargesVat: "YES" };
+  const preview = await (await request.post(`${API}/company/tax-settings/preview`, { headers, data: answers })).json();
+  if (!(await request.post(`${API}/company/tax-settings`, { headers, data: { answers, rates: preview.rates } })).ok()) throw new Error("taux non confirmés");
+  const png = (await photoPng(page, true)).toString("base64");
+  const sig = await request.put(`${API}/company/signature`, { headers, data: { imagePngBase64: png, source: "PHOTO" } });
+  if (!sig.ok()) throw new Error(`signature : ${sig.status()}`);
+  const client = await (await request.post(`${API}/clients`, { headers, data: { name: "Mme Payet", email: o.clientEmail, phone: null, addressLine1: "12 chemin des Hauts", addressLine2: null, postalCode: "69002", city: "Lyon" } })).json();
+  const item = await (await request.post(`${API}/catalog`, { headers, data: { kind: "PRESTATION", label: "Pose de radiateur", reference: null, unit: "HEURE", unitPriceCents: 18_900, vatCategory: "NORMAL", purchasePriceCents: null } })).json();
+  const draft = await (
+    await request.post(`${API}/quotes`, {
+      headers,
+      data: { clientId: client.id, site: null, note: null, validityDays: 30, depositBp: null, lines: [{ catalogItemId: item.id, label: "Pose de radiateur", unit: "HEURE", qtyMilli: 1000, unitPriceCents: 18_900, vatCategory: "NORMAL" }] },
+    })
+  ).json();
+  const signed = await request.post(`${API}/quotes/${draft.id}/sign`, { headers, data: { updatedAt: draft.updatedAt, totalTtcCents: draft.totalTtcCents } });
+  if (!signed.ok()) throw new Error(`signature du devis : ${signed.status()} ${await signed.text()}`);
+  return { id: draft.id as string, number: (await signed.json()).number as string };
+}
+
+/** Envois de devis écrits dans la boîte d'envoi de développement : pièces jointes par nom et empreinte, jamais le contenu. */
+export async function sentQuoteEmails(): Promise<{ to: string; subject: string; attachments?: { name: string; sha256: string }[] }[]> {
+  const content = await readFile(OUTBOX, "utf8").catch(() => "");
+  return content
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as { kind?: string; to: string; subject: string; attachments?: { name: string; sha256: string }[] })
+    .filter((m) => m.kind === "email" && m.attachments);
+}

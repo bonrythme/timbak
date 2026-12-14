@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { approvePendingAction, cancelPendingAction, createPendingAction, payloadSha256, pendingActions, withOrgContext } from "@timbak/db";
-import { appDb, ownerDb, seedOrg, type SeededOrg } from "@timbak/db/testing";
-import { eq } from "drizzle-orm";
+import { createHash, randomUUID } from "node:crypto";
+import { approvePendingAction, auditLogs, cancelPendingAction, createPendingAction, payloadSha256, pendingActions, withOrgContext } from "@timbak/db";
+import { appDb, ownerDb, seedOrg, seedQuoteReadyOrg, seedSignedQuote, type SeededOrg } from "@timbak/db/testing";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFakeSender, type EmailSender } from "../providers/email.js";
 import { processActionJob, runSweep } from "./process-job.js";
@@ -123,5 +123,66 @@ describe("worker : traitement d'un réveil", () => {
     const scheduler = createMemoryScheduler();
     await runSweep({ db: app.db, scheduler, now: () => T0 });
     expect(scheduler.jobs.get(job.approvalId)).toEqual({ job, delayMs: 0 });
+  });
+});
+
+describe("worker : envoi d'un devis signé (T2.2 étape 2)", () => {
+  async function approvedQuoteEmail(o: SeededOrg, mutate?: (p: Record<string, unknown>) => void) {
+    const q = await seedSignedQuote(app, o, { clientEmail: "client@exemple.invalid" });
+    const payload: Record<string, unknown> = { quoteId: q.quoteId, quoteNumber: q.number, pdfSha256: q.sha256, totalTtcCents: 22_680, to: "client@exemple.invalid", subject: `Devis ${q.number}`, text: "Bonjour" };
+    mutate?.(payload);
+    const { id } = await withOrgContext(app.db, { orgId: o.orgId, userId: o.adminId, role: "ADMIN" }, (tx) => createPendingAction(tx, { orgId: o.orgId, kind: "QUOTE_EMAIL", payload, source: "dirigeant" }));
+    const approvalId = randomUUID();
+    const res = await withOrgContext(app.db, { orgId: o.orgId, userId: o.adminId, role: "ADMIN" }, (tx) =>
+      approvePendingAction(tx, { id, userId: o.adminId, payloadSha256: payloadSha256("QUOTE_EMAIL", payload), now: T0, approvalId }),
+    );
+    expect(res.ok).toBe(true);
+    return { job: { orgId: o.orgId, actionId: id, approvalId }, q };
+  }
+  const audits = (quoteId: string) => owner.db.select().from(auditLogs).where(and(eq(auditLogs.entityId, quoteId), eq(auditLogs.action, "QUOTE_EMAILED")));
+
+  it("envoie le PDF signé en pièce jointe, DONE, et inscrit l'envoi au journal (validé par le dirigeant, empreinte)", async () => {
+    const Q = await seedQuoteReadyOrg(owner, "QE1");
+    const { job, q } = await approvedQuoteEmail(Q);
+    const sender = createFakeSender();
+    expect(await processActionJob(deps(sender, plus(5000)), job)).toBe("DONE");
+    expect(sender.sentEmails).toHaveLength(1);
+    const att = sender.sentEmails[0]!.attachments!;
+    expect(att[0]!.name).toBe(`Devis-${q.number}.pdf`);
+    expect(createHash("sha256").update(att[0]!.content).digest("hex")).toBe(q.sha256);
+    const rows = await audits(q.quoteId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ userId: Q.adminId, sha256: q.sha256, organizationId: Q.orgId });
+  });
+
+  it("échec du service d'envoi → FAILED, rien au journal", async () => {
+    const Q = await seedQuoteReadyOrg(owner, "QE2");
+    const { job, q } = await approvedQuoteEmail(Q);
+    const sender: EmailSender = { ...createFakeSender(), sendEmail: async () => ({ ok: false, outcome: "REFUSE" }) };
+    expect(await processActionJob(deps(sender, plus(5000)), job)).toBe("FAILED");
+    expect(await audits(q.quoteId)).toHaveLength(0);
+  });
+
+  it("empreinte validée qui n'est plus celle du PDF en base → rien ne part, FAILED (ERREUR)", async () => {
+    const Q = await seedQuoteReadyOrg(owner, "QE3");
+    const { job } = await approvedQuoteEmail(Q, (p) => (p["pdfSha256"] = "c".repeat(64)));
+    const sender = createFakeSender();
+    expect(await processActionJob(deps(sender, plus(5000)), job)).toBe("FAILED");
+    expect(sender.sentEmails).toHaveLength(0);
+    expect((await rowOf(job.actionId)).outcome).toBe("ERREUR");
+  });
+
+  it("devis d'une autre entreprise cité dans l'action → introuvable sous RLS, rien ne part", async () => {
+    const Q = await seedQuoteReadyOrg(owner, "QE4");
+    const other = await seedQuoteReadyOrg(owner, "QE5");
+    const foreign = await seedSignedQuote(app, other, {});
+    const { job } = await approvedQuoteEmail(Q, (p) => {
+      p["quoteId"] = foreign.quoteId;
+      p["quoteNumber"] = foreign.number;
+      p["pdfSha256"] = foreign.sha256;
+    });
+    const sender = createFakeSender();
+    expect(await processActionJob(deps(sender, plus(5000)), job)).toBe("FAILED");
+    expect(sender.sentEmails).toHaveLength(0);
   });
 });

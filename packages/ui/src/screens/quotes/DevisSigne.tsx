@@ -4,7 +4,7 @@ import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
-import { frDate, frDateParis, quoteStateLabel } from "./quote-label.js";
+import { frDate, frDateParis, frTimeParis, quoteStateLabel } from "./quote-label.js";
 import { QuoteBody } from "./QuoteBody.js";
 
 type Confirm = "accept-expired" | "refuse" | "correct" | "cancel" | null;
@@ -16,14 +16,17 @@ const CONFIRM_TEXT: Record<Exclude<Confirm, null>, { text: string; yes: string }
   cancel: { text: "Annuler ce devis accepté ? Le stock réservé sera rendu.", yes: "Oui, annuler le devis" },
 };
 
-/** Devis signé (T2.2) : il ne se modifie plus. Télécharger, noter la réponse du client, corriger. */
+/** Devis signé (T2.2) : il ne se modifie plus. Envoyer au client, télécharger, noter sa réponse, corriger. */
 export function DevisSigne(props: {
   api: ApiClient;
   quote: QuoteDetailDto;
   result: AcceptResultDto | null;
   acceptPending: boolean;
+  /** Un envoi au client est dans son délai d'annulation (T2.2 étape 2). */
+  sendPending: boolean;
   canDownload: boolean;
   onAccept: (q: QuoteDetailDto) => void;
+  onSend: (q: QuoteDetailDto) => void;
   onChanged: (q: QuoteDetailDto, message: string) => void;
   onCorrected: (draft: QuoteDetailDto) => void;
   onBack: () => void;
@@ -34,6 +37,7 @@ export function DevisSigne(props: {
   const [error, setError] = useState<string | null>(null);
   const state = quoteStateLabel(q.displayState, q.validUntil);
   const waiting = q.status === "SIGNE";
+  const sendable = q.status === "SIGNE" || q.status === "ACCEPTE";
 
   async function download() {
     setError(null);
@@ -80,6 +84,15 @@ export function DevisSigne(props: {
           </p>
         )}
         <p className={`text-base font-semibold ${TONE_CLASS[state.tone]}`}>{props.acceptPending ? "Accord en cours d'enregistrement…" : state.text}</p>
+        {props.sendPending ? (
+          <p className="text-base text-status-pending">Envoi au client en cours…</p>
+        ) : (
+          q.lastEmail && (
+            <p className="amount text-base text-status-success">
+              Envoyé le {frDateParis(q.lastEmail.at)} à {frTimeParis(q.lastEmail.at)} à {q.lastEmail.to}
+            </p>
+          )
+        )}
       </div>
       {error && <Message tone="warning">{error}</Message>}
       {r && !r.alreadyAccepted && (
@@ -107,14 +120,19 @@ export function DevisSigne(props: {
         </section>
       )}
       <BottomActions>
+        {sendable && !props.sendPending && (
+          <Button disabled={busy} onClick={() => props.onSend(q)}>
+            Envoyer au client
+          </Button>
+        )}
         {props.canDownload && (
-          <Button onClick={() => void download()}>
+          <Button variant="secondary" onClick={() => void download()}>
             Télécharger le PDF
           </Button>
         )}
         {waiting && !props.acceptPending && (
           <>
-            <Button variant={props.canDownload ? "secondary" : "primary"} disabled={busy} onClick={() => (q.displayState === "EXPIRE" ? setConfirm("accept-expired") : props.onAccept(q))}>
+            <Button variant="secondary" disabled={busy} onClick={() => (q.displayState === "EXPIRE" ? setConfirm("accept-expired") : props.onAccept(q))}>
               Le client a accepté
             </Button>
             <Button variant="link" disabled={busy} onClick={() => setConfirm("refuse")}>

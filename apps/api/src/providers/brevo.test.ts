@@ -54,6 +54,17 @@ describe("module Brevo : email d'une action validée (aucun appel réel)", () =>
     expect(body.htmlContent).not.toContain("<script>");
   });
 
+  it("pièce jointe : nom exact et contenu en base64 (T2.2 étape 2) ; sans pièce jointe, aucune clé attachment", async () => {
+    const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0xff, 0x00]);
+    const fetchFn = vi.fn(async () => new Response("{}", { status: 201 }));
+    await createBrevoSender({ apiKey: KEY, from: "no-reply@timbak.fr", fetchFn }).sendEmail({ ...msg, attachments: [{ name: "Devis-D-2026-0001.pdf", content: pdf }] });
+    const body = JSON.parse(String((fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(body.attachment).toEqual([{ name: "Devis-D-2026-0001.pdf", content: Buffer.from(pdf).toString("base64") }]);
+    await createBrevoSender({ apiKey: KEY, from: "no-reply@timbak.fr", fetchFn }).sendEmail(msg);
+    const body2 = JSON.parse(String((fetchFn.mock.calls[1] as unknown as [string, RequestInit])[1].body));
+    expect(body2).not.toHaveProperty("attachment");
+  });
+
   it("400 → REFUSE ; 401 → ERREUR ; 500 ou panne réseau → INCERTAIN (le message a pu partir) ; rien du fournisseur n'est renvoyé", async () => {
     const reply = (status: number) => vi.fn(async () => new Response(JSON.stringify({ message: `secret ${KEY}` }), { status }));
     const send = (fetchFn: typeof fetch) => createBrevoSender({ apiKey: KEY, from: "a@b.fr", fetchFn }).sendEmail(msg);

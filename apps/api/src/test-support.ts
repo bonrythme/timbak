@@ -3,13 +3,15 @@ import type { Db } from "@timbak/db";
 import { createMemoryScheduler } from "./actions/scheduler.js";
 import type { DocumentReader } from "./providers/document-reader.js";
 import { createFakeSender, type EmailSender } from "./providers/email.js";
+import type { Llm } from "./providers/llm.js";
+import type { Transcriber } from "./providers/transcriber.js";
 import { createFakeDirectory } from "./providers/sirene-fake.js";
 import { buildServer } from "./server.js";
 
 export const TEST_SECRET = "secret-de-test-uniquement-0123456789";
 
 /** Serveur de test : faux expéditeur (éventuellement lent), horloge réglable, journaux capturés. */
-export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: number; documentReader?: DocumentReader | null } = {}) {
+export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: number; documentReader?: DocumentReader | null; llm?: Llm | null; transcriber?: Transcriber | null } = {}) {
   const email = createFakeSender();
   const sender: EmailSender = opts.emailDelayMs
     ? {
@@ -36,6 +38,8 @@ export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: nu
     email: sender,
     directory: createFakeDirectory(),
     documentReader: opts.documentReader ?? null,
+    llm: opts.llm ?? null,
+    transcriber: opts.transcriber ?? null,
     now: () => clock.now,
     logger: { level: "info", stream },
   });

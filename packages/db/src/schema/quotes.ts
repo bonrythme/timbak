@@ -228,7 +228,7 @@ export const quoteDocuments = pgTable(
   ],
 );
 
-export const auditAction = pgEnum("audit_action", ["QUOTE_SIGNED", "QUOTE_ACCEPTED", "QUOTE_REFUSED", "QUOTE_CANCELLED", "QUOTE_REPLACED"]);
+export const auditAction = pgEnum("audit_action", ["QUOTE_SIGNED", "QUOTE_ACCEPTED", "QUOTE_REFUSED", "QUOTE_CANCELLED", "QUOTE_REPLACED", "QUOTE_EMAILED"]);
 
 /** Journal d'audit (CLAUDE.md §4, ADR-016) : ajout seulement, même pour le propriétaire de la base. Servira aussi à T2.3. */
 export const auditLogs = pgTable(

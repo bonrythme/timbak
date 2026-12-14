@@ -136,7 +136,8 @@ export function actionRoutes(app: FastifyInstance, deps: ActionRoutesDeps): void
     const res = await withOrgContext(deps.db, ctxOf(auth), async (tx) => {
       const row = await getPendingAction(tx, id);
       if (!row) return { ok: false as const, reason: "INTROUVABLE" };
-      if (row.status !== "FAILED") return { ok: false as const, reason: "DEJA_TRAITEE" };
+      // Un devis se renvoie par « Envoyer au client » (texte et PDF relus à neuf), jamais par une copie de l'action.
+      if (row.status !== "FAILED" || row.kind !== "EMAIL") return { ok: false as const, reason: "DEJA_TRAITEE" };
       return { ok: true as const, ...(await createPendingAction(tx, { orgId: auth.orgId, kind: row.kind, payload: row.payload, source: "relance" })) };
     });
     return res.ok ? { id: res.id } : refuse(reply, res.reason);

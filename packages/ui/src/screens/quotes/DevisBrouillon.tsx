@@ -62,7 +62,21 @@ const fromDto = (q: QuoteDetailDto): EditLine[] =>
  * Les totaux affichés sont calculés par `quoteTotals` (`@timbak/shared`), le même code que le serveur (règle 4).
  * Un seul bouton principal : « Voir et signer ».
  */
-export function DevisBrouillon(props: { api: ApiClient; quote: QuoteDetailDto; onPreview: (id: string) => void; onBack: () => void; onDiscarded: () => void }) {
+/** Ce que la dictée a entendu (T2.2 étape 2) : montré à la première ouverture seulement, jamais conservé. */
+export interface FromDictation {
+  heard: string;
+  unmatchedLines: number;
+  clientHeard: string | null;
+}
+
+export function DevisBrouillon(props: {
+  api: ApiClient;
+  quote: QuoteDetailDto;
+  fromDictation?: FromDictation | null;
+  onPreview: (id: string) => void;
+  onBack: () => void;
+  onDiscarded: () => void;
+}) {
   const q0 = props.quote;
   const [clients, setClients] = useState<ClientDto[]>(q0.client ? [q0.client] : []);
   const [clientId, setClientId] = useState<string | null>(q0.client?.id ?? null);
@@ -215,6 +229,21 @@ export function DevisBrouillon(props: { api: ApiClient; quote: QuoteDetailDto; o
         {saveText}
       </p>
       {error && <Message tone="warning">{error}</Message>}
+      {props.fromDictation && (
+        <section aria-label="Préparé depuis votre dictée" className="flex flex-col gap-2 rounded-[16px] border border-status-pending/40 p-4">
+          <p className="text-base text-status-pending">Brouillon préparé depuis votre dictée. Vérifiez les quantités ; les prix viennent de votre catalogue.</p>
+          {props.fromDictation.unmatchedLines > 0 && (
+            <p className="text-base text-text-body">
+              {props.fromDictation.unmatchedLines === 1 ? "1 ligne n'a pas été trouvée dans votre catalogue : son prix est à compléter." : `${props.fromDictation.unmatchedLines} lignes n'ont pas été trouvées dans votre catalogue : leur prix est à compléter.`}
+            </p>
+          )}
+          {props.fromDictation.clientHeard && <p className="text-base text-text-body">Client entendu : « {props.fromDictation.clientHeard} ». Choisissez-le ou créez-le.</p>}
+          <details className="text-base text-text-muted">
+            <summary className="min-h-12 cursor-pointer py-3">Ce que Timbak a entendu</summary>
+            <p className="whitespace-pre-wrap break-words text-text-body">{props.fromDictation.heard}</p>
+          </details>
+        </section>
+      )}
 
       <section aria-label="Client et lieu" className="flex flex-col gap-3">
         <Label className="flex flex-col gap-2">
@@ -261,6 +290,7 @@ export function DevisBrouillon(props: { api: ApiClient; quote: QuoteDetailDto; o
                   Désignation
                   <Input value={l.label} maxLength={200} onChange={(e) => updateLine(l.key, { label: e.target.value })} />
                 </Label>
+                {p.ok && p.unitPriceCents === 0 && <p className="text-base font-semibold text-status-pending">0 € — à vérifier</p>}
                 <div className="grid grid-cols-2 gap-3">
                   <Label className="flex flex-col gap-2">
                     Quantité

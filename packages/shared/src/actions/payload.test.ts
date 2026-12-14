@@ -48,3 +48,29 @@ describe("parseActionPayload", () => {
     expect(parseActionPayload("INCONNU" as never, email)).toEqual({ ok: false });
   });
 });
+
+describe("quoteEmailPayloadSchema (T2.2 étape 2)", () => {
+  const ok = {
+    quoteId: "7d1f6a2e-3c4b-4e5f-8a9b-0c1d2e3f4a5b",
+    quoteNumber: "D-2026-0001",
+    pdfSha256: "a".repeat(64),
+    totalTtcCents: 125400,
+    to: "client@exemple.invalid",
+    subject: "Devis D-2026-0001",
+    text: "Bonjour,\nVoici le devis.",
+  };
+  it("accepte un envoi de devis complet", () => {
+    expect(parseActionPayload("QUOTE_EMAIL", ok).ok).toBe(true);
+  });
+  it("refuse une clé en plus (ex. un PDF recopié)", () => {
+    expect(parseActionPayload("QUOTE_EMAIL", { ...ok, pdf: "JVBERi0" }).ok).toBe(false);
+  });
+  it("refuse une empreinte en majuscules et un numéro mal formé", () => {
+    expect(parseActionPayload("QUOTE_EMAIL", { ...ok, pdfSha256: "A".repeat(64) }).ok).toBe(false);
+    expect(parseActionPayload("QUOTE_EMAIL", { ...ok, quoteNumber: "D-26-1" }).ok).toBe(false);
+  });
+  it("un email simple n'est pas un envoi de devis, et inversement", () => {
+    expect(parseActionPayload("QUOTE_EMAIL", email).ok).toBe(false);
+    expect(parseActionPayload("EMAIL", ok).ok).toBe(false);
+  });
+});

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { appendFile } from "node:fs/promises";
 
 /** Ce que le reste de l'API sait de l'envoi d'emails. Le fournisseur reste caché derrière. */
@@ -17,6 +18,8 @@ export interface OutgoingEmail {
   fromName?: string | undefined;
   /** Les réponses du client arrivent chez le dirigeant. */
   replyTo?: string | undefined;
+  /** Pièces jointes (T2.2 étape 2 : le PDF signé d'un devis). */
+  attachments?: { name: string; content: Uint8Array }[] | undefined;
 }
 
 /**
@@ -48,7 +51,10 @@ export function createConsoleSender(log: (line: string) => void, outboxFile?: st
     async sendEmail(msg) {
       // Développement : jamais le texte dans le terminal ; le fichier de boîte d'envoi (tests de bout en bout) le garde.
       log(`[email simulé] à ${msg.to}`);
-      if (outboxFile) await appendFile(outboxFile, `${JSON.stringify({ kind: "email", ...msg })}\n`);
+      // Pièces jointes : seulement le nom et l'empreinte (jamais le contenu).
+      const { attachments, ...rest } = msg;
+      const files = attachments?.map((a) => ({ name: a.name, sha256: createHash("sha256").update(a.content).digest("hex") }));
+      if (outboxFile) await appendFile(outboxFile, `${JSON.stringify({ kind: "email", ...rest, ...(files ? { attachments: files } : {}) })}\n`);
       return { ok: true };
     },
   };

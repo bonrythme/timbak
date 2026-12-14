@@ -48,7 +48,8 @@ export function registerAuth(app: FastifyInstance, deps: { db: Db; now: () => Da
     throw new Error(`Route ${String(route.method)} ${route.url} sans règle d'accès (config.access).`);
   });
 
-  app.addHook("preHandler", async (request: FastifyRequest, reply: FastifyReply) => {
+  // `onRequest` : la session est vérifiée avant de lire le corps (un appel anonyme ne fait rien charger en mémoire).
+  app.addHook("onRequest", async (request: FastifyRequest, reply: FastifyReply) => {
     const cfg = request.routeOptions.config as { access?: string; roles?: Role[] };
     if (cfg.access === "public" || request.method === "OPTIONS" || request.is404) return;
     const header = request.headers.authorization ?? "";

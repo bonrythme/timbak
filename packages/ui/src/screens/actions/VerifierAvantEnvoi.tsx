@@ -1,4 +1,4 @@
-import type { PendingActionDto } from "@timbak/shared";
+import { formatCents, quoteAttachmentName, type PendingActionDto } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
 import { Notice, PrimaryButton, Screen, SecondaryButton } from "../../components/ui.js";
@@ -80,12 +80,24 @@ export function VerifierAvantEnvoi(props: {
               <dt className="text-text-muted">Objet :</dt>
               <dd className="text-text-primary">{action.payload.subject}</dd>
             </div>
+            {action.kind === "QUOTE_EMAIL" && (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  <dt className="text-text-muted">Pièce jointe :</dt>
+                  <dd className="break-all text-text-primary">{quoteAttachmentName(action.payload.quoteNumber)}</dd>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <dt className="text-text-muted">Montant :</dt>
+                  <dd className="amount text-text-primary">{formatCents(action.payload.totalTtcCents)} TTC</dd>
+                </div>
+              </>
+            )}
           </dl>
           <p className="whitespace-pre-wrap break-words rounded-[16px] border border-[var(--border-card)] bg-chrome-surface p-4 text-base text-text-primary">
             {action.payload.text}
           </p>
           <div className="flex gap-3">
-            <SecondaryButton onClick={() => props.onAdjust(action)}>Ajuster</SecondaryButton>
+            {action.kind === "EMAIL" && <SecondaryButton onClick={() => props.onAdjust(action)}>Ajuster</SecondaryButton>}
             <SecondaryButton onClick={() => void reject()}>Ignorer</SecondaryButton>
           </div>
           <PrimaryButton type="button" disabled={busy} onClick={() => void approve()}>
