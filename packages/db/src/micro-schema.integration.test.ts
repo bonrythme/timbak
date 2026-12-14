@@ -1,3 +1,4 @@
+import { THRESHOLDS } from "@timbak/shared";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { withOrgContext, type OrgContext } from "./org-context.js";
@@ -86,9 +87,9 @@ describe("seuils de référence", () => {
   it("lecture seule pour l'API, ajout seulement pour le propriétaire", async () => {
     await expect(as(A, (tx) => tx.execute(sql`insert into tax_thresholds (kind, territory, activity, effective_from, amount_cents, label, source_url, verified_on)
       values ('MICRO_PLAFOND', 'FR_METRO', 'VENTE', '2099-01-01', 1, 'x', 'https://exemple.fr', '2026-12-14')`))).rejects.toThrow();
-    await expect(owner.db.execute(sql`update tax_thresholds set amount_cents = 1`)).resolves.toBeDefined(); // aucune ligne visée : sans effet
-    const n = await owner.db.execute<{ n: number }>(sql`select count(*)::int as n from tax_thresholds`);
-    if ((n[0]?.n ?? 0) > 0) await expect(owner.db.execute(sql`delete from tax_thresholds`)).rejects.toThrow();
+    await expect(owner.db.execute(sql`update tax_thresholds set amount_cents = 1`)).rejects.toThrow();
+    await expect(owner.db.execute(sql`delete from tax_thresholds`)).rejects.toThrow();
+    await expect(as(A, (tx) => tx.execute(sql`update tax_thresholds set amount_cents = 1`))).rejects.toThrow();
   });
 });
 
@@ -104,5 +105,18 @@ describe("réglages : rythme de déclaration et activité mixte", () => {
     const o = await seedOrg(owner, "PasMicro");
     await expect(settings(o, { isMicro: false, period: "MENSUELLE" })).rejects.toThrow();
     await expect(settings(o, { isMicro: false })).resolves.toBeDefined();
+  });
+});
+
+describe("seuils semés", () => {
+  it("les lignes en base sont exactement celles du code", async () => {
+    const rows = await app.db.execute<{ kind: string; territory: string; activity: string; effective_from: string; amount_cents: string; label: string; source_url: string; verified_on: string }>(
+      sql`select kind, territory, activity, effective_from::text, amount_cents::text, label, source_url, verified_on::text from tax_thresholds`,
+    );
+    const key = (t: { kind: string; territory: string; activity: string; effectiveFrom: string }) => [t.kind, t.territory, t.activity, t.effectiveFrom].join("|");
+    const db = rows
+      .map((r) => ({ kind: r.kind, territory: r.territory, activity: r.activity, effectiveFrom: r.effective_from, amountCents: Number(r.amount_cents), label: r.label, sourceUrl: r.source_url, verifiedOn: r.verified_on }))
+      .sort((a, b) => key(a).localeCompare(key(b)));
+    expect(db).toEqual([...THRESHOLDS].sort((a, b) => key(a).localeCompare(key(b))));
   });
 });

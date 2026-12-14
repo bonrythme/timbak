@@ -119,4 +119,35 @@ CREATE POLICY reference_read ON tax_thresholds FOR SELECT TO timbak_app USING (t
 CREATE TRIGGER tax_thresholds_no_update_delete BEFORE UPDATE OR DELETE ON tax_thresholds FOR EACH ROW EXECUTE FUNCTION tax_rates_append_only();--> statement-breakpoint
 CREATE TRIGGER tax_thresholds_no_truncate BEFORE TRUNCATE ON tax_thresholds FOR EACH STATEMENT EXECUTE FUNCTION tax_rates_append_only();--> statement-breakpoint
 ALTER TABLE tax_thresholds ENABLE ALWAYS TRIGGER tax_thresholds_no_update_delete;--> statement-breakpoint
-ALTER TABLE tax_thresholds ENABLE ALWAYS TRIGGER tax_thresholds_no_truncate;
+ALTER TABLE tax_thresholds ENABLE ALWAYS TRIGGER tax_thresholds_no_truncate;--> statement-breakpoint
+-- Seuils confirmés par Nicolas le 14/12/2026 : identiques à THRESHOLDS (packages/shared/src/micro/thresholds-data.ts),
+-- ce que vérifie micro-schema.integration.test.ts. Guyane et Mayotte : hors TVA, plafond micro seulement.
+INSERT INTO tax_thresholds (kind, territory, activity, effective_from, amount_cents, label, source_url, verified_on) VALUES
+  ('TVA_FRANCHISE_BASE', 'FR_METRO', 'VENTE', '2025-01-01', 8500000, 'Franchise de TVA, ventes : seuil de base', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_MAJORE', 'FR_METRO', 'VENTE', '2025-01-01', 9350000, 'Franchise de TVA, ventes : seuil majoré', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_BASE', 'FR_METRO', 'SERVICES', '2025-01-01', 3750000, 'Franchise de TVA, services : seuil de base', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_MAJORE', 'FR_METRO', 'SERVICES', '2025-01-01', 4125000, 'Franchise de TVA, services : seuil majoré', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_BASE', 'REUNION', 'VENTE', '2025-01-01', 8500000, 'Franchise de TVA, ventes : seuil de base', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_MAJORE', 'REUNION', 'VENTE', '2025-01-01', 9350000, 'Franchise de TVA, ventes : seuil majoré', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_BASE', 'REUNION', 'SERVICES', '2025-01-01', 3750000, 'Franchise de TVA, services : seuil de base', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_MAJORE', 'REUNION', 'SERVICES', '2025-01-01', 4125000, 'Franchise de TVA, services : seuil majoré', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_BASE', 'GUADELOUPE', 'VENTE', '2025-01-01', 8500000, 'Franchise de TVA, ventes : seuil de base', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_MAJORE', 'GUADELOUPE', 'VENTE', '2025-01-01', 9350000, 'Franchise de TVA, ventes : seuil majoré', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_BASE', 'GUADELOUPE', 'SERVICES', '2025-01-01', 3750000, 'Franchise de TVA, services : seuil de base', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_MAJORE', 'GUADELOUPE', 'SERVICES', '2025-01-01', 4125000, 'Franchise de TVA, services : seuil majoré', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_BASE', 'MARTINIQUE', 'VENTE', '2025-01-01', 8500000, 'Franchise de TVA, ventes : seuil de base', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_MAJORE', 'MARTINIQUE', 'VENTE', '2025-01-01', 9350000, 'Franchise de TVA, ventes : seuil majoré', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_BASE', 'MARTINIQUE', 'SERVICES', '2025-01-01', 3750000, 'Franchise de TVA, services : seuil de base', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('TVA_FRANCHISE_MAJORE', 'MARTINIQUE', 'SERVICES', '2025-01-01', 4125000, 'Franchise de TVA, services : seuil majoré', 'https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051215135/2025-03-01', '2026-12-14'),
+  ('MICRO_PLAFOND', 'FR_METRO', 'VENTE', '2026-01-01', 20310000, 'Plafond micro-entreprise, ventes (et global)', 'https://entreprendre.service-public.gouv.fr/vosdroits/F32353', '2026-12-14'),
+  ('MICRO_PLAFOND', 'FR_METRO', 'SERVICES', '2026-01-01', 8360000, 'Plafond micro-entreprise, services', 'https://entreprendre.service-public.gouv.fr/vosdroits/F32353', '2026-12-14'),
+  ('MICRO_PLAFOND', 'REUNION', 'VENTE', '2026-01-01', 20310000, 'Plafond micro-entreprise, ventes (et global)', 'https://entreprendre.service-public.gouv.fr/vosdroits/F32353', '2026-12-14'),
+  ('MICRO_PLAFOND', 'REUNION', 'SERVICES', '2026-01-01', 8360000, 'Plafond micro-entreprise, services', 'https://entreprendre.service-public.gouv.fr/vosdroits/F32353', '2026-12-14'),
+  ('MICRO_PLAFOND', 'GUADELOUPE', 'VENTE', '2026-01-01', 20310000, 'Plafond micro-entreprise, ventes (et global)', 'https://entreprendre.service-public.gouv.fr/vosdroits/F32353', '2026-12-14'),
+  ('MICRO_PLAFOND', 'GUADELOUPE', 'SERVICES', '2026-01-01', 8360000, 'Plafond micro-entreprise, services', 'https://entreprendre.service-public.gouv.fr/vosdroits/F32353', '2026-12-14'),
+  ('MICRO_PLAFOND', 'MARTINIQUE', 'VENTE', '2026-01-01', 20310000, 'Plafond micro-entreprise, ventes (et global)', 'https://entreprendre.service-public.gouv.fr/vosdroits/F32353', '2026-12-14'),
+  ('MICRO_PLAFOND', 'MARTINIQUE', 'SERVICES', '2026-01-01', 8360000, 'Plafond micro-entreprise, services', 'https://entreprendre.service-public.gouv.fr/vosdroits/F32353', '2026-12-14'),
+  ('MICRO_PLAFOND', 'GUYANE', 'VENTE', '2026-01-01', 20310000, 'Plafond micro-entreprise, ventes (et global)', 'https://entreprendre.service-public.gouv.fr/vosdroits/F32353', '2026-12-14'),
+  ('MICRO_PLAFOND', 'GUYANE', 'SERVICES', '2026-01-01', 8360000, 'Plafond micro-entreprise, services', 'https://entreprendre.service-public.gouv.fr/vosdroits/F32353', '2026-12-14'),
+  ('MICRO_PLAFOND', 'MAYOTTE', 'VENTE', '2026-01-01', 20310000, 'Plafond micro-entreprise, ventes (et global)', 'https://entreprendre.service-public.gouv.fr/vosdroits/F32353', '2026-12-14'),
+  ('MICRO_PLAFOND', 'MAYOTTE', 'SERVICES', '2026-01-01', 8360000, 'Plafond micro-entreprise, services', 'https://entreprendre.service-public.gouv.fr/vosdroits/F32353', '2026-12-14');
