@@ -79,6 +79,9 @@ describe("émission et envoi par la plateforme", () => {
       outsideDirectory: false,
       problems: ["Les totaux de la facture ne tombent pas juste.", "Le numéro SIREN du client n'est pas reconnu."],
     });
+    // Refus sans message lisible : toujours une raison, jamais « Elle partira ».
+    t.platform.rejectNext([]);
+    expect((await req(t, "POST", `/invoices/${d.id}/einvoice-check`, a.token, seenOf(d))).json().problems).toEqual(["Une information obligatoire manque ou est mal écrite."]);
     t.platform.failNext("validate", "INDISPONIBLE");
     expect((await req(t, "POST", `/invoices/${d.id}/einvoice-check`, a.token, seenOf(d))).json()).toEqual({ route: "A_VERIFIER", problems: [], outsideDirectory: false });
     // Toujours le premier numéro : les essais n'ont rien consommé.

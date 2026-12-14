@@ -112,7 +112,7 @@ describe("file des dépôts", () => {
     expect(await as(A, (tx) => dueOutgoing(tx, later, 10), "SYSTEM")).toContain(q.id);
     const [a, b] = await Promise.all([as(A, (tx) => claimOutgoing(tx, q.id, later), "SYSTEM"), as(A, (tx) => claimOutgoing(tx, q.id, later), "SYSTEM")]);
     expect([a, b].filter((x) => x !== null)).toHaveLength(1);
-    expect(await as(A, (tx) => uncertainOutgoing(tx), "SYSTEM")).toContain(q.id);
+    expect((await as(A, (tx) => uncertainOutgoing(tx), "SYSTEM")).map((u) => u.id)).toContain(q.id);
     expect(await as(A, (tx) => settleOutgoing(tx, q.id, { failed: "La plateforme a refusé la facture." }, later), "SYSTEM")).toBe("OK");
     expect(await as(A, (tx) => settleOutgoing(tx, q.id, { deposited: { platformId: platformSeq++ } }, later), "SYSTEM")).toBe("DEJA_TRANCHE");
     expect(await as(A, (tx) => outgoingForInvoices(tx, [inv]))).toEqual(new Map([[inv, expect.objectContaining({ state: "PAS_ENVOYEE", failure: "La plateforme a refusé la facture." })]]));

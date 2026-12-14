@@ -101,7 +101,9 @@ describe("données officielles d'une facture", () => {
       chargesVat: false,
       company: { ...base.company, vatNumber: null },
       lines: base.lines.map((l) => ({ ...l, vatBp: 0 })),
-      byRate: [{ vatBp: 0, baseCents: 11500, vatCents: 0 }],
+      // Forme réelle de la copie figée en franchise : aucun groupe de TVA (documentTotals avec chargesVat false).
+      byRate: [],
+      totalHtCents: 11500,
       totalVatCents: 0,
       totalTtcCents: 11500,
       mentions: { ...base.mentions, franchise: "TVA non applicable, article L. 233-3 du CIBS" },
@@ -113,6 +115,26 @@ describe("données officielles d'une facture", () => {
     expect(en.lines.every((l: En) => l.vat_information.invoiced_item_vat_category_code === "E")).toBe(true);
     expect(en.seller.vat_identifier).toBeUndefined();
     expect(en.seller.tax_registration_identifier).toBe("732829320");
+  });
+
+  it("franchise, solde avec acompte : un seul groupe E, lignes = total HT net", () => {
+    const f: FrozenInvoice = {
+      ...base,
+      chargesVat: false,
+      company: { ...base.company, vatNumber: null },
+      lines: base.lines.map((l) => ({ ...l, vatBp: 0 })),
+      byRate: [],
+      totalHtCents: 6000,
+      totalVatCents: 0,
+      totalTtcCents: 6000,
+      deductions: [{ number: "F-2026-0040", issuedOn: "2026-11-02", totalHtCents: 5500, totalVatCents: 0, totalTtcCents: 5500 }],
+      works: { byRate: [], totalHtCents: 11500, totalVatCents: 0, totalTtcCents: 11500 },
+      mentions: { ...base.mentions, franchise: "TVA non applicable, article L. 233-3 du CIBS" },
+    };
+    const en = build(f);
+    expect(sumLines(en)).toBe(6000);
+    expect(en.vat_break_down).toHaveLength(1);
+    expect(en.vat_break_down[0]).toMatchObject({ vat_category_code: "E", vat_category_taxable_amount: "60.00", vat_category_tax_amount: "0.00" });
   });
 
   it("avoir : type 381, montants positifs, facture d'origine en référence", () => {
@@ -219,7 +241,8 @@ describe("raisons en phrases simples", () => {
   it("motifs connus et inconnus, jamais le texte brut", () => {
     const r = explainValidation(["[BR-FR-10] SIREN of buyer is invalid", "[BR-CO-15] Invoice total amount with VAT = ...", "[XYZ] something odd"]);
     expect(r).toEqual(["Le numéro SIREN du client n'est pas reconnu.", "Les totaux de la facture ne tombent pas juste.", "Une information obligatoire manque ou est mal écrite."]);
-    expect(explainValidation([])).toEqual([]);
+    // Appelée seulement sur un refus : sans message, la phrase générique.
+    expect(explainValidation([])).toEqual(["Une information obligatoire manque ou est mal écrite."]);
     expect(explainValidation(["a", "b"])).toEqual(["Une information obligatoire manque ou est mal écrite."]);
   });
 });

@@ -62,6 +62,10 @@ describe("lecture planifiée : nos factures", () => {
     const s = await issued(t);
     t.platform.failNext("send", "INCERTAIN");
     expect(await runOutgoing(s.deps, s.orgId, s.outgoingId)).toBe("INCERTAIN");
+    // Juste après : la plateforme peut encore être en train de l'enregistrer → jamais déclarée absente tout de suite.
+    await syncOrg(s.deps, s.orgId);
+    expect(await state(s.outgoingId)).toMatchObject({ state: "INCERTAIN" });
+    t.clock.now = new Date(t.clock.now.getTime() + 11 * 60_000);
     await syncOrg(s.deps, s.orgId);
     expect(await state(s.outgoingId)).toEqual({ state: "PAS_ENVOYEE", failure: "La facture n'est pas arrivée à la plateforme." });
     expect((await req(t, "POST", `/invoices/${s.invoiceId}/einvoice/send`, s.token)).statusCode).toBe(202);
@@ -102,6 +106,41 @@ describe("lecture planifiée : nos factures", () => {
     ]);
     // Le « Encaissée » lu ensuite est rangé sous la facture.
     expect((await outEvents(s.invoiceId)).map((e) => e.status_code)).toContain("fr:212");
+  });
+});
+
+describe("« Encaissée » : pannes et rattachement", () => {
+  it("plateforme saturée ou indisponible (rien n'est parti) → « Encaissée » repart au passage suivant", async () => {
+    const t = outgoingServer(app.db);
+    const s = await issued(t);
+    await runOutgoing(s.deps, s.orgId, s.outgoingId);
+    await req(t, "POST", `/invoices/${s.invoiceId}/payments`, s.token, { paidOn: "2026-12-14", method: "VIREMENT", amountCents: 4_000 });
+    t.platform.failNext("reportPayment", "INDISPONIBLE");
+    await syncOrg(s.deps, s.orgId);
+    expect(t.platform.payments).toEqual([]);
+    await syncOrg(s.deps, s.orgId);
+    expect(t.platform.payments).toHaveLength(1);
+    const rep = await owner.db.execute<{ state: string }>(sql`select state from einvoice_payment_reports where invoice_id = ${s.invoiceId}`);
+    expect(rep.map((r) => r.state)).toEqual(["ENVOYEE"]);
+  });
+
+  it("le statut « Encaissée » d'un paiement déjà signalé ne tranche jamais un autre paiement incertain", async () => {
+    const t = outgoingServer(app.db);
+    const s = await issued(t);
+    await runOutgoing(s.deps, s.orgId, s.outgoingId);
+    await req(t, "POST", `/invoices/${s.invoiceId}/payments`, s.token, { paidOn: "2026-12-14", method: "VIREMENT", amountCents: 4_000 });
+    await req(t, "POST", `/invoices/${s.invoiceId}/payments`, s.token, { paidOn: "2026-12-14", method: "CHEQUE", amountCents: 1_000 });
+    // Même passage : le 1er part, le 2e reste incertain (rien n'est arrivé) ; le statut du 1er est lu au passage suivant.
+    const real = t.platform.reportPayment.bind(t.platform);
+    let n = 0;
+    t.platform.reportPayment = async (tk, pid, p) => (++n === 2 ? { error: "INCERTAIN" as const } : real(tk, pid, p));
+    await syncOrg(s.deps, s.orgId);
+    await syncOrg(s.deps, s.orgId);
+    const rep = await owner.db.execute<{ amount_cents: string; state: string }>(sql`select amount_cents, state from einvoice_payment_reports where invoice_id = ${s.invoiceId} order by created_at`);
+    expect(rep.map((r) => [Number(r.amount_cents), r.state])).toEqual([
+      [4_000, "ENVOYEE"],
+      [1_000, "INCERTAINE"],
+    ]);
   });
 });
 

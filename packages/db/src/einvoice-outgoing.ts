@@ -91,7 +91,9 @@ export async function settleOutgoing(tx: Tx, id: string, r: OutgoingResult, now:
     .where(and(eq(einvoiceOutgoing.id, id), inArray(einvoiceOutgoing.state, ["EN_ATTENTE", "INCERTAIN"])))
     .returning({ invoiceId: einvoiceOutgoing.invoiceId, by: einvoiceOutgoing.requestedBy });
   if (!row) return "DEJA_TRANCHE";
-  await tx.insert(auditLogs).values({ organizationId: ORG, userId: row.by, action: deposited ? "EINVOICE_SENT" : "EINVOICE_SEND_FAILED", entityType: "INVOICE", entityId: row.invoiceId });
+  // Empreinte du fichier officiel quand il a été fabriqué (ADR-016, conception § 5.3).
+  const [file] = await tx.select({ sha256: einvoiceOutgoingFiles.sha256 }).from(einvoiceOutgoingFiles).where(eq(einvoiceOutgoingFiles.outgoingId, id));
+  await tx.insert(auditLogs).values({ organizationId: ORG, userId: row.by, action: deposited ? "EINVOICE_SENT" : "EINVOICE_SEND_FAILED", entityType: "INVOICE", entityId: row.invoiceId, sha256: file?.sha256 ?? null });
   if (deposited) {
     const live = await livePayments(tx, row.invoiceId);
     for (const p of live) await queuePaymentReport(tx, p);
@@ -125,9 +127,13 @@ export async function advanceOutCursor(tx: Tx, cursor: number): Promise<void> {
 }
 
 /** Essais « incertains » à trancher (plus anciens d'abord). */
-export async function uncertainOutgoing(tx: Tx): Promise<string[]> {
-  const rows = await tx.select({ id: einvoiceOutgoing.id }).from(einvoiceOutgoing).where(eq(einvoiceOutgoing.state, "INCERTAIN")).orderBy(asc(einvoiceOutgoing.settledAt));
-  return rows.map((r) => r.id);
+export async function uncertainOutgoing(tx: Tx): Promise<{ id: string; claimedAt: Date }[]> {
+  const rows = await tx
+    .select({ id: einvoiceOutgoing.id, claimedAt: einvoiceOutgoing.settledAt })
+    .from(einvoiceOutgoing)
+    .where(eq(einvoiceOutgoing.state, "INCERTAIN"))
+    .orderBy(asc(einvoiceOutgoing.settledAt));
+  return rows.map((r) => ({ id: r.id, claimedAt: r.claimedAt! }));
 }
 
 export interface OutgoingView {
@@ -229,6 +235,9 @@ export async function ingestOutgoingEvents(tx: Tx, events: readonly OutgoingEven
     if (!row) continue;
     inserted++;
     if (e.code !== "fr:212") continue;
+    // Statut d'un « Encaissée » déjà rattaché (même identifiant d'événement) : il ne tranche aucun autre paiement.
+    const [mine] = await tx.select({ id: einvoicePaymentReports.id }).from(einvoicePaymentReports).where(eq(einvoicePaymentReports.platformEventId, e.platformEventId)).limit(1);
+    if (mine) continue;
     const [unsure] = await tx
       .select({ id: einvoicePaymentReports.id })
       .from(einvoicePaymentReports)
@@ -324,10 +333,18 @@ export async function claimPaymentReport(tx: Tx, id: string, now: Date): Promise
   return { id: r.id, paymentId: r.paymentId, platformInvoiceId: dep.pid, amountCents: r.amountCents, paidOn: r.paidOn };
 }
 
-export type ReportOutcome = { state: "ENVOYEE"; eventId: number | null } | { state: "REFUSEE_PAR_PLATEFORME" } | { state: "INCERTAINE" };
+/** `EN_ATTENTE` : l'appel n'est pas parti (plateforme saturée, accès refusé) → repris au passage suivant (migration 0019). */
+export type ReportOutcome = { state: "ENVOYEE"; eventId: number | null } | { state: "REFUSEE_PAR_PLATEFORME" } | { state: "INCERTAINE" } | { state: "EN_ATTENTE" };
 
 async function settleReport(tx: Tx, id: string, o: ReportOutcome, now: Date): Promise<void> {
   if (o.state === "INCERTAINE") return; // déjà « incertaine » depuis la réclamation
+  if (o.state === "EN_ATTENTE") {
+    await tx
+      .update(einvoicePaymentReports)
+      .set({ state: "EN_ATTENTE", settledAt: null })
+      .where(and(eq(einvoicePaymentReports.id, id), eq(einvoicePaymentReports.state, "INCERTAINE")));
+    return;
+  }
   const [r] = await tx
     .update(einvoicePaymentReports)
     .set({ state: o.state, platformEventId: o.state === "ENVOYEE" ? o.eventId : null, settledAt: now })

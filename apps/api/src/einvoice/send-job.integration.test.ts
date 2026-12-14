@@ -32,9 +32,16 @@ describe("tâche de dépôt", () => {
   it("chemin heureux : données officielles depuis la copie figée, fichier gardé avec son empreinte, déposée, journal", async () => {
     const t = outgoingServer(app.db);
     const s = await issued(t);
+    // Fiche client changée après l'émission : le dépôt garde le SIREN figé (Focus 3).
+    const fiche = { name: "Garage Rivière", email: "contact@riviere.re", phone: null, addressLine1: "3 rue du Port", addressLine2: null, postalCode: "97420", city: "Le Port", kind: "PROFESSIONNEL", siren: "552100554" };
+    expect((await req(t, "PUT", `/clients/${s.clientId}`, s.token, fiche)).statusCode).toBe(200);
     expect(await runOutgoing(s.deps, s.orgId, s.outgoingId)).toBe("DEPOSEE");
     expect(t.platform.deposits).toHaveLength(1);
     const dep = t.platform.deposits[0]!;
+    const en = JSON.parse(new TextDecoder().decode(dep.bytes).split("%donnees ")[1]!);
+    expect(en.buyer.legal_registration_identifier.value).toBe("404833048");
+    // Franchise (jeu d'essai) : un groupe de TVA « E » sur tout le HT, jamais une ventilation vide.
+    expect(en.vat_break_down).toEqual([expect.objectContaining({ vat_category_code: "E", vat_category_taxable_amount: "90.00" })]);
     expect(dep.externalId).toBe(s.outgoingId);
     const text = new TextDecoder().decode(dep.bytes);
     expect(text).toContain('"number":"F-2026-0001"');
@@ -42,8 +49,8 @@ describe("tâche de dépôt", () => {
     const [f] = await files(s.outgoingId);
     expect(f!.sha256).toBe(createHash("sha256").update(dep.bytes).digest("hex"));
     expect(await row(s.outgoingId)).toMatchObject({ state: "DEPOSEE", platform_invoice_id: String(dep.id) });
-    const audit = await owner.db.execute<{ n: number }>(sql`select count(*)::int as n from audit_logs where action = 'EINVOICE_SENT' and entity_id = ${s.invoiceId}`);
-    expect(audit[0]!.n).toBe(1);
+    const audit = await owner.db.execute<{ sha256: string | null }>(sql`select sha256 from audit_logs where action = 'EINVOICE_SENT' and entity_id = ${s.invoiceId}`);
+    expect(audit.map((a) => a.sha256)).toEqual([f!.sha256]);
     // Rejouée : rien.
     expect(await runOutgoing(s.deps, s.orgId, s.outgoingId)).toBe("SKIPPED");
     expect(t.platform.deposits).toHaveLength(1);

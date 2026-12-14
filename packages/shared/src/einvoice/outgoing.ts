@@ -73,15 +73,18 @@ export function buildEnInvoice(f: FrozenInvoice, o: EnInvoiceOptions): Json {
     item_information: { name: l.label },
     vat_information: vatInfo(l.vatBp),
   }));
-  // Part déjà facturée (acomptes) : écart, taux par taux, entre les lignes et la base nette figée.
+  // Groupes de TVA : en franchise la copie figée n'en a aucun (documentTotals) → un seul groupe E sur tout le HT.
+  const groups = f.chargesVat ? f.byRate : [{ vatBp: 0, baseCents: f.totalHtCents, vatCents: 0 }];
+  const groupOf = (bp: number) => (f.chargesVat ? bp : 0);
+  // Part déjà facturée (acomptes) : écart, groupe par groupe, entre les lignes et la base nette figée.
   const deposits = f.deductions ?? [];
   const label =
     deposits.length > 0 ? `Acomptes déduits : ${deposits.map((d) => d.number).join(", ")}` : f.coveredByDeposits ? "Déjà réglé par les acomptes" : null;
   if (label) {
-    const rates = [...new Set(f.lines.map((l) => l.vatBp))];
+    const rates = [...new Set(f.lines.map((l) => groupOf(l.vatBp)))];
     for (const bp of rates) {
-      const linesBase = f.lines.filter((l) => l.vatBp === bp).reduce((s, l) => s + l.lineTotalCents, 0);
-      const netBase = f.byRate.find((r) => r.vatBp === bp)?.baseCents ?? 0;
+      const linesBase = f.lines.filter((l) => groupOf(l.vatBp) === bp).reduce((s, l) => s + l.lineTotalCents, 0);
+      const netBase = groups.find((r) => r.vatBp === bp)?.baseCents ?? 0;
       const gap = linesBase - netBase;
       if (gap <= 0) continue;
       lines.push({
@@ -95,7 +98,7 @@ export function buildEnInvoice(f: FrozenInvoice, o: EnInvoiceOptions): Json {
       });
     }
   }
-  const vat_break_down = f.byRate.map((r) => ({
+  const vat_break_down = groups.map((r) => ({
     vat_category_code: category(r.vatBp),
     vat_category_rate: bpToPercent(f.chargesVat ? r.vatBp : 0),
     vat_category_taxable_amount: centsToDecimal(r.baseCents),
@@ -242,6 +245,8 @@ const UNKNOWN = "Une information obligatoire manque ou est mal écrite.";
 
 /** Messages de la plateforme → phrases simples, sans doublon ; le texte d'origine n'est jamais montré. */
 export function explainValidation(messages: readonly string[]): string[] {
+  // Appelée sur un refus : sans message lisible, la phrase générique (jamais « aucun problème »).
+  if (messages.length === 0) return [UNKNOWN];
   const out: string[] = [];
   for (const m of messages) {
     const hit = EXPLAIN.find(([re]) => re.test(m))?.[1] ?? UNKNOWN;

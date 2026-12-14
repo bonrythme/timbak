@@ -131,6 +131,32 @@ describe("envoi électronique (migration 0017)", () => {
     await as(A, (tx) => tx.execute(sql`update einvoice_payment_reports set state = 'ANNULEE', settled_at = now() where id = ${r}`));
     await expect(as(A, (tx) => tx.execute(sql`update einvoice_payment_reports set state = 'ENVOYEE' where id = ${r}`))).rejects.toMatchObject(failMsg(/Passage de statut interdit/));
     await expect(report(B, inv, pay)).rejects.toThrow();
+    // Migration 0019 : une réclamation dont l'appel n'est pas parti revient en attente ; jamais après un envoi.
+    const pay2 = await payment(A, inv);
+    const r2 = await report(A, inv, pay2);
+    await as(A, (tx) => tx.execute(sql`update einvoice_payment_reports set state = 'INCERTAINE', settled_at = now() where id = ${r2}`), "SYSTEM");
+    await as(A, (tx) => tx.execute(sql`update einvoice_payment_reports set state = 'EN_ATTENTE', settled_at = null where id = ${r2}`), "SYSTEM");
+    await as(A, (tx) => tx.execute(sql`update einvoice_payment_reports set state = 'INCERTAINE', settled_at = now() where id = ${r2}`), "SYSTEM");
+    await as(A, (tx) => tx.execute(sql`update einvoice_payment_reports set state = 'ENVOYEE', platform_event_id = ${platformSeq++} where id = ${r2}`), "SYSTEM");
+    await expect(as(A, (tx) => tx.execute(sql`update einvoice_payment_reports set state = 'EN_ATTENTE', settled_at = null where id = ${r2}`), "SYSTEM")).rejects.toMatchObject(failMsg(/Passage de statut interdit/));
+    await expect(owner.db.execute(sql`delete from einvoice_payment_reports where id = ${r2}`)).rejects.toMatchObject(failMsg(/ajout seulement/));
+  });
+
+  it("copie figée de la facture (migration 0018) : isolée, salarié exclu, ajout seulement", async () => {
+    const inv = await issued(A);
+    await as(A, (tx) => tx.execute(sql`insert into einvoice_invoice_data (organization_id, invoice_id, frozen) values (${A.orgId}, ${inv}, ${SNAP})`));
+    const count = (o: SeededOrg, role: Role) => as(o, async (tx) => (await tx.execute(sql`select 1 from einvoice_invoice_data where invoice_id = ${inv}`)).length, role);
+    expect(await count(A, "ADMIN")).toBe(1);
+    expect(await count(A, "SYSTEM")).toBe(1);
+    expect(await count(A, "FIELD")).toBe(0);
+    expect(await count(B, "ADMIN")).toBe(0);
+    expect(await count(B, "SYSTEM")).toBe(0);
+    // B ne peut pas écrire une copie pour une facture de A ; le salarié n'écrit rien ; jamais de changement.
+    await expect(as(B, (tx) => tx.execute(sql`insert into einvoice_invoice_data (organization_id, invoice_id, frozen) values (${B.orgId}, ${inv}, ${SNAP})`))).rejects.toThrow();
+    const other = await issued(A);
+    await expect(as(A, (tx) => tx.execute(sql`insert into einvoice_invoice_data (organization_id, invoice_id, frozen) values (${A.orgId}, ${other}, ${SNAP})`), "FIELD")).rejects.toThrow();
+    await expect(owner.db.execute(sql`update einvoice_invoice_data set frozen = '{"y":2}'::jsonb where invoice_id = ${inv}`)).rejects.toThrow();
+    await expect(owner.db.execute(sql`delete from einvoice_invoice_data where invoice_id = ${inv}`)).rejects.toThrow();
   });
 
   it("le curseur des factures envoyées peut bouger, la garde de 3a tient toujours", async () => {

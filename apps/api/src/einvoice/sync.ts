@@ -184,17 +184,23 @@ async function syncLocked(deps: EinvoiceDeps & { log?: (event: string, fields?: 
       const claimed = await withOrgContext(deps.db, sys, (tx) => claimPaymentReport(tx, id, deps.now()));
       if (!claimed) continue;
       const r = await deps.platform.reportPayment(t, claimed.platformInvoiceId, { amountCents: claimed.amountCents, paidOn: claimed.paidOn });
-      const outcome = "ok" in r ? ({ state: "ENVOYEE", eventId: r.eventId } as const) : r.error === "INCERTAIN" ? ({ state: "INCERTAINE" } as const) : ({ state: "REFUSEE_PAR_PLATEFORME" } as const);
+      // Saturée (429) ou accès refusé (401) : rien n'est parti → remis en attente, et la lecture s'arrête là pour ce passage.
+      const notSent = "error" in r && (r.error === "INDISPONIBLE" || r.error === "NON_AUTORISE");
+      const outcome = "ok" in r ? ({ state: "ENVOYEE", eventId: r.eventId } as const) : notSent ? ({ state: "EN_ATTENTE" } as const) : r.error === "INCERTAIN" ? ({ state: "INCERTAINE" } as const) : ({ state: "REFUSEE_PAR_PLATEFORME" } as const);
       await withOrgContext(deps.db, sys, (tx) => settlePaymentReport(tx, id, outcome, deps.now()));
       if ("error" in r && r.error === "NON_AUTORISE") return fail(r);
+      if (notSent) break;
     }
   }
   return { invoices, events };
 }
 
+/** Délai avant de déclarer absent un dépôt incertain (enregistrement en différé côté plateforme). */
+const ABSENT_AFTER_MS = 10 * 60_000;
+
 /**
  * Dépôts incertains : nos factures déposées relues depuis le curseur. Retrouvé (même référence Timbak) → déposée ;
- * relecture complète sans lui → pas envoyée. Relecture incomplète : rien n'est déclaré absent (repris au passage suivant).
+ * relecture complète sans lui, réclamé il y a plus de 10 minutes → pas envoyée. Relecture incomplète : rien n'est déclaré absent (repris au passage suivant).
  */
 async function resolveDeposits(
   deps: EinvoiceDeps,
@@ -205,7 +211,10 @@ async function resolveDeposits(
   const sys = { orgId, role: "SYSTEM" as const };
   const open = await withOrgContext(deps.db, sys, (tx) => uncertainOutgoing(tx));
   if (open.length === 0) return null;
-  const pending = new Set(open);
+  const pending = new Set(open.map((u) => u.id));
+  // Absent seulement s'il a été réclamé il y a plus de 10 minutes : la plateforme peut l'enregistrer en différé,
+  // et le déclarer absent trop tôt ferait renvoyer une facture déjà reçue (deux dépôts).
+  const oldEnough = new Set(open.filter((u) => u.claimedAt.getTime() <= deps.now().getTime() - ABSENT_AFTER_MS).map((u) => u.id));
   let cursor = await withOrgContext(deps.db, sys, (tx) => getOutCursor(tx));
   let complete = false;
   for (let p = 0; p < MAX_PAGES && pending.size > 0; p++) {
@@ -229,7 +238,7 @@ async function resolveDeposits(
       break;
     }
   }
-  if (complete) for (const id of pending) await withOrgContext(deps.db, sys, (tx) => resolveUncertain(tx, id, null, deps.now()));
+  if (complete) for (const id of pending) if (oldEnough.has(id)) await withOrgContext(deps.db, sys, (tx) => resolveUncertain(tx, id, null, deps.now()));
   return null;
 }
 
