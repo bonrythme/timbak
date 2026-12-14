@@ -4,6 +4,7 @@ import { BudgetCard } from "../components/BudgetCard.js";
 import { Card } from "../components/shadcn/card.js";
 import { PrimaryButton, Screen, SecondaryButton } from "../components/ui.js";
 import { refusedCardTitle } from "./einvoice/outgoing-label.js";
+import { REMINDERS_MISSING_EMAIL_TITLE } from "./invoices/reminder-label.js";
 import { homeReportCard } from "./einvoice/report-label.js";
 import { daysUntil, dueLabel, euros } from "./micro/micro-label.js";
 import type { MicroTab } from "./micro/MicroNav.js";
@@ -22,7 +23,13 @@ export interface RefusedHome {
   firstId: string;
 }
 
-export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onLogout: () => void }) {
+/** Relances qui attendent l'adresse email du client (T2.5) : la carte ouvre la fiche du premier client. */
+export interface MissingEmailHome {
+  count: number;
+  firstClientId: string;
+}
+
+export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; missingEmail?: MissingEmailHome | null; onMissingEmail?: (m: MissingEmailHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onLogout: () => void }) {
   const o = props.onboarding;
   // Une seule carte calme (ambre) quand les taux restent à confirmer ou ont changé depuis la confirmation.
   const taxesToCheck = o !== null && (o.taxes === null || o.taxesStale || o.taxesIncomplete);
@@ -67,6 +74,16 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
         <p className="text-base font-semibold text-status-warning">{refusedCardTitle(refused.labels)}</p>
         <p className="text-base text-text-body">Corrigez-la par un avoir et une nouvelle facture.</p>
         <SecondaryButton onClick={() => props.onRefused?.(refused)}>Voir</SecondaryButton>
+      </Card>,
+    );
+  // Relances d'impayés (T2.5) : juste après les factures refusées, pour ne pas disparaître derrière les autres cartes.
+  const missing = props.missingEmail ?? null;
+  if (missing && missing.count > 0 && props.onMissingEmail)
+    cards.push(
+      <Card key="relance-email" className="border-status-pending/40">
+        <p className="text-base font-semibold text-status-pending">{REMINDERS_MISSING_EMAIL_TITLE(missing.count)}</p>
+        <p className="text-base text-text-body">Ajoutez son adresse : la relance sera préparée au prochain passage.</p>
+        <SecondaryButton onClick={() => props.onMissingEmail?.(missing)}>Compléter</SecondaryButton>
       </Card>,
     );
   // Déclarations (3c) : seulement quand une déclaration n'est pas partie, ou quand le rythme de TVA manque.
@@ -144,7 +161,7 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
   return (
     <Screen title={`Bonjour ${props.me.user.displayName}`}>
       <p className="text-base text-text-muted">{props.me.organization.name}</p>
-      {/* 3 cartes au maximum, par priorité : TVA obligatoire, actions à valider, factures refusées ou rejetées, déclaration pas partie ou rythme de TVA, factures fournisseurs à regarder, virements à pointer, taux, déclaration URSSAF, seuil de TVA, budget de l'assistant, signature. */}
+      {/* 3 cartes au maximum, par priorité : TVA obligatoire, actions à valider, factures refusées ou rejetées, relance qui attend l'email du client, déclaration pas partie ou rythme de TVA, factures fournisseurs à regarder, virements à pointer, taux, déclaration URSSAF, seuil de TVA, budget de l'assistant, signature. */}
       {cards.slice(0, 3)}
       {props.me.role === "ADMIN" && (
         <PrimaryButton type="button" onClick={props.onTeam}>

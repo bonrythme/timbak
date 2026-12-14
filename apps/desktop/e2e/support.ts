@@ -309,3 +309,49 @@ export async function readyToSendViaApi(page: Page, request: APIRequestContext, 
   await page.reload();
   return { drafts, headers };
 }
+
+/**
+ * Factures émises et envoyées au client par email, entièrement par l'API (T2.5) : SIRET, taux confirmés, signature,
+ * réglages des factures, un client par entrée (2 h de pose à 45 €), émission, envoi validé puis parti (5 s).
+ */
+export async function sentInvoicesViaApi(page: Page, request: APIRequestContext, clients: readonly { name: string; email: string }[]): Promise<{ invoices: { id: string; number: string; clientId: string }[]; headers: Record<string, string> }> {
+  const headers = { authorization: `Bearer ${await page.evaluate(() => window.localStorage.getItem("timbak.session"))}` };
+  const ok = async <T>(what: string, r: Promise<{ ok(): boolean; status(): number; json(): Promise<T> }>): Promise<T> => {
+    const res = await r;
+    if (!res.ok()) throw new Error(`${what} : ${res.status()}`);
+    return res.json().catch(() => undefined as T);
+  };
+  await ok("identité", request.put(`${API}/company/identity`, { headers, data: { siret: randomSiret(), legalName: "Plomberie du Lagon", addressLine1: "12 rue des Lilas", addressLine2: null, postalCode: "69001", city: "Lyon", legalFormCode: "1000", nafCode: null, nafNomenclature: null, source: "MANUAL" } }));
+  const answers = { territory: "FR_METRO", isMicro: true, microActivity: "SERVICES_BIC", cfpCategory: "ARTISAN", vlOption: false, activityStart: "2020-01-01", chargesVat: "NO", declarationPeriod: "MENSUELLE", secondMicroActivity: null };
+  const preview = await (await request.post(`${API}/company/tax-settings/preview`, { headers, data: answers })).json();
+  await ok("taux", request.post(`${API}/company/tax-settings`, { headers, data: { answers, rates: preview.rates } }));
+  const png = (await photoPng(page, true)).toString("base64");
+  await ok("signature", request.put(`${API}/company/signature`, { headers, data: { imagePngBase64: png, source: "PHOTO" } }));
+  await ok("réglages", request.put(`${API}/invoice-settings`, { headers, data: { paymentDays: 30, latePenaltyText: "Pénalités de retard : trois fois le taux d'intérêt légal", discountText: "néant", vatNumber: null, vatNumberConfirmed: false, shareCapitalCents: null, registration: null, vatOnDebits: false, approvedCenter: false } }));
+  const invoices = [];
+  for (const c of clients) {
+    const client = await ok<{ id: string }>("client", request.post(`${API}/clients`, { headers, data: { name: c.name, email: c.email, phone: null, addressLine1: "3 rue du Port", addressLine2: null, postalCode: "69002", city: "Lyon", kind: "PROFESSIONNEL", siren: null } }));
+    const today = new Date().toISOString().slice(0, 10);
+    const d = await ok<{ id: string; updatedAt: string; totalTtcCents: number }>("brouillon", request.post(`${API}/invoices`, { headers, data: { clientId: client.id, site: null, operationDate: today, purchaseOrder: null, paymentDays: 30, note: null, lines: [{ catalogItemId: null, label: "Pose", unit: "HEURE", qtyMilli: 2_000, unitPriceCents: 4_500, vatCategory: "NORMAL", nature: "SERVICE" }] } }));
+    const issued = await ok<{ number: string }>("émission", request.post(`${API}/invoices/${d.id}/issue`, { headers, data: { updatedAt: d.updatedAt, totalTtcCents: d.totalTtcCents } }));
+    const sent = await ok<{ actionId: string; payloadSha256: string }>("envoi", request.post(`${API}/invoices/${d.id}/email`, { headers, data: { to: c.email, subject: `Facture ${issued.number}`, text: "Bonjour,\n\nVous trouverez la facture ci-jointe.", saveEmailOnClient: false } }));
+    await ok("validation", request.post(`${API}/actions/${sent.actionId}/approve`, { headers, data: { payloadSha256: sent.payloadSha256 } }));
+    invoices.push({ id: d.id, number: issued.number, clientId: client.id });
+  }
+  // Les envois partent 5 s après la validation : on attend qu'ils soient tous partis.
+  for (const i of invoices)
+    for (let n = 0; ; n++) {
+      const detail = (await (await request.get(`${API}/invoices/${i.id}`, { headers })).json()) as { lastEmail: unknown };
+      if (detail.lastEmail) break;
+      if (n > 60) throw new Error(`facture ${i.number} pas partie`);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  return { invoices, headers };
+}
+
+/** Recule l'échéance de ces factures de `lateDays` jours puis lance le passage des relances (script de développement). */
+export function reminderPassAfter(adminEmail: string, numbers: readonly string[], lateDays: number): { prepared: number } {
+  const args = ["--filter", "@timbak/api", "--silent", "dev:relances", "--", "--email", adminEmail, "--late-days", String(lateDays), ...numbers.flatMap((n) => ["--invoice", n])];
+  const out = execFileSync("pnpm", args, { encoding: "utf8", env: { ...process.env, DATABASE_URL: process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak" } });
+  return JSON.parse(out.trim().split("\n").at(-1)!) as { prepared: number };
+}

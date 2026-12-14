@@ -8,6 +8,7 @@ import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { frDate, frDateParis, frTimeParis } from "../quotes/quote-label.js";
 import { InvoiceBody } from "./FactureApercu.js";
 import { documentTitle, invoiceLabel, PAYMENT_METHOD_LABELS } from "./invoice-label.js";
+import { reminderHistoryLabel, REMINDERS_STOP_TEXT } from "./reminder-label.js";
 
 /**
  * Facture ou avoir émis (T2.3) : ne se modifie plus. Envoyer au client (principal), télécharger, noter un paiement,
@@ -84,6 +85,21 @@ export function FactureEmise(props: {
     }
   }
 
+  /** Relances d'impayés (T2.5) : arrêt ou reprise, interne et réversible ; une relance en attente est écartée. */
+  async function setStopped(stopped: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      await props.api.setRemindersStopped(i.id, stopped);
+      props.onChanged(await props.api.invoice(i.id), stopped ? REMINDERS_STOP_TEXT.stoppedDone : REMINDERS_STOP_TEXT.resumedDone);
+    } catch (e) {
+      setError(errorMessage(e, "facture"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const remindable = isInvoice && i.status === "EMISE" && (i.state === "A_PAYER" || i.state === "EN_RETARD");
+
   async function cancelPayment(paymentId: string) {
     setConfirm(null);
     setBusy(true);
@@ -150,6 +166,20 @@ export function FactureEmise(props: {
             Avoir {c.number} du {frDate(c.issuedOn)} · {formatCents(-c.totalTtcCents)}
           </Button>
         ))}
+        {(i.paymentReminders ?? []).map((r) => {
+          const l = reminderHistoryLabel(r);
+          return (
+            <p key={`${r.step}-${r.at}`} className={`amount text-base ${TONE_CLASS[l.tone]}`}>
+              {l.text}
+            </p>
+          );
+        })}
+        {i.remindersStopped && <p className="text-base text-text-muted">{REMINDERS_STOP_TEXT.stopped}</p>}
+        {remindable && !props.pending && (
+          <Button variant="link" className="w-auto justify-start" disabled={busy} onClick={() => void setStopped(!i.remindersStopped)}>
+            {i.remindersStopped ? REMINDERS_STOP_TEXT.resume : REMINDERS_STOP_TEXT.stop}
+          </Button>
+        )}
       </section>
 
       {confirm && (

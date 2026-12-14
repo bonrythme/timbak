@@ -9,7 +9,8 @@
     "test": "vitest run",
     "worker": "tsx --env-file=../../.env src/worker.ts",
     "dev:action": "tsx scripts/dev-action.ts",
-    "dev:ia": "tsx scripts/dev-ia.ts"
+    "dev:ia": "tsx scripts/dev-ia.ts",
+    "dev:relances": "tsx scripts/dev-relances.ts"
   },
   "dependencies": {
     "@cantoo/pdf-lib": "2.11.1",
