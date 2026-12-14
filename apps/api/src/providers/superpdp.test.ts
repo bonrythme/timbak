@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { createFakeEInvoicePlatform, type PlatformTokens } from "./einvoice.js";
+import { createFakeEInvoicePlatform, DEMO_PDF, type PlatformTokens } from "./einvoice.js";
+const DEMO_BYTES = DEMO_PDF;
 import { createSuperPdpPlatform } from "./superpdp.js";
 
 /** Appels HTTP simulés : aucune requête ne part (CLAUDE.md §8, tests sans appel réel). */
@@ -314,5 +315,205 @@ describe("faux fournisseur", () => {
     const ea = await p.listEvents(a, null, 100);
     expect("error" in eb ? null : eb.events).toEqual([]);
     expect("error" in ea ? null : ea.events.map((e) => e.code)).toEqual(["fr:205"]);
+  });
+});
+
+const pdfReply = (bytes: Uint8Array, headers: Record<string, string> = {}) =>
+  new Response(bytes, { status: 200, headers: { "content-type": "application/pdf", ...headers } });
+const FX = new TextEncoder().encode("%PDF-1.7 facture officielle");
+const EN = { number: "F-2026-0001", type_code: 380 };
+
+describe("SuperPDP : envoi de nos factures (étape 3b)", () => {
+  it("adresse électronique : SIREN en production, 315143296_SIREN en bac à sable", async () => {
+    const { electronicAddress } = await import("./einvoice.js");
+    expect(electronicAddress("PRODUCTION", "732829320")).toBe("732829320");
+    expect(electronicAddress("SANDBOX", "000000002")).toBe("315143296_000000002");
+  });
+  it("annuaire officiel : ligne active 0225:SIREN → oui ; inactive ou absente → non ; bac à sable : 0225:315143296_SIREN", async () => {
+    const entry = (identifier: string, is_active: boolean) => ({ identifier, is_active, company: { number: "732829320", formal_name: "X" } });
+    const { fn, calls } = fakeFetch(
+      json(200, { data: [entry("0225:732829320", true)] }),
+      json(200, { data: [entry("0225:732829320", false)] }),
+      json(200, { data: [] }),
+      json(200, { data: [entry("0225:999999999", true)] }),
+    );
+    const p = platform(fn);
+    expect(await p.directoryActive(TOKENS, "732829320")).toBe(true);
+    expect(await p.directoryActive(TOKENS, "732829320")).toBe(false);
+    expect(await p.directoryActive(TOKENS, "732829320")).toBe(false);
+    expect(await p.directoryActive(TOKENS, "732829320")).toBe(false);
+    expect(calls[0]!.url.pathname).toBe("/v1.beta/french_directory/entries");
+    expect(calls[0]!.url.searchParams.get("number")).toBe("732829320");
+    const sb = fakeFetch(json(200, { data: [entry("0225:315143296_000000002", true)] }));
+    expect(await platform(sb.fn, "sandbox").directoryActive(TOKENS, "000000002")).toBe(true);
+    expect(await platform(fakeFetch(json(503, {})).fn).directoryActive(TOKENS, "732829320")).toEqual({ error: "INDISPONIBLE" });
+    expect(await platform(fakeFetch(json(401, {})).fn).directoryActive(TOKENS, "732829320")).toEqual({ error: "NON_AUTORISE" });
+  });
+  it("conversion : données + PDF en multipart (invoice JSON, pdf), from=en16931&to=factur-x ; PDF rendu", async () => {
+    const { fn, calls } = fakeFetch(pdfReply(FX));
+    const r = await platform(fn).convert(TOKENS, EN, DEMO_BYTES);
+    expect(r).toEqual({ bytes: FX });
+    const c = calls[0]!;
+    expect(c.url.pathname).toBe("/v1.beta/invoices/convert");
+    expect(Object.fromEntries(c.url.searchParams)).toEqual({ from: "en16931", to: "factur-x" });
+    expect(c.init.method).toBe("POST");
+    const form = c.init.body as FormData;
+    expect(form).toBeInstanceOf(FormData);
+    const inv = form.get("invoice") as Blob;
+    expect(inv.type).toBe("application/json");
+    expect(JSON.parse(await inv.text())).toEqual(EN);
+    const pdf = form.get("pdf") as Blob;
+    expect(pdf.type).toBe("application/pdf");
+    expect(new Uint8Array(await pdf.arrayBuffer())).toEqual(DEMO_BYTES);
+  });
+  it("conversion : 400 → REFUSE ; 5xx ou réseau → INDISPONIBLE ; réponse vide, pas un PDF ou trop grosse → REFUSE", async () => {
+    const conv = (r: Response | Error) => platform(fakeFetch(r).fn).convert(TOKENS, EN, DEMO_BYTES);
+    expect(await conv(json(400, { http_status_code: 400, message: "BR-CO-10" }))).toEqual({ error: "REFUSE" });
+    expect(await conv(json(500, {}))).toEqual({ error: "INDISPONIBLE" });
+    expect(await conv(new TypeError("fetch failed"))).toEqual({ error: "INDISPONIBLE" });
+    expect(await conv(pdfReply(new Uint8Array(0)))).toEqual({ error: "REFUSE" });
+    expect(await conv(json(200, EN))).toEqual({ error: "REFUSE" });
+    expect(await conv(pdfReply(FX, { "content-length": String(11 * 1024 * 1024) }))).toEqual({ error: "REFUSE" });
+  });
+  it("vérification à blanc : conversion puis rapport de validation du fichier converti ; valide → ok", async () => {
+    const { fn, calls } = fakeFetch(pdfReply(FX), json(200, { data: [{ file_name: "facture.pdf", file_size: 10, is_valid: true, duration: 1, format: "x", conformance_level: "x", subreports: [] }] }));
+    expect(await platform(fn).validate(TOKENS, EN, DEMO_BYTES)).toEqual({ ok: true });
+    expect(calls[1]!.url.pathname).toBe("/v1.beta/validation_reports");
+    const f = (calls[1]!.init.body as FormData).get("file_name") as Blob;
+    expect(new Uint8Array(await f.arrayBuffer())).toEqual(FX);
+  });
+  it("vérification à blanc : invalide → messages des échecs ; conversion refusée (400) → message de la plateforme", async () => {
+    const report = {
+      data: [
+        {
+          file_name: "f.pdf", file_size: 1, is_valid: false, duration: 1, format: "x", conformance_level: "x",
+          subreports: [
+            { validator: "a", checks_count: 3, messages: [], failures: [{ message: "[BR-CO-15] total with VAT", raw: "r" }] },
+            { validator: "b", checks_count: 3, messages: [{ message: "info", raw: "r" }], failures: [{ message: "[BR-FR-10] siren", raw: "r" }] },
+          ],
+        },
+      ],
+    };
+    expect(await platform(fakeFetch(pdfReply(FX), json(200, report)).fn).validate(TOKENS, EN, DEMO_BYTES)).toEqual({ ok: false, messages: ["[BR-CO-15] total with VAT", "[BR-FR-10] siren"] });
+    expect(await platform(fakeFetch(json(400, { http_status_code: 400, message: "invalid seller" })).fn).validate(TOKENS, EN, DEMO_BYTES)).toEqual({ ok: false, messages: ["invalid seller"] });
+    expect(await platform(fakeFetch(pdfReply(FX), json(502, {})).fn).validate(TOKENS, EN, DEMO_BYTES)).toEqual({ error: "INDISPONIBLE" });
+    expect(await platform(fakeFetch(new TypeError("x")).fn).validate(TOKENS, EN, DEMO_BYTES)).toEqual({ error: "INDISPONIBLE" });
+  });
+  it("dépôt : PDF officiel en corps, external_id et processing_rule=B2B ; identifiant rendu", async () => {
+    const { fn, calls } = fakeFetch(json(201, { id: 4242, external_id: "ext-1", direction: "out", created_at: "2026-12-14T10:00:00Z" }));
+    expect(await platform(fn).send(TOKENS, FX, "ext-1")).toEqual({ id: 4242 });
+    const c = calls[0]!;
+    expect(c.url.pathname).toBe("/v1.beta/invoices");
+    expect(Object.fromEntries(c.url.searchParams)).toEqual({ external_id: "ext-1", processing_rule: "B2B" });
+    expect(header(c, "content-type")).toBe("application/pdf");
+    expect(c.init.body).toEqual(FX);
+    expect(c.init.redirect).toBe("error");
+  });
+  it("dépôt : délai, réseau, 5xx ou réponse illisible → INCERTAIN ; 429 → INDISPONIBLE ; 400 → REFUSE ; 401 → NON_AUTORISE", async () => {
+    const send = (r: Response | Error) => platform(fakeFetch(r).fn).send(TOKENS, FX, "ext-1");
+    expect(await send(new DOMException("timeout", "TimeoutError"))).toEqual({ error: "INCERTAIN" });
+    expect(await send(new TypeError("fetch failed"))).toEqual({ error: "INCERTAIN" });
+    expect(await send(json(500, {}))).toEqual({ error: "INCERTAIN" });
+    expect(await send(json(200, { nope: 1 }))).toEqual({ error: "INCERTAIN" });
+    expect(await send(json(429, {}))).toEqual({ error: "INDISPONIBLE" });
+    expect(await send(json(400, {}))).toEqual({ error: "REFUSE" });
+    expect(await send(json(401, {}))).toEqual({ error: "NON_AUTORISE" });
+  });
+  it("dépôt : external_id > 64 caractères, fichier vide ou > 10 Mo refusés sans appel", async () => {
+    const { fn, calls } = fakeFetch();
+    const p = platform(fn);
+    expect(await p.send(TOKENS, FX, "x".repeat(65))).toEqual({ error: "REFUSE" });
+    expect(await p.send(TOKENS, new Uint8Array(0), "ext")).toEqual({ error: "REFUSE" });
+    expect(await p.send(TOKENS, new Uint8Array(10 * 1024 * 1024 + 1), "ext")).toEqual({ error: "REFUSE" });
+    expect(calls).toHaveLength(0);
+  });
+  it("factures déposées relues : direction=out, ordre croissant, curseur ; external_id rendu ; ligne étrange sautée, curseur avancé", async () => {
+    const { fn, calls } = fakeFetch(
+      json(200, { has_after: true, data: [{ id: 10, direction: "out", external_id: "a", created_at: "2026-12-14T10:00:00Z" }, { id: 11, direction: "out", created_at: "x" }, { id: 12 }] }),
+    );
+    expect(await platform(fn).listOutgoing(TOKENS, 9, 50)).toEqual({
+      hasAfter: true,
+      lastId: 12,
+      invoices: [
+        { id: 10, externalId: "a", createdAt: "2026-12-14T10:00:00Z" },
+        { id: 11, externalId: null, createdAt: "x" },
+      ],
+    });
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ direction: "out", order: "asc", starting_after_id: "9", limit: "50" });
+  });
+  it("« Encaissée » : fr:212 avec montant encaissé (MEN), devise et date ; INCERTAIN si réseau ou 5xx", async () => {
+    const { fn, calls } = fakeFetch(json(200, { id: 950, invoice_id: 4242, status_code: "fr:212", status_text: "Encaissée", created_at: "x" }));
+    expect(await platform(fn).reportPayment(TOKENS, 4242, { amountCents: 123456, paidOn: "2026-12-13" })).toEqual({ ok: true, eventId: 950 });
+    expect(JSON.parse(bodyOf(calls[0]!))).toEqual({
+      invoice_id: 4242,
+      status_code: "fr:212",
+      details: [{ reported_data: [{ type_code: "MEN", amount: "1234.56", currency_code: "EUR", date: "2026-12-13" }] }],
+    });
+    expect(await platform(fakeFetch(new TypeError("x")).fn).reportPayment(TOKENS, 1, { amountCents: 1, paidOn: "2026-12-13" })).toEqual({ error: "INCERTAIN" });
+    expect(await platform(fakeFetch(json(400, {})).fn).reportPayment(TOKENS, 1, { amountCents: 1, paidOn: "2026-12-13" })).toEqual({ error: "REFUSE" });
+  });
+  it("statuts lus : motif et note du détail rendus (refus du client)", async () => {
+    const { fn } = fakeFetch(
+      json(200, {
+        has_after: false,
+        data: [{ id: 5, invoice_id: 4242, status_code: "fr:210", status_text: "Refusée", created_at: "2026-12-14T11:00:00Z", details: [{ reason: "TX_TVA_ERR", notes: [{ contents: [{ content: "Mauvais taux" }] }] }] }],
+      }),
+    );
+    expect(await platform(fn).listEvents(TOKENS, null, 100)).toEqual({
+      hasAfter: false,
+      lastId: 5,
+      events: [{ id: 5, invoiceId: 4242, code: "fr:210", at: "2026-12-14T11:00:00Z", reasonCode: "TX_TVA_ERR", note: "Mauvais taux" }],
+    });
+  });
+});
+
+describe("faux fournisseur : envoi (étape 3b)", () => {
+  const tok = { accessToken: "fake-a.732829320.1", refreshToken: "fake-r.732829320.1.x", accessExpiresAt: new Date(Date.now() + 60_000).toISOString() };
+  it("annuaire : actif sauf SIREN marqué inactif ; panne programmée", async () => {
+    const p = createFakeEInvoicePlatform();
+    expect(await p.directoryActive(tok, "552100554")).toBe(true);
+    p.inactiveSirens.add("552100554");
+    expect(await p.directoryActive(tok, "552100554")).toBe(false);
+    p.failNext("directoryActive", "INDISPONIBLE");
+    expect(await p.directoryActive(tok, "552100554")).toEqual({ error: "INDISPONIBLE" });
+  });
+  it("vérification à blanc : valide par défaut, rejet programmé avec messages", async () => {
+    const p = createFakeEInvoicePlatform();
+    expect(await p.validate(tok, EN, DEMO_BYTES)).toEqual({ ok: true });
+    p.rejectNext(["[BR-FR-10] siren"]);
+    expect(await p.validate(tok, EN, DEMO_BYTES)).toEqual({ ok: false, messages: ["[BR-FR-10] siren"] });
+    expect(await p.validate(tok, EN, DEMO_BYTES)).toEqual({ ok: true });
+  });
+  it("conversion, dépôt, relecture des dépôts, statut posé de l'extérieur, « Encaissée »", async () => {
+    const p = createFakeEInvoicePlatform();
+    const c = await p.convert(tok, EN, DEMO_BYTES);
+    if ("error" in c) throw new Error("conversion refusée");
+    expect(c.bytes.length).toBeGreaterThan(0);
+    const s = await p.send(tok, c.bytes, "out-1");
+    if ("error" in s) throw new Error("dépôt refusé");
+    expect(p.deposits).toEqual([{ id: s.id, externalId: "out-1", siren: "732829320", bytes: c.bytes }]);
+    const l = await p.listOutgoing(tok, null, 10);
+    expect("error" in l ? l : l.invoices).toEqual([{ id: s.id, externalId: "out-1", createdAt: expect.any(String) }]);
+    p.addEvent(s.id, "fr:210", undefined, { reasonCode: "DOUBLE_FACT", note: "déjà reçue" });
+    const r = await p.reportPayment(tok, s.id, { amountCents: 5000, paidOn: "2026-12-13" });
+    expect(r).toMatchObject({ ok: true });
+    expect(p.payments).toEqual([{ invoiceId: s.id, amountCents: 5000, paidOn: "2026-12-13" }]);
+    const ev = await p.listEvents(tok, null, 10);
+    expect("error" in ev ? ev : ev.events.map((e) => [e.code, e.reasonCode ?? null, e.note ?? null])).toEqual([
+      ["fr:210", "DOUBLE_FACT", "déjà reçue"],
+      ["fr:212", null, null],
+    ]);
+  });
+  it("pannes programmées : dépôt incertain mais gardé (relu ensuite), « Encaissée » indisponible", async () => {
+    const p = createFakeEInvoicePlatform();
+    p.failNext("send", "INCERTAIN", { applied: true });
+    expect(await p.send(tok, FX, "out-2")).toEqual({ error: "INCERTAIN" });
+    const l = await p.listOutgoing(tok, null, 10);
+    expect("error" in l ? l : l.invoices.map((i) => i.externalId)).toEqual(["out-2"]);
+    p.failNext("send", "INCERTAIN");
+    expect(await p.send(tok, FX, "out-3")).toEqual({ error: "INCERTAIN" });
+    expect(p.deposits.map((d) => d.externalId)).toEqual(["out-2"]);
+    p.failNext("reportPayment", "INDISPONIBLE");
+    expect(await p.reportPayment(tok, 1, { amountCents: 1, paidOn: "2026-12-13" })).toEqual({ error: "INDISPONIBLE" });
   });
 });

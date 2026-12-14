@@ -31,7 +31,22 @@ export interface PlatformEvent {
   invoiceId: number;
   code: string;
   at: string;
+  /** Motif officiel et note d'un refus ou d'un rejet, quand la plateforme les donne (étape 3b). */
+  reasonCode?: string;
+  note?: string;
 }
+/** Une de nos factures déposées, relue pour trancher un dépôt incertain (étape 3b, ADR-033). */
+export interface OutgoingInvoice {
+  id: number;
+  externalId: string | null;
+  createdAt: string;
+}
+export interface PaymentToReport {
+  amountCents: number;
+  /** Date d'encaissement (AAAA-MM-JJ). */
+  paidOn: string;
+}
+export type Validation = { ok: true } | { ok: false; messages: string[] };
 export interface StatusToSend {
   invoiceId: number;
   code: string;
@@ -57,6 +72,31 @@ export interface EInvoicePlatform {
   /** `lastId` : plus grand identifiant de la page, ligne illisible comprise (le curseur avance au-delà). */
   listEvents(t: PlatformTokens, afterId: number | null, limit: number): Promise<{ events: PlatformEvent[]; hasAfter: boolean; lastId: number | null } | PlatformError>;
   sendStatus(t: PlatformTokens, p: StatusToSend): Promise<{ ok: true; eventId: number } | PlatformError>;
+  /** Le client a une ligne active dans l'annuaire officiel : la facture peut lui être déposée. */
+  directoryActive(t: PlatformTokens, siren: string): Promise<boolean | PlatformError>;
+  /** Vérification à blanc : rien n'est déposé. `ok: false` = la plateforme refuserait cette facture. */
+  validate(t: PlatformTokens, en: unknown, pdf: Uint8Array): Promise<Validation | PlatformError>;
+  /** Fichier officiel (PDF + données) à déposer, fabriqué par la plateforme à partir de notre PDF. */
+  convert(t: PlatformTokens, en: unknown, pdf: Uint8Array): Promise<{ bytes: Uint8Array } | PlatformError>;
+  /** Dépôt. `INCERTAIN` : a pu être pris en compte, se tranche en relisant `listOutgoing` (jamais redéposé tel quel). */
+  send(t: PlatformTokens, file: Uint8Array, externalId: string): Promise<{ id: number } | PlatformError>;
+  /** `lastId` : plus grand identifiant de la page, ligne illisible comprise. */
+  listOutgoing(t: PlatformTokens, afterId: number | null, limit: number): Promise<{ invoices: OutgoingInvoice[]; hasAfter: boolean; lastId: number | null } | PlatformError>;
+  /** Statut « Encaissée » d'une de nos factures déposées. `INCERTAIN` : a pu partir. */
+  reportPayment(t: PlatformTokens, platformInvoiceId: number, p: PaymentToReport): Promise<{ ok: true; eventId: number } | PlatformError>;
+}
+
+/** Plus longue référence à nous acceptée par la plateforme à côté d'un dépôt. */
+export const MAX_EXTERNAL_ID = 64;
+/** Plus gros fichier officiel déposé (même borne que la base). */
+export const MAX_SENT_FILE_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Adresse électronique de facturation d'une entreprise. Production : son SIREN. Bac à sable : `315143296_<numéro>`
+ * (doc SuperPDP, « Adresse électronique de facturation », 14/12/2026).
+ */
+export function electronicAddress(env: "SANDBOX" | "PRODUCTION", siren: string): string {
+  return env === "PRODUCTION" ? siren : `315143296_${siren}`;
 }
 
 /** Plus gros fichier reçu accepté (même borne que la base). */
@@ -112,8 +152,15 @@ export interface FakeEInvoicePlatform extends EInvoicePlatform {
   readonly calls: Record<FakeMethod, number>;
   addIncoming(en: unknown, createdAt?: string): number;
   /** Statut posé « de l'extérieur » (fournisseur, autre outil). */
-  addEvent(invoiceId: number, code: string, at?: string): number;
-  failNext(method: FakeMethod, error: PlatformError["error"]): void;
+  addEvent(invoiceId: number, code: string, at?: string, detail?: { reasonCode?: string; note?: string }): number;
+  /** `applied` : pour `send`, le dépôt est gardé malgré l'erreur rendue (réponse perdue). */
+  failNext(method: FakeMethod, error: PlatformError["error"], o?: { applied?: boolean }): void;
+  /** La prochaine vérification à blanc rend ces messages. */
+  rejectNext(messages: string[]): void;
+  /** SIREN absents (ou inactifs) de l'annuaire officiel ; tous les autres y sont actifs. */
+  readonly inactiveSirens: Set<string>;
+  readonly deposits: { id: number; externalId: string; siren: string; bytes: Uint8Array }[];
+  readonly payments: { invoiceId: number; amountCents: number; paidOn: string }[];
   verification: Verification;
   owner: DirectoryOwner;
   readonly registered: string[];
@@ -135,20 +182,30 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
   /** Démonstration : factures et statuts propres à chaque SIREN (identifiants uniques dans tout le faux). */
   const demoStores = new Map<string, { invoices: IncomingInvoice[]; events: PlatformEvent[] }>();
   let nextInvoiceId = 1;
-  const failures = new Map<FakeMethod, PlatformError["error"]>();
+  const failures = new Map<FakeMethod, { error: PlatformError["error"]; applied: boolean }>();
+  let rejection: string[] | null = null;
+  const outgoing: (OutgoingInvoice & { siren: string })[] = [];
   const liveRefresh = new Set<string>();
   const calls = Object.fromEntries(
-    (["exchangeCode", "refresh", "revoke", "session", "company", "directoryOwner", "registerDirectory", "listIncoming", "file", "listEvents", "sendStatus"] as const).map((m) => [m, 0]),
+    (
+      [
+        "exchangeCode", "refresh", "revoke", "session", "company", "directoryOwner", "registerDirectory", "listIncoming", "file", "listEvents", "sendStatus",
+        "directoryActive", "validate", "convert", "send", "listOutgoing", "reportPayment",
+      ] as const
+    ).map((m) => [m, 0]),
   ) as Record<FakeMethod, number>;
   let nextEventId = 1;
   let generation = 0;
 
-  const fail = (m: FakeMethod): PlatformError | null => {
+  const failure = (m: FakeMethod) => {
     calls[m]++;
     const e = failures.get(m);
-    if (!e) return null;
-    failures.delete(m);
-    return { error: e };
+    if (e) failures.delete(m);
+    return e ?? null;
+  };
+  const fail = (m: FakeMethod): PlatformError | null => {
+    const e = failure(m);
+    return e ? { error: e.error } : null;
   };
   const sirenOf = (t: PlatformTokens): string | null => /^fake-a\.(\d{9})\.\d+$/.exec(t.accessToken)?.[1] ?? null;
   const issue = (siren: string): PlatformTokens => {
@@ -162,9 +219,9 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
     into.push({ id, createdAt, en });
     return id;
   };
-  const addEvent = (invoiceId: number, code: string, at = new Date().toISOString(), into = events) => {
+  const addEvent = (invoiceId: number, code: string, at = new Date().toISOString(), into = events, detail: { reasonCode?: string; note?: string } = {}) => {
     const id = nextEventId++;
-    into.push({ id, invoiceId, code, at });
+    into.push({ id, invoiceId, code, at, ...(detail.reasonCode ? { reasonCode: detail.reasonCode } : {}), ...(detail.note ? { note: detail.note } : {}) });
     return id;
   };
   /** Factures et statuts vus par ce jeton : ceux de son SIREN en démonstration, la liste commune sinon. */
@@ -191,8 +248,14 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
     registered: [],
     sent: [],
     addIncoming: (en, createdAt) => addIncoming(en, createdAt),
-    addEvent: (invoiceId, code, at) => addEvent(invoiceId, code, at),
-    failNext: (m, e) => failures.set(m, e),
+    inactiveSirens: new Set<string>(),
+    deposits: [],
+    payments: [],
+    addEvent: (invoiceId, code, at, detail) => addEvent(invoiceId, code, at, events, detail),
+    failNext: (m, e, o) => failures.set(m, { error: e, applied: o?.applied === true }),
+    rejectNext: (messages) => {
+      rejection = messages;
+    },
     authorizeUrl: ({ state, codeChallenge, siren }) => `/einvoice/callback?${new URLSearchParams({ code: `fake.${siren}.${codeChallenge}`, state })}`,
     async exchangeCode(code, verifier) {
       const f = fail("exchangeCode");
@@ -267,6 +330,55 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
       if (!demo && !st.invoices.some((i) => i.id === p.invoiceId)) return { error: "REFUSE" };
       platform.sent.push(p);
       return { ok: true, eventId: addEvent(p.invoiceId, p.code, undefined, st.events) };
+    },
+    async directoryActive(t, siren) {
+      const f = fail("directoryActive");
+      if (f) return f;
+      if (!sirenOf(t)) return { error: "NON_AUTORISE" };
+      return !platform.inactiveSirens.has(siren);
+    },
+    async validate(t) {
+      const f = fail("validate");
+      if (f) return f;
+      if (!sirenOf(t)) return { error: "NON_AUTORISE" };
+      const r = rejection;
+      rejection = null;
+      return r ? { ok: false, messages: r } : { ok: true };
+    },
+    async convert(t, en, pdf) {
+      const f = fail("convert");
+      if (f) return f;
+      if (!sirenOf(t)) return { error: "NON_AUTORISE" };
+      // Fichier « officiel » factice : notre PDF suivi des données, pour que les tests voient ce qui a été déposé.
+      return { bytes: new Uint8Array([...pdf, ...new TextEncoder().encode(`\n%donnees ${JSON.stringify(en)}`)]) };
+    },
+    async send(t, file, externalId) {
+      const e = failure("send");
+      const siren = sirenOf(t);
+      if (!e && !siren) return { error: "NON_AUTORISE" };
+      if (!e || e.applied) {
+        const id = nextInvoiceId++;
+        outgoing.push({ id, externalId, createdAt: new Date().toISOString(), siren: siren ?? "" });
+        platform.deposits.push({ id, externalId, siren: siren ?? "", bytes: file });
+        if (!e) return { id };
+      }
+      return { error: e!.error };
+    },
+    async listOutgoing(t, afterId, limit) {
+      const f = fail("listOutgoing");
+      if (f) return f;
+      const siren = sirenOf(t);
+      if (!siren) return { error: "NON_AUTORISE" };
+      const { items, hasAfter } = page(outgoing.filter((o) => o.siren === siren), afterId, limit);
+      return { invoices: items.map(({ id, externalId, createdAt }) => ({ id, externalId, createdAt })), hasAfter, lastId: items.at(-1)?.id ?? null };
+    },
+    async reportPayment(t, platformInvoiceId, p) {
+      const f = fail("reportPayment");
+      if (f) return f;
+      const siren = sirenOf(t);
+      if (!siren) return { error: "NON_AUTORISE" };
+      platform.payments.push({ invoiceId: platformInvoiceId, amountCents: p.amountCents, paidOn: p.paidOn });
+      return { ok: true, eventId: addEvent(platformInvoiceId, "fr:212", undefined, storeOf(siren).events) };
     },
   };
   return platform;
