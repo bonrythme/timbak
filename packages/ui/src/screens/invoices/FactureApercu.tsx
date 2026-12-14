@@ -4,7 +4,7 @@ import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { frDate } from "../quotes/quote-label.js";
-import { ISSUE_BLOCKER_TEXT, paymentDaysLabel, REMINDER_TEXT } from "./invoice-label.js";
+import { documentTitle, ISSUE_BLOCKER_TEXT, paymentDaysLabel, REMINDER_TEXT } from "./invoice-label.js";
 
 /** Contenu d'une facture ou d'un avoir, tel que le serveur l'a calculé (aperçu et pièce émise). Avoir : montants en négatif. */
 export function InvoiceBody({ i, children }: { i: InvoiceDetailDto; children?: ReactNode }) {
@@ -12,7 +12,7 @@ export function InvoiceBody({ i, children }: { i: InvoiceDetailDto; children?: R
   const showVat = i.chargesVat && i.vatKnown;
   const sign = i.kind === "AVOIR" ? -1 : 1;
   return (
-    <article aria-label={i.kind === "AVOIR" ? "Avoir" : "Facture"} className="flex flex-col gap-4 rounded-[16px] border border-[var(--border-card)] bg-chrome-surface p-4">
+    <article aria-label={documentTitle(i)} className="flex flex-col gap-4 rounded-[16px] border border-[var(--border-card)] bg-chrome-surface p-4">
       <div className="flex flex-col gap-1">
         <p className="text-base font-semibold text-text-primary">{c ? c.name : "Client à choisir"}</p>
         {c?.addressLine1 && <p className="text-base text-text-body">{c.addressLine1}</p>}
@@ -39,9 +39,10 @@ export function InvoiceBody({ i, children }: { i: InvoiceDetailDto; children?: R
           </li>
         ))}
       </ul>
+      {i.worksTotals && i.deductions.length > 0 && <BalanceTable i={i} />}
       <div className="flex flex-col gap-1">
         <p className="amount flex justify-between text-base text-text-body">
-          <span>Total HT</span>
+          <span>{i.worksTotals ? "Reste à payer HT" : "Total HT"}</span>
           <span>{formatCents(sign * i.totalHtCents)}</span>
         </p>
         {showVat &&
@@ -53,16 +54,45 @@ export function InvoiceBody({ i, children }: { i: InvoiceDetailDto; children?: R
           ))}
         {(showVat || !i.chargesVat) && (
           <p className="amount flex justify-between text-base font-semibold text-text-primary">
-            <span>Total TTC</span>
+            <span>{i.worksTotals ? "Reste à payer TTC" : "Total TTC"}</span>
             <span>{formatCents(sign * i.totalTtcCents)}</span>
           </p>
         )}
         {i.chargesVat && !i.vatKnown && <p className="text-base text-status-pending">La TVA s'affichera quand vos taux seront confirmés.</p>}
-        {i.kind === "FACTURE" && <p className="text-base text-text-muted">À payer sous : {paymentDaysLabel(i.paymentDays).toLowerCase()}.</p>}
+        {i.kind !== "AVOIR" && <p className="text-base text-text-muted">À payer sous : {paymentDaysLabel(i.paymentDays).toLowerCase()}.</p>}
       </div>
       {i.note && <p className="whitespace-pre-line text-base text-text-body">{i.kind === "AVOIR" ? `Motif : ${i.note}` : i.note}</p>}
       {children}
     </article>
+  );
+}
+
+/**
+ * Facture de solde (T2.3 étape 2) : total des travaux, chaque acompte déduit, puis le reste (les totaux en dessous).
+ * Brouillon : un acompte pas encore payé est rappelé en ambre, il reste dû à part.
+ */
+function BalanceTable({ i }: { i: InvoiceDetailDto }) {
+  const w = i.worksTotals!;
+  const showVat = i.chargesVat && i.vatKnown;
+  const row = (label: string, ht: number, vat: number, ttc: number, strong = false) => (
+    <p className={`amount flex flex-wrap justify-between gap-x-3 text-base ${strong ? "font-semibold text-text-primary" : "text-text-body"}`}>
+      <span>{label}</span>
+      <span>
+        HT {formatCents(ht)}
+        {showVat ? ` · TVA ${formatCents(vat)}` : ""} · TTC {formatCents(ttc)}
+      </span>
+    </p>
+  );
+  return (
+    <section aria-label="Acomptes déduits" className="flex flex-col gap-1">
+      {row("Total des travaux", w.totalHtCents, w.totalVatCents, w.totalTtcCents, true)}
+      {i.deductions.map((d) => (
+        <div key={d.invoiceId}>
+          {row(`Acompte ${d.number} du ${frDate(d.issuedOn)}`, -d.totalHtCents, -d.totalVatCents, -d.totalTtcCents)}
+          {i.status === "BROUILLON" && !d.paid && <p className="text-base text-status-pending">L'acompte {d.number} n'est pas encore payé : il reste dû à part.</p>}
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -122,11 +152,11 @@ export function FactureApercu(props: { api: ApiClient; id: string; pending: bool
       )}
       <BottomActions>
         <Button onClick={() => inv && props.onIssue(inv)} disabled={!inv || blockers.length > 0 || props.pending}>
-          {props.pending ? "Émission en cours…" : "Émettre la facture"}
+          {props.pending ? "Émission en cours…" : inv?.kind === "ACOMPTE" ? "Émettre la facture d'acompte" : "Émettre la facture"}
         </Button>
         {inv && (
           <Button variant="secondary" onClick={() => props.onEdit(inv)} disabled={props.pending}>
-            Modifier la facture
+            {inv.kind === "ACOMPTE" ? "Modifier l'acompte" : "Modifier la facture"}
           </Button>
         )}
         <Button variant="link" onClick={props.onBack}>

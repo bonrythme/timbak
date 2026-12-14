@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ISSUE_BLOCKER_TEXT, invoiceLabel, PAYMENT_METHOD_LABELS, REMINDER_TEXT, shownTotal } from "./invoice-label.js";
+import { depositStateLabel, documentTitle, ISSUE_BLOCKER_TEXT, invoiceLabel, kindPrefix, PAYMENT_METHOD_LABELS, REMINDER_TEXT, shownTotal } from "./invoice-label.js";
 
 const base = { kind: "FACTURE" as const, status: "EMISE" as const, state: null, dueOn: "2027-01-13", paidOn: null, creditedInvoiceNumber: null, cancelledBy: null };
 
@@ -22,5 +22,24 @@ describe("libellés des factures", () => {
     expect(all).not.toMatch(/OCR|Factur-X|DSP2|BIC|RLS|EBE|BFR|SIG\b|bilan/i);
     expect(Object.keys(ISSUE_BLOCKER_TEXT)).toHaveLength(10);
     expect(Object.keys(REMINDER_TEXT)).toHaveLength(3);
+  });
+  it("acompte et solde : le mot juste devant le numéro et en titre", () => {
+    expect(kindPrefix({ kind: "ACOMPTE", isBalance: false })).toBe("Acompte");
+    expect(kindPrefix({ kind: "FACTURE", isBalance: true })).toBe("Solde");
+    expect(kindPrefix({ kind: "FACTURE", isBalance: false })).toBeNull();
+    expect(kindPrefix({ kind: "AVOIR", isBalance: false })).toBeNull();
+    expect(documentTitle({ kind: "ACOMPTE", deductions: [] })).toBe("Facture d'acompte");
+    expect(documentTitle({ kind: "FACTURE", deductions: [{}] })).toBe("Facture de solde");
+    expect(documentTitle({ kind: "FACTURE", deductions: [] })).toBe("Facture");
+    expect(documentTitle({ kind: "AVOIR", deductions: [] })).toBe("Avoir");
+  });
+  it("acomptes d'un devis : état en mots simples, sans rouge", () => {
+    expect(depositStateLabel("PAYEE")).toEqual({ text: "Payé", tone: "ok" });
+    expect(depositStateLabel("A_PAYER")).toEqual({ text: "À payer", tone: "pending" });
+    expect(depositStateLabel("EN_RETARD")).toEqual({ text: "En retard", tone: "pending" });
+    expect(depositStateLabel("BROUILLON")).toEqual({ text: "Brouillon", tone: "neutral" });
+    expect(depositStateLabel("ANNULEE_PAR_AVOIR")).toEqual({ text: "Annulé par un avoir", tone: "neutral" });
+    expect(ISSUE_BLOCKER_TEXT.ACOMPTES_SUPERIEURS.text).toMatch(/acomptes déjà facturés dépassent/);
+    expect(ISSUE_BLOCKER_TEXT.ACOMPTE_TROP_GRAND.text).toMatch(/reste à demander/);
   });
 });

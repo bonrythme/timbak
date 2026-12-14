@@ -1,4 +1,4 @@
-import type { InvoiceKind, InvoiceListItemDto, IssueBlocker, IssueReminder, PaymentMethod } from "@timbak/shared";
+import type { InvoiceKind, InvoiceListItemDto, IssueBlocker, IssueReminder, PaymentMethod, QuoteDetailDto } from "@timbak/shared";
 import type { Tone } from "../catalog/stock-label.js";
 
 /** « 2026-12-02 » → « 02/12 » (liste et état d'une facture). */
@@ -9,6 +9,38 @@ export function frDayMonth(isoDay: string): string {
 /** Un avoir se lit en négatif dans les listes (il réduit ce que le client doit). */
 export function shownTotal(i: { kind: InvoiceKind; totalTtcCents: number }): number {
   return i.kind === "AVOIR" ? -i.totalTtcCents : i.totalTtcCents;
+}
+
+/** « Acompte » ou « Solde » devant le numéro, dans la liste des factures (T2.3 étape 2). */
+export function kindPrefix(i: { kind: InvoiceKind; isBalance: boolean }): "Acompte" | "Solde" | null {
+  if (i.kind === "ACOMPTE") return "Acompte";
+  return i.kind === "FACTURE" && i.isBalance ? "Solde" : null;
+}
+
+/** Nom de la pièce, comme sur son PDF. */
+export function documentTitle(i: { kind: InvoiceKind; deductions: readonly unknown[] }): string {
+  if (i.kind === "AVOIR") return "Avoir";
+  if (i.kind === "ACOMPTE") return "Facture d'acompte";
+  return i.deductions.length > 0 ? "Facture de solde" : "Facture";
+}
+
+/** État d'un acompte dans la fiche du devis. */
+export function depositStateLabel(state: QuoteDetailDto["deposits"][number]["state"]): { text: string; tone: Tone } {
+  switch (state) {
+    case "BROUILLON":
+      return { text: "Brouillon", tone: "neutral" };
+    case "PAYEE":
+      return { text: "Payé", tone: "ok" };
+    case "EN_RETARD":
+      return { text: "En retard", tone: "pending" };
+    case "ANNULEE_PAR_AVOIR":
+      return { text: "Annulé par un avoir", tone: "neutral" };
+    case "A_REMBOURSER":
+      return { text: "Trop payé : à rembourser", tone: "pending" };
+    case "A_PAYER":
+    default:
+      return { text: "À payer", tone: "pending" };
+  }
 }
 
 /**

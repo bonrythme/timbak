@@ -6,7 +6,7 @@ import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { frDate, frDateParis, frTimeParis } from "../quotes/quote-label.js";
 import { InvoiceBody } from "./FactureApercu.js";
-import { invoiceLabel, PAYMENT_METHOD_LABELS } from "./invoice-label.js";
+import { documentTitle, invoiceLabel, PAYMENT_METHOD_LABELS } from "./invoice-label.js";
 
 /**
  * Facture ou avoir émis (T2.3) : ne se modifie plus. Envoyer au client (principal), télécharger, noter un paiement,
@@ -30,10 +30,10 @@ export function FactureEmise(props: {
   const [confirm, setConfirm] = useState<{ kind: "correct" } | { kind: "cancel-payment"; paymentId: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const isInvoice = i.kind === "FACTURE";
+  const isInvoice = i.kind !== "AVOIR";
   const label = invoiceLabel({ kind: i.kind, status: i.status, state: i.state, dueOn: i.dueOn, paidOn: i.payments.filter((p) => !p.cancelled).at(-1)?.paidOn ?? null, creditedInvoiceNumber: i.creditedInvoice?.number ?? null, cancelledBy: i.creditNotes.at(-1)?.number ?? null });
   const creditable = isInvoice && i.lines.some((l) => (l.creditableQtyMilli ?? 0) > 0);
-  const word = isInvoice ? "Facture" : "Avoir";
+  const word = documentTitle(i);
 
   async function download() {
     setError(null);

@@ -27,6 +27,7 @@ import { ReglagesDevis } from "./screens/quotes/ReglagesDevis.js";
 import { ClientAPaye } from "./screens/invoices/ClientAPaye.js";
 import { EnvoyerFacture } from "./screens/invoices/EnvoyerFacture.js";
 import { FaireAvoir } from "./screens/invoices/FaireAvoir.js";
+import { FactureAcompte } from "./screens/invoices/FactureAcompte.js";
 import { FactureApercu } from "./screens/invoices/FactureApercu.js";
 import { FactureBrouillon } from "./screens/invoices/FactureBrouillon.js";
 import { FactureEmise } from "./screens/invoices/FactureEmise.js";
@@ -58,6 +59,7 @@ type View =
   | { name: "reglages-devis" }
   | { name: "factures" }
   | { name: "facture-brouillon"; invoice: InvoiceDetailDto }
+  | { name: "facture-acompte"; invoice: InvoiceDetailDto }
   | { name: "facture-apercu"; id: string }
   | { name: "facture-emise"; invoice: InvoiceDetailDto }
   | { name: "facture-avoir"; invoice: InvoiceDetailDto }
@@ -75,6 +77,8 @@ export interface AppProps {
 const acceptKey = (quoteId: string) => `devis-accord-${quoteId}`;
 /** Actions sur une facture en délai d'annulation (rien n'est envoyé au serveur avant la fin des 5 s). */
 type InvoiceStep = "emission" | "avoir" | "correction" | "paiement";
+/** Brouillon : une facture d'acompte s'ouvre sur son choix de montant, les autres sur leurs lignes. */
+const draftView = (invoice: InvoiceDetailDto): View => (invoice.kind === "ACOMPTE" ? { name: "facture-acompte", invoice } : { name: "facture-brouillon", invoice });
 const invoiceKey = (step: InvoiceStep, invoiceId: string) => `facture-${step}-${invoiceId}`;
 const INVOICE_PENDING_TEXT: Record<InvoiceStep, string> = {
   emission: "Émission en cours…",
@@ -205,7 +209,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     scheduleInvoiceStep("correction", invoice, "Correction programmée", async () => {
       const copy = await api.correctInvoice(invoice.id);
       flash("Avoir émis. Copie prête à corriger.", "ok");
-      setView((v) => (v.name === "facture-emise" && v.invoice.id === invoice.id ? { name: "facture-brouillon", invoice: copy } : v));
+      setView((v) => (v.name === "facture-emise" && v.invoice.id === invoice.id ? draftView(copy) : v));
     });
   }
 
@@ -254,7 +258,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
   async function openInvoice(id: string) {
     try {
       const invoice = await api.invoice(id);
-      setView(invoice.status === "BROUILLON" ? { name: "facture-brouillon", invoice } : { name: "facture-emise", invoice });
+      setView(invoice.status === "BROUILLON" ? draftView(invoice) : { name: "facture-emise", invoice });
     } catch (e) {
       flash(errorMessage(e, "facture"), "info");
     }
@@ -533,6 +537,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
             setView({ name: "devis-brouillon", quote });
           }}
           onInvoice={async (quote) => setView({ name: "facture-brouillon", invoice: await api.invoiceFromQuote(quote.id) })}
+          onDeposit={async (quote) => setView({ name: "facture-acompte", invoice: await api.depositFromQuote(quote.id) })}
           onOpenInvoice={(id) => void openInvoice(id)}
           onBack={() => setView({ name: "devis" })}
         />
@@ -566,6 +571,20 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           }}
         />
       );
+    case "facture-acompte":
+      return (
+        <FactureAcompte
+          key={view.invoice.id}
+          api={api}
+          invoice={view.invoice}
+          onPreview={(id) => setView({ name: "facture-apercu", id })}
+          onBack={() => setView({ name: "factures" })}
+          onDiscarded={() => {
+            flash("Brouillon supprimé.", "info");
+            setView({ name: "factures" });
+          }}
+        />
+      );
     case "facture-apercu":
       return (
         <FactureApercu
@@ -574,7 +593,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           id={view.id}
           pending={isPending(invoiceKey("emission", view.id))}
           onIssue={scheduleIssue}
-          onEdit={(invoice) => setView({ name: "facture-brouillon", invoice })}
+          onEdit={(invoice) => setView(draftView(invoice))}
           onSettings={() => setView({ name: "reglages-factures", back: { name: "facture-apercu", id: view.id } })}
           onTaxes={() => api.me().then((me) => setView({ name: "parcours", me, only: "TAXES", then: { name: "facture-apercu", id: view.id } }), () => undefined)}
           onIdentity={() => api.me().then((me) => setView({ name: "parcours", me, only: "IDENTITY", then: { name: "facture-apercu", id: view.id } }), () => undefined)}
