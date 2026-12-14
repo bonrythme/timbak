@@ -6,7 +6,7 @@
 
 * **Phase en cours :** Phase 2 — Cycle Commercial, Stock & Facturation (Cœur Financier)
 
-* **Prochaine tranche à lancer :** T2.5 (relances d'impayés), conception + plan à faire valider. T2.4 terminée : étapes 1, 2, 3a, 3b et 3c livrées (ADR-030 à ADR-034). Les brouillons hors-ligne des devis passent en T3.2. À placer plus tard : écran « Ma façon de travailler » dans les réglages ; écran de remboursement d'un client (l'API existe) ; tranche « clients à l'étranger » (règles de TVA export/UE et leur déclaration) avant septembre 2027. Tranche « Classeur & Fiche client » (demandée par Nicolas le 14/12, à réaliser juste après T3.3, une fois tous les types de documents et l'export ZIP en place ; lecture seule + archivage client) : (1) fiche client regroupée, un seul écran avec tous les devis, factures, dossiers administratifs et missions du client, en y intégrant l'écran d'archivage client déjà reporté ; (2) recherche globale depuis l'accueil (nom de client, numéro ou montant) ; (3) export ZIP mensuel ou annuel des pièces, prêt à enregistrer ou à transmettre au comptable (`Ventes/`, `Achats/`, `Dossiers/`, livre des recettes), en réutilisant le module ZIP de T3.3.
+* **Prochaine tranche à lancer :** T2.6 (analyse d'activité), conception + plan à faire valider. T2.5 terminée (ADR-035). T2.4 terminée : étapes 1, 2, 3a, 3b et 3c livrées (ADR-030 à ADR-034). Les brouillons hors-ligne des devis passent en T3.2. À placer plus tard : écran « Ma façon de travailler » dans les réglages ; écran de remboursement d'un client (l'API existe) ; tranche « clients à l'étranger » (règles de TVA export/UE et leur déclaration) avant septembre 2027. Tranche « Classeur & Fiche client » (demandée par Nicolas le 14/12, à réaliser juste après T3.3, une fois tous les types de documents et l'export ZIP en place ; lecture seule + archivage client) : (1) fiche client regroupée, un seul écran avec tous les devis, factures, dossiers administratifs et missions du client, en y intégrant l'écran d'archivage client déjà reporté ; (2) recherche globale depuis l'accueil (nom de client, numéro ou montant) ; (3) export ZIP mensuel ou annuel des pièces, prêt à enregistrer ou à transmettre au comptable (`Ventes/`, `Achats/`, `Dossiers/`, livre des recettes), en réutilisant le module ZIP de T3.3.
 
 * **Bloqueurs :** Aucun. Avant la mise en ligne : Nicolas crée son compte sur portail-api.insee.fr et place la clé dans `SIRENE_API_KEY` (`.env`, jamais lu par Claude) ; il coupe l'entraînement chez Mistral et Gladia et crée le compte Gladia en région Europe (`docs/ops-fournisseurs-ia.md`).
 
@@ -67,7 +67,7 @@
 
   * Module unique SuperPDP (émission/réception Factur-X), pointage bancaire 1 clic (V1), calcul du disponible net, livre des recettes et projection des seuils TVA (micro-entreprise).
 
-* \[ \] **T2.5 — Relances d'impayés (J+3, J+10, J+20)**
+* \[x\] **T2.5 — Relances d'impayés (J+3, J+10, J+20)** — livrée (ADR-035, migration 0021) : préparation chaque heure dès 08:00 locale, modèles fixes à ton gradué, [Ajuster], garde à l'envoi, arrêt/reprise par facture, carte « attend l'email du client »
 
   * Détection BullMQ des factures échues, création de brouillons dans `pending_actions` (1 clic par envoi en V1), envoi via module unique Brevo.
 
