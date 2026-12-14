@@ -220,3 +220,20 @@ export async function sentQuoteEmails(): Promise<{ to: string; subject: string; 
     .map((l) => JSON.parse(l) as { kind?: string; to: string; subject: string; attachments?: { name: string; sha256: string }[] })
     .filter((m) => m.kind === "email" && m.attachments);
 }
+
+/**
+ * Relevé PDF d'une page, valide (le serveur compte ses pages avant lecture), portant la réponse simulée du lecteur de
+ * documents dans un commentaire (marqueur du faux lecteur de l'assistant simulé).
+ */
+export function fakeStatementPdf(name: string, annotation: object): { name: string; mimeType: string; buffer: Buffer } {
+  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>"];
+  let out = `%PDF-1.4\n%TIMBAK-FAKE-ANNOTATION:${JSON.stringify(annotation)}\n`;
+  const offsets: number[] = [];
+  objs.forEach((o, i) => {
+    offsets.push(Buffer.byteLength(out));
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  const xref = Buffer.byteLength(out);
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return { name, mimeType: "application/pdf", buffer: Buffer.from(out, "utf8") };
+}

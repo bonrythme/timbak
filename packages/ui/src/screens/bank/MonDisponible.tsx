@@ -77,9 +77,11 @@ export function MonDisponible(props: {
               </li>
             ))}
           </ul>
-          <p className="text-base text-text-muted">
-            Cotisations et TVA comptées jusqu'au <span className="amount">{formatIsoDate(a.available.asOf)}</span>, date de votre relevé.
-          </p>
+          {(a.urssaf || a.vat) && (
+            <p className="text-base text-text-muted">
+              {a.urssaf && a.vat ? "Cotisations et TVA comptées" : a.vat ? "TVA comptée" : "Cotisations comptées"} jusqu'au <span className="amount">{formatIsoDate(a.available.asOf)}</span>, date de votre relevé.
+            </p>
+          )}
         </Card>
       )}
       {a?.available?.stale && (
