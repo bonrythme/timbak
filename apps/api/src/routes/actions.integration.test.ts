@@ -103,6 +103,29 @@ describe("routes des actions à valider", () => {
     expect((await req(t, "POST", `/actions/${id}/approve`, a.token, { payloadSha256: sha })).json()).toEqual({ error: "DEJA_TRAITEE" });
   });
 
+  it("relance d'impayé : [Ajuster] permis sur l'objet et le texte, le reste est figé", async () => {
+    const t = testServer(app.db);
+    const a = await newAdmin(t);
+    const reminder = {
+      invoiceId: crypto.randomUUID(),
+      invoiceNumber: "F-2027-0012",
+      step: 1,
+      pdfSha256: "c".repeat(64),
+      balanceCents: 48000,
+      dueOn: "2027-01-15",
+      to: "garage@exemple.invalid",
+      subject: "Relance — Facture F-2027-0012 — Menuiserie",
+      text: "Bonjour,\nPetit rappel.",
+    };
+    const { id } = await withOrgContext(app.db, { orgId: a.orgId, role: "SYSTEM" }, (tx) => createPendingAction(tx, { orgId: a.orgId, kind: "INVOICE_REMINDER", payload: reminder, source: "relance" }));
+    const res = await req(t, "PUT", `/actions/${id}`, a.token, { subject: "Rappel", text: "Bonjour Paul," });
+    expect(res.statusCode).toBe(200);
+    const dto = pendingActionDtoSchema.parse(res.json());
+    expect(dto).toMatchObject({ kind: "INVOICE_REMINDER", payload: { ...reminder, subject: "Rappel", text: "Bonjour Paul," } });
+    // Aucun champ en plus (montant, destinataire) n'est accepté par la route.
+    expect((await req(t, "PUT", `/actions/${id}`, a.token, { subject: "x", text: "y", to: "autre@exemple.invalid" })).statusCode).toBe(400);
+  });
+
   it("valider l'ancien texte après un ajustement → 409 CONTENU_MODIFIE", async () => {
     const t = testServer(app.db);
     const a = await newAdmin(t);

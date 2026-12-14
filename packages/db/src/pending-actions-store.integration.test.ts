@@ -184,6 +184,44 @@ describe("valider, annuler, ignorer, ajuster", () => {
   });
 });
 
+describe("ajuster une relance d'impayé (T2.5, exception à ADR-027)", () => {
+  const reminder = {
+    invoiceId: randomUUID(),
+    invoiceNumber: "F-2027-0012",
+    step: 2,
+    pdfSha256: "c".repeat(64),
+    balanceCents: 48000,
+    dueOn: "2027-01-15",
+    to: "garage@exemple.invalid",
+    toName: "Garage Rivière",
+    subject: "Relance — Facture F-2027-0012 — Plomberie",
+    text: "Bonjour,\nSauf erreur…",
+  };
+  const make = (kind: "INVOICE_REMINDER" | "INVOICE_EMAIL", payload: object) =>
+    withOrgContext(app.db, asSystem(A), (tx) => createPendingAction(tx, { orgId: A.orgId, kind, payload, source: "relance" }));
+
+  it("objet et texte changent, nouvelle empreinte ; destinataire, montant, facture et étape gardés", async () => {
+    const { id } = await make("INVOICE_REMINDER", reminder);
+    const res = await withOrgContext(app.db, asAdmin(A), (tx) => adjustPendingAction(tx, { id, userId: A.adminId, subject: "Facture en attente", text: "Bonjour Paul," }));
+    expect(res.ok).toBe(true);
+    const row = await statusOf(id);
+    expect(row.payload).toEqual({ ...reminder, subject: "Facture en attente", text: "Bonjour Paul," });
+    expect(row.payloadSha256).toBe(payloadSha256("INVOICE_REMINDER", row.payload));
+    expect(await events(id)).toEqual(["CREATED", "ADJUSTED"]);
+  });
+
+  it("ajuster l'envoi d'une facture reste refusé", async () => {
+    const { invoiceId, invoiceNumber, pdfSha256, to, subject, text } = reminder;
+    const { id } = await make("INVOICE_EMAIL", { invoiceId, invoiceNumber, pdfSha256, totalTtcCents: 48000, to, subject, text });
+    expect(await withOrgContext(app.db, asAdmin(A), (tx) => adjustPendingAction(tx, { id, userId: A.adminId, subject: "x", text: "y" }))).toEqual({ ok: false, reason: "DEJA_TRAITEE" });
+  });
+
+  it("contenu de relance invalide refusé à la création (étape hors 1..3, montant négatif)", async () => {
+    await expect(make("INVOICE_REMINDER", { ...reminder, step: 4 })).rejects.toThrow(/contenu invalide/);
+    await expect(make("INVOICE_REMINDER", { ...reminder, balanceCents: -1 })).rejects.toThrow(/contenu invalide/);
+  });
+});
+
 describe("filet de sécurité (toutes entreprises)", () => {
   it("EXECUTING depuis plus de 10 min → FAILED/INCERTAIN ; APPROVED sans réveil depuis plus d'1 min → renvoyée", async () => {
     const stuck = await create();

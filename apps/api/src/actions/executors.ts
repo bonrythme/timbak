@@ -68,6 +68,8 @@ const executors: Record<ActionKind, Executor> = {
       attachments: [{ name: invoiceAttachmentName(p.invoiceNumber), content: doc.pdf }],
     });
   },
+  /** Relance d'impayé (T2.5) : rien ne part tant que la garde à l'envoi n'est pas branchée (tâche 6). */
+  INVOICE_REMINDER: async () => ({ ok: false, outcome: "ERREUR" }),
 };
 
 export async function executeAction(kind: ActionKind | (string & {}), payload: unknown, deps: ExecutorDeps, context: ExecutionContext): Promise<SendResult> {
