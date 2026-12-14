@@ -12,3 +12,4 @@ export * from "./catalog.js";
 export * from "./quotes.js";
 export * from "./invoices.js";
 export * from "./micro.js";
+export * from "./bank.js";
