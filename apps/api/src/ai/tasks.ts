@@ -54,3 +54,6 @@ export const QUOTE_DICTATION: AiTask = Object.freeze({
   finalZod: dictationResultSchema,
   maxTokens: 4000,
 });
+
+/** Lecture d'un relevé bancaire PDF (T2.4 étape 2, ADR-031) : facultative (CSV et OFX restent possibles sans l'assistant). */
+export const BANK_STATEMENT_IMPORT = Object.freeze({ name: "releve_import", essential: false });

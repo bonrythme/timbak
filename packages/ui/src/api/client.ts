@@ -1,5 +1,13 @@
 import type {
   AcceptResultDto,
+  AvailableResponseDto,
+  BankAccountsDto,
+  BankImportsDto,
+  CsvMapping,
+  ImportCommitRequest,
+  ImportPreviewDto,
+  MatchChoiceDto,
+  ToMatchListDto,
   DeclarationDtoOut,
   LedgerDtoOut,
   ReceiptInputDto,
@@ -226,6 +234,20 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     microDeclaration: (periodStart?: string) => call<DeclarationDtoOut>("GET", `/micro/declaration${periodStart ? `?period=${periodStart}` : ""}`),
     declare: (periodStart: string) => call<DeclarationDtoOut>("POST", "/micro/declarations", { periodStart }),
     microThresholds: (year?: number) => call<ThresholdsDtoOut>("GET", `/micro/thresholds${year ? `?year=${year}` : ""}`),
+    // Ma banque (T2.4 étape 2) : le fichier est envoyé en base64 pour l'aperçu, rien n'est gardé avant « Importer ».
+    bankAccounts: () => call<BankAccountsDto>("GET", "/bank/accounts"),
+    createBankAccount: (name: string) => call<{ id: string }>("POST", "/bank/accounts", { name, last4: null }),
+    bankPreview: (accountId: string, fileBase64: string, mapping?: CsvMapping | null) =>
+      call<ImportPreviewDto>("POST", "/bank/imports/preview", { accountId, fileBase64, ...(mapping !== undefined ? { mapping } : {}) }),
+    bankImport: (req: ImportCommitRequest) => call<{ importId: string; added: number; skipped: number }>("POST", "/bank/imports", req),
+    bankImports: () => call<BankImportsDto>("GET", "/bank/imports"),
+    withdrawBankImport: (id: string) => call<void>("POST", `/bank/imports/${id}/withdraw`, {}),
+    bankToMatch: () => call<ToMatchListDto>("GET", "/bank/to-match"),
+    matchBankLine: (lineId: string, choice: MatchChoiceDto) => call<{ matchId: string }>("POST", `/bank/lines/${lineId}/match`, choice),
+    unmatchBank: (matchId: string) => call<void>("POST", `/bank/matches/${matchId}/cancel`, {}),
+    urssafPaid: (declarationId: string) => call<{ matchId: string }>("POST", "/bank/urssaf-paid", { declarationId }),
+    vatPaid: (paidUntil: string) => call<{ matchId: string }>("POST", "/bank/vat-paid", { paidUntil }),
+    bankAvailable: () => call<AvailableResponseDto>("GET", "/bank/available"),
     invoiceEmailDraft: (id: string) => call<InvoiceEmailDraft>("GET", `/invoices/${id}/email-draft`),
     prepareInvoiceEmail: (id: string, req: QuoteEmailRequest) => call<QuoteEmailResponse>("POST", `/invoices/${id}/email`, req),
 
@@ -299,6 +321,7 @@ const INVOICE_MESSAGES: Record<string, string> = {
   PAIEMENT_INTROUVABLE: "Ce paiement est introuvable.",
   PAIEMENT_DEJA_ANNULE: "Ce paiement est déjà annulé.",
   REMBOURSEMENT_A_ANNULER: "Ce paiement a été remboursé au client : annulez d'abord le remboursement dans « Mes recettes ».",
+  POINTE_SUR_RELEVE: "Ce paiement est pointé sur votre relevé : annulez d'abord son pointage dans « Ma banque ».",
   STOCK_HORS_BORNES: "Quantité trop grande pour votre stock : rien n'a été émis.",
   CLIENT_INCOMPLET: "Complétez d'abord la fiche du client (adresse, particulier ou professionnel).",
   TVA_NUMERO_MANQUANT: "Ajoutez d'abord votre numéro de TVA dans les réglages des factures.",
@@ -322,9 +345,42 @@ const MICRO_MESSAGES: Record<string, string> = {
   PAS_MICRO: "Cet écran est réservé aux micro-entreprises.",
 };
 
+/** Ma banque (T2.4 étape 2) : un message par refus, sans mot technique. */
+const BANK_MESSAGES: Record<string, string> = {
+  TROP_DE_LIGNES: "Ce fichier contient plus de 5000 opérations : exportez une période plus courte, par exemple un mois.",
+  TROP_LONG: "Relevé trop long : 10 pages et 5 Mo au plus. Importez un mois à la fois, ou le fichier CSV de votre banque.",
+  PAS_UN_PDF: "Ce fichier n'a pas pu être ouvert. Choisissez le fichier de votre banque (CSV, OFX ou PDF).",
+  PAS_UN_RELEVE: "Ce fichier ne ressemble pas à un relevé de compte.",
+  PLUSIEURS_COMPTES: "Ce fichier contient plusieurs comptes : exportez-en un seul à la fois.",
+  ILLISIBLE: "Ce relevé n'a pas pu être lu. Essayez le fichier CSV de votre banque.",
+  INDISPONIBLE: "La lecture des relevés PDF n'est pas disponible pour l'instant. Importez le fichier CSV de votre banque.",
+  BUDGET: "La lecture des relevés PDF est en pause jusqu'au mois prochain. Le fichier CSV de votre banque reste possible.",
+  PLAFOND: "La lecture des relevés PDF est en pause jusqu'au mois prochain. Le fichier CSV de votre banque reste possible.",
+  RIEN_A_IMPORTER: "Rien de nouveau dans ce fichier : tout est déjà importé.",
+  RELEVE_PAS_JUSTE: "Le relevé ne tombe pas juste : vérifiez les lignes avant d'importer.",
+  HORS_PERIODE: "Une opération est en dehors de la période du relevé, ou dans le futur.",
+  AUCUNE_LIGNE: "Aucune opération lue dans ce fichier.",
+  DATE_FUTURE: "La date ne peut pas être dans le futur.",
+  LIGNES_POINTEES: "Une opération de ce relevé est déjà pointée : annulez d'abord son pointage.",
+  DEJA_RETIRE: "Ce relevé est déjà retiré.",
+  DEJA_POINTEE: "Cette opération est déjà pointée.",
+  MAUVAIS_SENS: "Ce choix ne correspond pas au sens de l'opération (entrée ou sortie).",
+  FACTURE_INTROUVABLE: "Cette facture n'est plus à payer.",
+  MONTANT_INVALIDE: "Montant trop grand : il dépasse le reste à payer ou l'opération.",
+  PAIEMENT_INTROUVABLE: "Ce paiement n'existe plus.",
+  PAIEMENT_DEJA_POINTE: "Ce paiement est déjà relié à une autre opération.",
+  MONTANT_DIFFERENT: "Le paiement noté n'a pas le même montant que l'opération.",
+  DECLARATION_INTROUVABLE: "Cette période n'est pas notée comme déclarée.",
+  DECLARATION_DEJA_PAYEE: "Cette période est déjà notée payée.",
+  RECETTE_REFUSEE: "Cette recette ne peut pas être ajoutée sans facture.",
+  DEJA_ANNULE: "Ce pointage est déjà annulé.",
+  REMBOURSEMENT_A_ANNULER: "Ce paiement a été remboursé au client : annulez d'abord le remboursement dans « Mes recettes ».",
+};
+
 /** Message simple pour le dirigeant ou le salarié, sans jargon. */
-export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" | "chiffres" = "general"): string {
+export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" | "chiffres" | "banque" = "general"): string {
   if (!(error instanceof ApiError)) return "Une erreur est survenue. Réessayez.";
+  if (context === "banque" && BANK_MESSAGES[error.code]) return BANK_MESSAGES[error.code]!;
   if (context === "facture" && INVOICE_MESSAGES[error.code]) return INVOICE_MESSAGES[error.code]!;
   if (context === "chiffres" && MICRO_MESSAGES[error.code]) return MICRO_MESSAGES[error.code]!;
   if (error.status === 0) return "Impossible de joindre Timbak. Vérifiez votre connexion internet.";

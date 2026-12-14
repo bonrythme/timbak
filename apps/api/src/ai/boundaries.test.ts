@@ -83,3 +83,19 @@ describe("Mes chiffres hors de portée de l'assistant (T2.4, niveau 3)", () => {
     }
   });
 });
+
+/** Ma banque (T2.4 étape 2, ADR-031) : aucun outil de l'assistant ne lit ni n'écrit la banque ; pointer reste un clic. */
+describe("banque hors de portée de l'assistant", () => {
+  const BANK = /matchLine|commitImport|withdrawImport|unmatch\(|markUrssafPaid|markVatPaidUntil|getAvailable|getToMatchView|listToMatch|bankMatches|bank_matches|bankLines|bank_lines|bankImports|bank_imports|\/bank\//;
+  it("aucun fichier de l'assistant ne connaît la banque", () => {
+    const files = all.filter((x) => x.path.startsWith("apps/api/src/ai/") || x.path.startsWith("packages/shared/src/ai/"));
+    expect(files.length).toBeGreaterThan(3);
+    for (const f of files) expect({ file: f.path, bad: BANK.test(f.text) }).toEqual({ file: f.path, bad: false });
+  });
+  it("seul routes/bank.ts appelle l'import, le pointage et le disponible", () => {
+    for (const fn of ["commitImport", "withdrawImport", "matchLine", "unmatch", "markUrssafPaid", "markVatPaidUntil", "getAvailable"]) {
+      const callers = all.filter((f) => f.path.startsWith("apps/api/") && new RegExp(`\\b${fn}\\(`).test(f.text)).map((f) => f.path);
+      expect({ fn, callers }).toEqual({ fn, callers: ["apps/api/src/routes/bank.ts"] });
+    }
+  });
+});

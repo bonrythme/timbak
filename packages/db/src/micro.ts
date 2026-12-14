@@ -17,6 +17,8 @@ import {
   type PaymentMethod,
   type TaxThreshold,
   type ThresholdGauge,
+  type VatDocument,
+  type VatPayment,
 } from "@timbak/shared";
 import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { quoteDepositBasis } from "./invoice-deposits.js";
@@ -166,19 +168,47 @@ async function loadLedger(tx: Tx): Promise<LoadedLedger> {
   all.sort((a, b) => (a.m.date === b.m.date ? a.createdAt.getTime() - b.createdAt.getTime() : a.m.date < b.m.date ? -1 : 1));
 
   const invoiceIds = [...new Set(all.map((p) => p.m.invoiceId).filter((x): x is string => x !== null))];
-  const invMap = new Map<string, LedgerInvoice>();
+  const invMap = await ledgerInvoices(tx, invoiceIds);
+
+  // `buildLedger` garde l'ordre d'arrivée à date égale : on lui passe la liste déjà triée.
+  const lines = buildLedger(
+    all.map((p) => p.m),
+    invMap,
+  );
+  const extra = new Map(all.map((p) => [p.m.id, p]));
+  return {
+    rows: lines.map((l) => {
+      const p = extra.get(l.id)!;
+      return { ...l, invoiceNumber: l.invoiceId ? (invMap.get(l.invoiceId)?.number ?? null) : null, cancelsId: p.cancelsId, cancellable: p.cancellable };
+    }),
+  };
+}
+
+/** Factures émises vues par le livre : totaux et poids HT par nature (acompte : lignes du devis figé). */
+async function ledgerInvoices(tx: Tx, invoiceIds: readonly string[]): Promise<Map<string, LedgerInvoice & { kind: string; issuedOn: string | null; vatCents: number }>> {
+  const invMap = new Map<string, LedgerInvoice & { kind: string; issuedOn: string | null; vatCents: number }>();
   if (invoiceIds.length > 0) {
     const invs = await tx
-      .select({ id: invoices.id, kind: invoices.kind, quoteId: invoices.quoteId, number: invoices.number, chargesVat: invoices.chargesVat, ht: invoices.totalHtCents, ttc: invoices.totalTtcCents })
+      .select({ id: invoices.id, kind: invoices.kind, quoteId: invoices.quoteId, number: invoices.number, chargesVat: invoices.chargesVat, ht: invoices.totalHtCents, vat: invoices.totalVatCents, ttc: invoices.totalTtcCents, issuedOn: invoices.issuedOn })
       .from(invoices)
-      .where(inArray(invoices.id, invoiceIds));
+      .where(inArray(invoices.id, [...invoiceIds]));
     const weights = await tx
       .select({ invoiceId: invoiceLines.invoiceId, nature: invoiceLines.nature, w: sql<string>`coalesce(sum(${invoiceLines.lineTotalCents}), 0)::text` })
       .from(invoiceLines)
-      .where(inArray(invoiceLines.invoiceId, invoiceIds))
+      .where(inArray(invoiceLines.invoiceId, [...invoiceIds]))
       .groupBy(invoiceLines.invoiceId, invoiceLines.nature);
     for (const i of invs)
-      invMap.set(i.id, { id: i.id, number: i.number ?? "", chargesVat: i.chargesVat ?? false, totalHtCents: i.ht ?? 0, totalTtcCents: i.ttc ?? 0, natureWeights: { BIEN: 0, SERVICE: 0 } });
+      invMap.set(i.id, {
+        id: i.id,
+        kind: i.kind,
+        issuedOn: i.issuedOn,
+        number: i.number ?? "",
+        chargesVat: i.chargesVat ?? false,
+        totalHtCents: i.ht ?? 0,
+        vatCents: i.vat ?? 0,
+        totalTtcCents: i.ttc ?? 0,
+        natureWeights: { BIEN: 0, SERVICE: 0 },
+      });
     for (const w of weights) {
       const inv = invMap.get(w.invoiceId);
       if (inv) inv.natureWeights[w.nature as LineNature] += Number(w.w);
@@ -193,19 +223,7 @@ async function loadLedger(tx: Tx): Promise<LoadedLedger> {
       invMap.get(i.id)!.natureWeights = w;
     }
   }
-
-  // `buildLedger` garde l'ordre d'arrivée à date égale : on lui passe la liste déjà triée.
-  const lines = buildLedger(
-    all.map((p) => p.m),
-    invMap,
-  );
-  const extra = new Map(all.map((p) => [p.m.id, p]));
-  return {
-    rows: lines.map((l) => {
-      const p = extra.get(l.id)!;
-      return { ...l, invoiceNumber: l.invoiceId ? (invMap.get(l.invoiceId)?.number ?? null) : null, cancelsId: p.cancelsId, cancellable: p.cancellable };
-    }),
-  };
+  return invMap;
 }
 
 const sumOf = (key: string, rows: readonly LedgerRow[]): LedgerTotal => ({
@@ -479,4 +497,64 @@ export async function getThresholds(tx: Tx, today: string): Promise<ThresholdsDt
     for (const g of last) if (g.level === "DEPASSE_BASE" || g.level === "DEPASSE_MAJORE") lastYearExceeded.push({ family: g.family, scope: g.scope, level: g.level });
   }
   return { year, chargesVat: ctx.chargesVat, gauges: thresholdGauges(rows, used, ctx.settings, ctx.chargesVat, today), thresholds: used, lastYearExceeded };
+}
+
+// ---------------------------------------------------------------- Ma banque : ce qui reste dû à une date (T2.4 étape 2)
+
+export interface DuePeriod {
+  start: string;
+  end: string;
+  /** Déclaration notée (total figé) ; null : période non déclarée, total recalculé. */
+  declarationId: string | null;
+  declaredCents: number | null;
+  estimatedCents: number;
+  /** Un taux manque : estimation à zéro, l'écran le dit. */
+  rateMissing: boolean;
+}
+
+/**
+ * Cotisations à la date du solde (ADR-031) : déclarations notées (total figé) et périodes commencées au plus tard à
+ * `asOf` sans déclaration, recalculées sur les seuls encaissements jusqu'à `asOf` (un paiement reçu après le relevé
+ * n'est pas encore dans le solde). L'état « payée » se lit dans les pointages, côté banque.
+ */
+export async function microDueAt(tx: Tx, asOf: string): Promise<DuePeriod[] | MicroError> {
+  const ctx = await microContext(tx);
+  if (typeof ctx === "string") return ctx;
+  const rhythm = ctx.settings.declarationPeriod;
+  if (!rhythm) return "REGLAGES_INCOMPLETS";
+  const rows = (await loadLedger(tx)).rows.filter((r) => r.date <= asOf);
+  const rates = await allRates(tx, ctx.settings.territory);
+  const declared = await tx.select().from(urssafDeclarations);
+  const out: DuePeriod[] = declared.map((d) => {
+    const total = (d.figures as DeclarationFigures).totalCents;
+    return { start: d.periodStart, end: d.periodEnd, declarationId: d.id, declaredCents: total, estimatedCents: total, rateMissing: false };
+  });
+  const covered = (per: DeclarationPeriod) => declared.some((d) => d.periodStart <= per.start && d.periodEnd >= per.end);
+  const todo = new Map<string, DeclarationPeriod>();
+  const consider = (per: DeclarationPeriod) => {
+    if (per.start <= asOf && !covered(per) && !todo.has(per.start)) todo.set(per.start, per);
+  };
+  for (const r of rows) consider(declarationPeriod(r.date, rhythm));
+  const from = await microSince(tx, ctx.settings.activityStart);
+  if (from) for (let per = declarationPeriod(from, rhythm); per.start <= asOf; per = declarationPeriod(dayAfter(per.end), rhythm)) consider(per);
+  for (const per of [...todo.values()].sort((a, b) => (a.start < b.start ? -1 : 1))) {
+    const atEnd = await microContextAt(tx, per.end, ctx);
+    const f = declarationFigures(rows, atEnd.settings, rates, per);
+    out.push({ start: per.start, end: per.end, declarationId: null, declaredCents: null, estimatedCents: "error" in f ? 0 : f.totalCents, rateMissing: "error" in f });
+  }
+  return out;
+}
+
+/** Factures émises (avoirs compris) et encaissements signés, pour la TVA à reverser (`vatDue`). */
+export async function vatInputs(tx: Tx): Promise<{ docs: VatDocument[]; payments: VatPayment[] }> {
+  const issued = await tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.status, "EMISE"));
+  const map = await ledgerInvoices(
+    tx,
+    issued.map((i) => i.id),
+  );
+  const docs: VatDocument[] = [...map.values()]
+    .filter((i) => i.issuedOn !== null)
+    .map((i) => ({ id: i.id, kind: i.kind as VatDocument["kind"], issuedOn: i.issuedOn!, totalTtcCents: i.totalTtcCents, vatCents: i.vatCents, natureWeights: i.natureWeights }));
+  const payments: VatPayment[] = (await loadLedger(tx)).rows.flatMap((r) => (r.invoiceId ? [{ invoiceId: r.invoiceId, date: r.date, amountCents: r.amountCents }] : []));
+  return { docs, payments };
 }

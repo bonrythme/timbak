@@ -71,6 +71,8 @@ export const urssafDeclarations = pgTable(
   },
   (t) => [
     unique("urssaf_declarations_period_uq").on(t.organizationId, t.periodStart),
+    // T2.4 étape 2 (migration 0015) : cible des pointages « URSSAF payée », même entreprise.
+    uniqueIndex("urssaf_declarations_org_id_uq").on(t.organizationId, t.id),
     foreignKey({ name: "urssaf_declarations_creator_same_org_fk", columns: [t.organizationId, t.createdBy], foreignColumns: [users.organizationId, users.id] }),
     check("urssaf_declarations_period", sql`${t.periodEnd} >= ${t.periodStart} AND ${t.declaredOn} >= ${t.periodStart}`),
     check("urssaf_declarations_figures", sql`jsonb_typeof(${t.figures}) = 'object'`),

@@ -233,7 +233,7 @@ export const quoteDocuments = pgTable(
   ],
 );
 
-export const auditAction = pgEnum("audit_action", ["QUOTE_SIGNED", "QUOTE_ACCEPTED", "QUOTE_REFUSED", "QUOTE_CANCELLED", "QUOTE_REPLACED", "QUOTE_EMAILED", "INVOICE_ISSUED", "CREDIT_NOTE_ISSUED", "INVOICE_EMAILED", "INVOICE_PAYMENT_RECORDED", "INVOICE_PAYMENT_CANCELLED"]);
+export const auditAction = pgEnum("audit_action", ["QUOTE_SIGNED", "QUOTE_ACCEPTED", "QUOTE_REFUSED", "QUOTE_CANCELLED", "QUOTE_REPLACED", "QUOTE_EMAILED", "INVOICE_ISSUED", "CREDIT_NOTE_ISSUED", "INVOICE_EMAILED", "INVOICE_PAYMENT_RECORDED", "INVOICE_PAYMENT_CANCELLED", "BANK_IMPORTED", "BANK_IMPORT_WITHDRAWN", "BANK_MATCHED", "BANK_UNMATCHED"]);
 
 /** Journal d'audit (CLAUDE.md §4, ADR-016) : ajout seulement, même pour le propriétaire de la base. Servira aussi à T2.3. */
 export const auditLogs = pgTable(
@@ -252,7 +252,7 @@ export const auditLogs = pgTable(
   },
   (t) => [
     foreignKey({ name: "audit_logs_user_same_org_fk", columns: [t.organizationId, t.userId], foreignColumns: [users.organizationId, users.id] }),
-    check("audit_logs_entity", sql`${t.entityType} IN ('QUOTE', 'INVOICE', 'INVOICE_PAYMENT')`),
+    check("audit_logs_entity", sql`${t.entityType} IN ('QUOTE', 'INVOICE', 'INVOICE_PAYMENT', 'BANK_IMPORT', 'BANK_MATCH')`),
     check("audit_logs_sha256", sql`${t.sha256} IS NULL OR ${t.sha256} ~ '^[0-9a-f]{64}$'`),
     check("audit_logs_signed_has_hash", sql`${t.action} <> 'QUOTE_SIGNED' OR (${t.sha256} IS NOT NULL AND ${t.userId} IS NOT NULL)`),
     // Comparaison en texte : les valeurs d'énumération ajoutées par la même migration ne sont pas utilisables autrement.

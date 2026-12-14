@@ -7,6 +7,7 @@ import { catalogRoutes } from "./routes/catalog.js";
 import { buildInvoicePdf } from "./pdf/invoice-pdf.js";
 import { buildQuotePdf } from "./pdf/quote-pdf.js";
 import { invoiceRoutes } from "./routes/invoices.js";
+import { bankRoutes } from "./routes/bank.js";
 import { microRoutes } from "./routes/micro.js";
 import { quoteRoutes } from "./routes/quotes.js";
 import { quoteDictationRoutes } from "./routes/quote-dictation.js";
@@ -87,6 +88,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   quoteRoutes(app, { db: deps.db, now, buildPdf: buildQuotePdf });
   invoiceRoutes(app, { db: deps.db, now, buildPdf: buildInvoicePdf });
   microRoutes(app, { db: deps.db, now });
+  bankRoutes(app, { db: deps.db, now, reader: deps.documentReader ?? null });
   quoteDictationRoutes(app, { db: deps.db, now, llm: deps.llm ?? null, transcriber: deps.transcriber ?? null });
 
   return app;
