@@ -145,7 +145,8 @@ describe("relances hors de portée de l'assistant", () => {
   it("seul le passage horaire prépare les relances", () => {
     const callers = (fn: string) => all.filter((f) => f.path.startsWith("apps/api/") && !f.path.endsWith(".test.ts") && new RegExp(`\\b${fn}\\(`).test(f.text)).map((f) => f.path).sort();
     expect(callers("prepareReminders")).toEqual(["apps/api/src/actions/reminder-job.ts"]);
-    expect(callers("runReminderPass")).toEqual(["apps/api/src/actions/reminder-job.ts"]);
+    // Le script de développement des e2e (interdit en production) lance le même passage, jamais la préparation seule.
+    expect(callers("runReminderPass")).toEqual(["apps/api/scripts/dev-relances.ts", "apps/api/src/actions/reminder-job.ts"]);
     // Arrêt / reprise : la route du dirigeant seulement.
     expect(callers("setRemindersStopped")).toEqual(["apps/api/src/routes/invoices.ts"]);
   });
