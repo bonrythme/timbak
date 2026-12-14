@@ -40,6 +40,7 @@ import type { MicroHome } from "./screens/Accueil.js";
 import { ADeclarer } from "./screens/micro/ADeclarer.js";
 import { AjouterRecette } from "./screens/micro/AjouterRecette.js";
 import { MesRecettes } from "./screens/micro/MesRecettes.js";
+import { Analyse } from "./screens/analytics/Analyse.js";
 import { MesSeuils } from "./screens/micro/MesSeuils.js";
 import type { MicroTab } from "./screens/micro/MicroNav.js";
 import { APointer } from "./screens/bank/APointer.js";
@@ -67,6 +68,7 @@ type View =
   | { name: "recues-reglage" }
   | { name: "declarations"; back: "accueil" | "recues-reglage" }
   | { name: "recettes" }
+  | { name: "analyse" }
   | { name: "recette-ajout" }
   | { name: "declarer"; periodStart: string | null }
   | { name: "seuils" }
@@ -586,6 +588,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           onMissingEmail={(m) => void openClient(m.firstClientId)}
           reports={view.reports ?? null}
           onReports={() => setView({ name: "declarations", back: "accueil" })}
+          onAnalytics={() => setView({ name: "analyse" })}
           onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
         />
       );
@@ -605,6 +608,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           />
         </Screen>
       );
+    case "analyse":
+      return <Analyse api={api} canDownload={canDownload} isMicro={micro !== null} onLedger={() => setView({ name: "recettes" })} onCatalog={() => setView({ name: "catalogue" })} onBack={() => void enter()} />;
     case "recettes":
       return (
         <MesRecettes
