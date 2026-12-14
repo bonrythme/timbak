@@ -895,3 +895,13 @@ async function carryPayments(tx: Tx, fromId: string, toId: string, toNumber: str
     ]);
   }
 }
+
+/** Le PDF tel qu'il a été émis : ses octets sont ceux dont l'empreinte est au journal. */
+export async function getInvoicePdf(tx: Tx, id: string): Promise<{ number: string; kind: InvoiceKind; pdf: Buffer; sha256: string } | null> {
+  const [r] = await tx
+    .select({ number: invoices.number, kind: invoices.kind, pdf: invoiceDocuments.pdf, sha256: invoiceDocuments.sha256 })
+    .from(invoiceDocuments)
+    .innerJoin(invoices, eq(invoices.id, invoiceDocuments.invoiceId))
+    .where(eq(invoiceDocuments.invoiceId, id));
+  return r && r.number ? { number: r.number, kind: r.kind, pdf: r.pdf, sha256: r.sha256 } : null;
+}

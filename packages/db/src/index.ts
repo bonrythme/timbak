@@ -69,6 +69,7 @@ export {
   deleteInvoiceDraft,
   draftFromQuote,
   getInvoice,
+  getInvoicePdf,
   InvoiceStockError,
   issueBlockers,
   issueCreditNote,
