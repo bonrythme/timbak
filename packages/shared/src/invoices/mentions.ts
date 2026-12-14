@@ -1,7 +1,7 @@
 import type { Territory } from "../tax-rates/schemas.js";
 import type { ClientKind } from "./constants.js";
 
-/** Date à partir de laquelle la franchise de TVA cite le CIBS (ordonnance n° 2026-671 ; 293 B toléré jusqu'au 30/06/2028). */
+/** Date à partir de laquelle la franchise de TVA cite le CIBS (ordonnance n° 2026-671 ; Légifrance LEGIARTI000054524584 ; BOFiP BOI-RES-TVA-000253, ACTU-2026-00126 ; 293 B toléré jusqu'au 30/06/2028). */
 export const FRANCHISE_CIBS_FROM = "2027-01-01";
 
 /**
