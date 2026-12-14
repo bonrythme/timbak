@@ -228,6 +228,12 @@ export async function requestSync(tx: Tx, now: Date): Promise<"OK" | "TROP_TOT" 
 
 const systemCtx = (orgId: string): OrgContext => ({ orgId, role: "SYSTEM" });
 
+/** Entreprises à lire (branchées, en vérification ou à inscrire), par la fonction privée : aucune donnée d'entreprise. */
+export async function listOrgsToSync(db: Db): Promise<string[]> {
+  const rows = await db.execute<{ id: string }>(sql`select o as id from einvoice_private.orgs_to_sync() o`);
+  return rows.map((r) => r.id);
+}
+
 /** Fin d'une lecture complète chez la plateforme (sert au déblocage d'un envoi incertain). */
 export async function markSynced(db: Db, orgId: string, now: Date): Promise<void> {
   await withOrgContext(db, systemCtx(orgId), (tx) => tx.update(einvoiceConnections).set({ lastSyncAt: now, updatedAt: now }));

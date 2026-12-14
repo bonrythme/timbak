@@ -6,6 +6,7 @@ import {
   getConnection,
   getSealedToken,
   organizations,
+  requestSync,
   saveConnection,
   setConnectionState,
   startActivation,
@@ -25,6 +26,7 @@ import { authOf, type AuthContext } from "../auth/plugin.js";
 import { createRateLimiter } from "../auth/rate-limit.js";
 import { openToken, sealToken } from "../einvoice/token-crypto.js";
 import { freshTokens, markUnauthorized, openTokens, sealTokens, withOrgSyncLock, type EinvoiceDeps } from "../einvoice/tokens.js";
+import type { EinvoiceQueue } from "../einvoice/bull-einvoice.js";
 import type { EInvoicePlatform, PlatformTokens } from "../providers/einvoice.js";
 import { todayInParis } from "./tax-data.js";
 
@@ -48,6 +50,8 @@ export interface EinvoiceRouteDeps {
   platform: EInvoicePlatform | null;
   tokenKey: Buffer;
   dailyActivations: number;
+  /** File des lectures et des envois ; absente = [Actualiser] indisponible. */
+  queue: EinvoiceQueue | null;
 }
 
 const callbackQuery = z.object({
@@ -172,6 +176,8 @@ export function einvoiceRoutes(app: FastifyInstance, deps: EinvoiceRouteDeps): v
       await platform.revoke(tokens);
       return page(reply, 409, "Ce compte correspond à une autre entreprise", `Rien n'a été gardé. ${AGAIN}`);
     }
+    // Première lecture tout de suite (au mieux : sinon la lecture planifiée passera dans 15 minutes).
+    await deps.queue?.enqueueSync(link.orgId).catch(() => {});
     return state === "NON_INSCRIT"
       ? page(reply, 200, "Presque fini", "Vos factures arrivent encore sur une autre plateforme. Revenez dans Timbak pour choisir de les recevoir ici.")
       : page(reply, 200, "C'est fait", "Vous pouvez revenir dans Timbak : vos factures fournisseurs y arriveront toutes seules.");
@@ -206,6 +212,20 @@ export function einvoiceRoutes(app: FastifyInstance, deps: EinvoiceRouteDeps): v
     });
     if (r === "OK") return reply.code(204).send();
     return reply.code(r === "OCCUPE" ? 409 : r === "NON_AUTORISE" ? 409 : 502).send({ error: r === "NON_AUTORISE" ? "A_RECONNECTER" : r === "OCCUPE" ? "OCCUPE" : "PLATEFORME_INDISPONIBLE" });
+  });
+
+  app.post("/einvoice/refresh", { config: ADMIN_ONLY }, async (request, reply) => {
+    if (!deps.platform || !deps.queue) return reply.code(409).send({ error: "INDISPONIBLE" });
+    const auth = authOf(request);
+    const r = await run(auth, (tx) => requestSync(tx, deps.now()));
+    if (r === "TROP_TOT") return reply.code(429).send({ error: "TROP_TOT" });
+    if (r === "AUCUNE") return reply.code(409).send({ error: "AUCUN_BRANCHEMENT" });
+    try {
+      await deps.queue.enqueueSync(auth.orgId);
+    } catch {
+      return reply.code(503).send({ error: "FILE_INDISPONIBLE" });
+    }
+    return reply.code(202).send({ ok: true });
   });
 
   app.post("/einvoice/disconnect", { config: ADMIN_ONLY }, async (request, reply) => {

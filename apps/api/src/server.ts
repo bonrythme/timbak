@@ -29,6 +29,7 @@ import { taxRateRoutes } from "./routes/tax-rates.js";
 import { teamRoutes } from "./routes/team.js";
 import { einvoiceRoutes, redactUrl } from "./routes/einvoice.js";
 import type { EInvoicePlatform } from "./providers/einvoice.js";
+import type { EinvoiceQueue } from "./einvoice/bull-einvoice.js";
 
 export interface ServerDeps {
   db: Db;
@@ -43,7 +44,7 @@ export interface ServerDeps {
   llm?: Llm | null;
   transcriber?: Transcriber | null;
   /** Factures électroniques (T2.4 étape 3a) : plateforme absente = fonction cachée. */
-  einvoice?: { platform: EInvoicePlatform | null; tokenKey: Buffer; dailyActivations: number };
+  einvoice?: { platform: EInvoicePlatform | null; tokenKey: Buffer; dailyActivations: number; queue?: EinvoiceQueue | null };
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
@@ -102,6 +103,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     platform: deps.einvoice?.platform ?? null,
     tokenKey: deps.einvoice?.tokenKey ?? Buffer.alloc(32, 0x5a),
     dailyActivations: deps.einvoice?.dailyActivations ?? 20,
+    queue: deps.einvoice?.queue ?? null,
   });
   quoteDictationRoutes(app, { db: deps.db, now, llm: deps.llm ?? null, transcriber: deps.transcriber ?? null });
 

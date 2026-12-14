@@ -150,6 +150,7 @@ export {
   getSealedToken,
   ingestEvents,
   ingestReceived,
+  listOrgsToSync,
   listReceived,
   loadStatusRequest,
   markSynced,

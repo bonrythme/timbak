@@ -1,6 +1,7 @@
 import { createDb } from "@timbak/db";
 import { createBullScheduler } from "./actions/bull-scheduler.js";
-import { assertAiReady, checkDocumentsReady, documentReaderFor, emailSenderFor, llmFor, loadConfig, transcriberFor } from "./config.js";
+import { assertAiReady, checkDocumentsReady, documentReaderFor, einvoicePlatformFor, emailSenderFor, llmFor, loadConfig, transcriberFor } from "./config.js";
+import { createBullEinvoiceQueue } from "./einvoice/bull-einvoice.js";
 import { createDictationFakeLlm } from "./providers/llm-fake-dictation.js";
 import { offDirectory, createSireneDirectory } from "./providers/sirene.js";
 import { createFakeDirectory } from "./providers/sirene-fake.js";
@@ -22,7 +23,16 @@ const transcriber = transcriberFor(config);
 const directory =
   config.sirene.mode === "fake" ? createFakeDirectory() : config.sirene.mode === "live" ? createSireneDirectory({ apiKey: config.sirene.apiKey, onIssue: (what) => console.warn(`annuaire : ${what}`) }) : offDirectory;
 
-const server = buildServer({ db, config, email, directory, scheduler, documentReader, llm, transcriber, logger: { level: config.isProduction ? "info" : "warn" } });
+// Factures électroniques (T2.4 étape 3a, ADR-032) : cachées si SUPERPDP_MODE=off.
+const einvoicePlatform = einvoicePlatformFor(config);
+const einvoice = {
+  platform: einvoicePlatform,
+  tokenKey: config.einvoice.tokenKey,
+  dailyActivations: config.einvoice.dailyActivations,
+  queue: einvoicePlatform ? createBullEinvoiceQueue(config.redisUrl) : null,
+};
+
+const server = buildServer({ db, config, email, directory, scheduler, documentReader, llm, transcriber, einvoice, logger: { level: config.isProduction ? "info" : "warn" } });
 const port = Number(process.env["PORT"] ?? 3000);
 
 server.listen({ port, host: "0.0.0.0" }).catch((error: unknown) => {

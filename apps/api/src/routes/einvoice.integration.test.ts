@@ -3,6 +3,7 @@ import { appDb, ownerDb } from "@timbak/db/testing";
 import { einvoiceStatusSchema } from "@timbak/shared";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
+import { createMemoryEinvoiceQueue } from "../einvoice/bull-einvoice.js";
 import { createFakeEInvoicePlatform, type FakeEInvoicePlatform } from "../providers/einvoice.js";
 import { testServer } from "../test-support.js";
 
@@ -19,8 +20,8 @@ afterAll(async () => {
 
 const KEY = Buffer.alloc(32, 9);
 type T = ReturnType<typeof server>;
-const server = (platform: FakeEInvoicePlatform | null = createFakeEInvoicePlatform(), dailyActivations = 10_000) =>
-  testServer(app.db, new Date(), { einvoice: { platform, tokenKey: KEY, dailyActivations } });
+const server = (platform: FakeEInvoicePlatform | null = createFakeEInvoicePlatform(), dailyActivations = 10_000, queue = createMemoryEinvoiceQueue()) =>
+  Object.assign(testServer(app.db, new Date(), { einvoice: { platform, tokenKey: KEY, dailyActivations, queue } }), { queue });
 const req = (t: T, method: "GET" | "POST", url: string, token: string, payload?: object) =>
   t.server.inject({ method, url, headers: { authorization: `Bearer ${token}` }, ...(payload ? { payload } : {}) });
 
@@ -180,11 +181,25 @@ describe("activation des factures électroniques", () => {
     expect((await req(t, "POST", "/einvoice/activation", b.token)).json()).toEqual({ error: "DEJA_ACTIVE_AILLEURS" });
     expect((await req(t, "POST", "/einvoice/activation", a.token)).statusCode).toBe(200);
   });
+  it("[Actualiser] : lecture mise en file (une première au branchement), une fois par minute au plus", async () => {
+    const t = server();
+    const a = await newAdmin(t);
+    expect((await req(t, "POST", "/einvoice/refresh", a.token)).statusCode).toBe(409);
+    await (await activate(t, a.token)).back();
+    expect(t.queue.syncs).toEqual([a.orgId]);
+    t.queue.syncs.length = 0;
+    expect((await req(t, "POST", "/einvoice/refresh", a.token)).statusCode).toBe(202);
+    expect(t.queue.syncs).toEqual([a.orgId]);
+    expect((await req(t, "POST", "/einvoice/refresh", a.token)).json()).toEqual({ error: "TROP_TOT" });
+    t.clock.now = new Date(t.clock.now.getTime() + 61_000);
+    t.queue.failNext();
+    expect((await req(t, "POST", "/einvoice/refresh", a.token)).statusCode).toBe(503);
+  });
   it("salarié : 403 partout ; fonction coupée : état indisponible, activation refusée", async () => {
     const t = server();
     const a = await newAdmin(t);
     const f = await newField(t, a.token);
-    for (const [m, u] of [["GET", "/einvoice/status"], ["POST", "/einvoice/activation"], ["POST", "/einvoice/directory"], ["POST", "/einvoice/disconnect"]] as const) {
+    for (const [m, u] of [["GET", "/einvoice/status"], ["POST", "/einvoice/activation"], ["POST", "/einvoice/directory"], ["POST", "/einvoice/refresh"], ["POST", "/einvoice/disconnect"]] as const) {
       expect((await req(t, m, u, f)).statusCode).toBe(403);
     }
     const off = server(null);
