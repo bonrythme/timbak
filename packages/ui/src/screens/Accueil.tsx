@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { BudgetCard } from "../components/BudgetCard.js";
 import { Card } from "../components/shadcn/card.js";
 import { PrimaryButton, Screen, SecondaryButton } from "../components/ui.js";
+import { refusedCardTitle } from "./einvoice/outgoing-label.js";
 import { daysUntil, dueLabel, euros } from "./micro/micro-label.js";
 import type { MicroTab } from "./micro/MicroNav.js";
 import type { BankTab } from "./bank/BankNav.js";
@@ -14,7 +15,13 @@ export interface MicroHome {
   thresholds: ThresholdsDtoOut | null;
 }
 
-export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; onLogout: () => void }) {
+/** Factures rejetées par la plateforme ou refusées par un client, pas encore corrigées (T2.4 étape 3b). */
+export interface RefusedHome {
+  labels: ("REFUSEE" | "REJETEE")[];
+  firstId: string;
+}
+
+export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; onLogout: () => void }) {
   const o = props.onboarding;
   // Une seule carte calme (ambre) quand les taux restent à confirmer ou ont changé depuis la confirmation.
   const taxesToCheck = o !== null && (o.taxes === null || o.taxesStale || o.taxesIncomplete);
@@ -50,6 +57,15 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
         </p>
         <p className="text-base text-text-body">Rien ne part sans votre accord.</p>
         <SecondaryButton onClick={props.onActions}>Voir</SecondaryButton>
+      </Card>,
+    );
+  const refused = props.refused ?? null;
+  if (refused && refused.labels.length > 0)
+    cards.push(
+      <Card key="refusees" className="border-status-warning/40">
+        <p className="text-base font-semibold text-status-warning">{refusedCardTitle(refused.labels)}</p>
+        <p className="text-base text-text-body">Corrigez-la par un avoir et une nouvelle facture.</p>
+        <SecondaryButton onClick={() => props.onRefused?.(refused)}>Voir</SecondaryButton>
       </Card>,
     );
   if ((props.toReview ?? 0) > 0 && props.onReceived)
@@ -117,7 +133,7 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
   return (
     <Screen title={`Bonjour ${props.me.user.displayName}`}>
       <p className="text-base text-text-muted">{props.me.organization.name}</p>
-      {/* 3 cartes au maximum, par priorité : TVA obligatoire, actions à valider, factures fournisseurs à regarder, virements à pointer, taux, déclaration URSSAF, seuil de TVA, budget de l'assistant, signature. */}
+      {/* 3 cartes au maximum, par priorité : TVA obligatoire, actions à valider, factures refusées ou rejetées, factures fournisseurs à regarder, virements à pointer, taux, déclaration URSSAF, seuil de TVA, budget de l'assistant, signature. */}
       {cards.slice(0, 3)}
       {props.me.role === "ADMIN" && (
         <PrimaryButton type="button" onClick={props.onTeam}>

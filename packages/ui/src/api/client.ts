@@ -61,6 +61,7 @@ import type {
   TeamMember,
   TradePack,
 } from "@timbak/shared";
+import type { EinvoiceCheck } from "../screens/einvoice/outgoing-label.js";
 
 export const TOKEN_KEY = "timbak.session";
 
@@ -231,6 +232,9 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     recordPayment: (id: string, req: PaymentRequest) => call<InvoiceDetailDto>("POST", `/invoices/${id}/payments`, req),
     cancelPayment: (id: string, paymentId: string) => call<InvoiceDetailDto>("POST", `/invoices/${id}/payments/${paymentId}/cancel`, {}),
     invoicePdf: (id: string) => blob(`/invoices/${id}/pdf`),
+    /** Envoi par la plateforme officielle (T2.4 étape 3b) : vérification à blanc avant « Émettre », puis envoi à la main. */
+    einvoiceCheck: (id: string, seen: IssueRequest) => call<EinvoiceCheck>("POST", `/invoices/${id}/einvoice-check`, seen),
+    einvoiceSend: (id: string) => call<{ ok: true }>("POST", `/invoices/${id}/einvoice/send`, {}),
 
     /** Mes chiffres (T2.4) : livre des recettes, déclaration URSSAF, seuils. */
     microLedger: (year?: number) => call<LedgerDtoOut>("GET", `/micro/receipts${year ? `?year=${year}` : ""}`),
@@ -349,6 +353,10 @@ const INVOICE_MESSAGES: Record<string, string> = {
   DATE_TRAVAUX_INVALIDE: "La date des travaux ou de la vente ne peut être ni dans le futur, ni il y a plus d'un an.",
   PAS_ENVOYABLE: "Seule une facture ou un avoir émis peut être envoyé au client.",
   ENVOI_EN_COURS: "Un envoi de cette facture est déjà en cours. Attendez qu'il soit parti.",
+  NON_BRANCHEE: "Activez d'abord la réception et l'envoi par la plateforme officielle (« Factures reçues »).",
+  CLIENT_HORS_ANNUAIRE: "Ce client ne reçoit pas encore par la plateforme : envoyez-la par email.",
+  DEJA_DEPOSEE: "Cette facture est déjà partie par la plateforme.",
+  EN_COURS: "Un envoi par la plateforme est déjà en cours pour cette facture.",
 };
 
 const MICRO_MESSAGES: Record<string, string> = {

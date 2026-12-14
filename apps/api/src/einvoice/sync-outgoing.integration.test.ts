@@ -90,8 +90,10 @@ describe("lecture planifiée : nos factures", () => {
     await req(t, "POST", `/invoices/${s.invoiceId}/payments`, s.token, { paidOn: "2026-12-14", method: "CHEQUE", amountCents: 1_000 });
     const second = (await req(t, "GET", `/invoices/${s.invoiceId}`, s.token)).json().payments.find((x: { amountCents: number }) => x.amountCents === 1_000).id as string;
     expect((await req(t, "POST", `/invoices/${s.invoiceId}/payments/${second}/cancel`, s.token)).statusCode).toBe(200);
+    expect((await req(t, "GET", `/invoices/${s.invoiceId}`, s.token)).json().einvoice.paymentReported).toBe(false);
     await syncOrg(s.deps, s.orgId);
     await syncOrg(s.deps, s.orgId);
+    expect((await req(t, "GET", `/invoices/${s.invoiceId}`, s.token)).json().einvoice.paymentReported).toBe(true);
     expect(t.platform.payments).toEqual([{ invoiceId: pid, amountCents: 4_000, paidOn: "2026-12-14" }]);
     const rep = await owner.db.execute<{ payment_id: string; state: string }>(sql`select payment_id, state from einvoice_payment_reports where invoice_id = ${s.invoiceId} order by created_at`);
     expect(rep.map((r) => [r.payment_id, r.state])).toEqual([
@@ -109,15 +111,18 @@ describe("ce que l'écran lit (fiche et liste des factures)", () => {
     const s = await issued(t);
     const detail = async () => (await req(t, "GET", `/invoices/${s.invoiceId}`, s.token)).json().einvoice;
     const listed = async () => ((await req(t, "GET", "/invoices", s.token)).json().invoices as { id: string; einvoice: unknown }[]).find((i) => i.id === s.invoiceId)!.einvoice;
-    expect(await detail()).toEqual({ label: "EN_COURS", reason: null, note: null, canSend: false });
+    const copy = async () => (await req(t, "GET", `/invoices/${s.invoiceId}/email-draft`, s.token)).json().text as string;
+    expect(await copy()).not.toContain("Copie :");
+    expect(await detail()).toEqual({ label: "EN_COURS", reason: null, note: null, canSend: false, paymentReported: false });
     await runOutgoing(s.deps, s.orgId, s.outgoingId);
     const pid = t.platform.deposits[0]!.id;
     t.platform.addEvent(pid, "fr:202");
     t.platform.addEvent(pid, "fr:210", undefined, { reasonCode: "TX_TVA_ERR", note: "10 % pas 20 %" });
     await syncOrg(s.deps, s.orgId);
-    const refused = { label: "REFUSEE", reason: "Le client dit : le taux de TVA est faux.", note: "10 % pas 20 %", canSend: false };
+    const refused = { label: "REFUSEE", reason: "Le client dit : le taux de TVA est faux.", note: "10 % pas 20 %", canSend: false, paymentReported: false };
     expect(await detail()).toEqual(refused);
     expect(await listed()).toEqual(refused);
+    expect(await copy()).toContain("Copie : la facture officielle vous a été transmise par votre plateforme de facturation.");
     const fieldCode = (await req(t, "POST", "/team/field-users", s.token, { displayName: "Léa" })).json().code as string;
     const field = (await t.server.inject({ method: "POST", url: "/auth/pair", payload: { code: fieldCode } })).json().token as string;
     const asField = [await req(t, "GET", `/invoices/${s.invoiceId}`, field), await req(t, "GET", "/invoices", field)];
@@ -125,6 +130,21 @@ describe("ce que l'écran lit (fiche et liste des factures)", () => {
       expect(r.statusCode).toBe(403);
       expect(r.body).not.toContain("einvoice");
     }
+  });
+
+  it("dépôt réclamé à l'instant : « Envoi en cours » ; resté incertain plus de 2 minutes : « Envoi à vérifier »", async () => {
+    const t = outgoingServer(app.db);
+    const label = async (token: string, id: string) => (await req(t, "GET", `/invoices/${id}`, token)).json().einvoice.label as string;
+    const a = await issued(t);
+    t.clock.now = new Date(); // réclamé maintenant (heure de la base)
+    t.platform.failNext("send", "INCERTAIN");
+    expect(await runOutgoing(a.deps, a.orgId, a.outgoingId)).toBe("INCERTAIN");
+    expect(await label(a.token, a.invoiceId)).toBe("EN_COURS");
+    t.clock.now = new Date(Date.now() - 3 * 60_000);
+    const b = await issued(t);
+    t.platform.failNext("send", "INCERTAIN");
+    expect(await runOutgoing(b.deps, b.orgId, b.outgoingId)).toBe("INCERTAIN");
+    expect(await label(b.token, b.invoiceId)).toBe("A_VERIFIER");
   });
 
   it("facture par email (client hors annuaire) : aucun envoi affiché", async () => {

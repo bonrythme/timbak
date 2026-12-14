@@ -231,13 +231,18 @@ describe("envoi par la plateforme : ce que voit le dirigeant", () => {
       reason: "Le client dit : le taux de TVA est faux.",
       note: "10 % pas 20 %",
       canSend: false,
+      paymentReported: false,
     });
     expect(outgoingInfo({ state: "DEPOSEE", failure: null, codes: ["fr:210"], lastReason: { code: "fr:210", reasonCode: "CMD_ERR", note: null } })).toMatchObject({ reason: "Le client a refusé la facture." });
   });
   it("rejet de la plateforme ; pas envoyée avec sa raison et l'envoi à la main ; en cours ; jamais envoyée → null", () => {
-    expect(outgoingInfo({ state: "DEPOSEE", failure: null, codes: ["fr:213"], lastReason: { code: "fr:213", reasonCode: null, note: null } })).toEqual({ label: "REJETEE", reason: "La plateforme a rejeté la facture.", note: null, canSend: false });
-    expect(outgoingInfo({ state: "PAS_ENVOYEE", failure: "La plateforme n'a pas répondu.", codes: [], lastReason: null })).toEqual({ label: "PAS_ENVOYEE", reason: "La plateforme n'a pas répondu.", note: null, canSend: true });
-    expect(outgoingInfo({ state: "EN_ATTENTE", failure: null, codes: [], lastReason: null })).toEqual({ label: "EN_COURS", reason: null, note: null, canSend: false });
+    expect(outgoingInfo({ state: "DEPOSEE", failure: null, codes: ["fr:213"], lastReason: { code: "fr:213", reasonCode: null, note: null } })).toEqual({ label: "REJETEE", reason: "La plateforme a rejeté la facture.", note: null, canSend: false, paymentReported: false });
+    expect(outgoingInfo({ state: "PAS_ENVOYEE", failure: "La plateforme n'a pas répondu.", codes: [], lastReason: null })).toEqual({ label: "PAS_ENVOYEE", reason: "La plateforme n'a pas répondu.", note: null, canSend: true, paymentReported: false });
+    expect(outgoingInfo({ state: "EN_ATTENTE", failure: null, codes: [], lastReason: null })).toEqual({ label: "EN_COURS", reason: null, note: null, canSend: false, paymentReported: false });
     expect(outgoingInfo(null)).toBeNull();
+    // Dépôt en train de partir (réclamé il y a moins de 2 minutes) : « Envoi en cours », pas « à vérifier ».
+    expect(outgoingInfo({ state: "INCERTAIN", failure: null, codes: [], lastReason: null, inFlight: true })).toMatchObject({ label: "EN_COURS" });
+    expect(outgoingInfo({ state: "INCERTAIN", failure: null, codes: [], lastReason: null, inFlight: false })).toMatchObject({ label: "A_VERIFIER" });
+    expect(outgoingInfo({ state: "DEPOSEE", failure: null, codes: ["fr:202"], lastReason: null, paymentReported: true })).toMatchObject({ label: "RECUE", paymentReported: true });
   });
 });

@@ -189,7 +189,7 @@ export function outgoingLabel(state: OutgoingState | null, codes: readonly strin
   return "DEPOSEE";
 }
 
-export type OutgoingInfo = { label: OutgoingLabel; reason: string | null; note: string | null; canSend: boolean };
+export type OutgoingInfo = { label: OutgoingLabel; reason: string | null; note: string | null; canSend: boolean; paymentReported: boolean };
 
 /** Ce que l'écran montre d'une facture envoyée par la plateforme : étiquette, motif en mots simples, note du client. */
 export function outgoingInfo(
@@ -198,10 +198,14 @@ export function outgoingInfo(
     failure: string | null;
     codes: readonly string[];
     lastReason: { code: string; reasonCode: string | null; note: string | null } | null;
+    /** Au moins un « Encaissée » parti pour cette facture. */
+    paymentReported?: boolean;
+    /** Dépôt réclamé il y a moins de 2 minutes : l'appel est sans doute encore en cours. */
+    inFlight?: boolean;
   } | null,
 ): OutgoingInfo | null {
   if (v === null) return null;
-  const label = outgoingLabel(v.state, v.codes);
+  const label = v.state === "INCERTAIN" && v.inFlight ? "EN_COURS" : outgoingLabel(v.state, v.codes);
   if (label === null) return null;
   let reason: string | null = null;
   let note: string | null = null;
@@ -215,7 +219,7 @@ export function outgoingInfo(
   } else if (label === "PAS_ENVOYEE") {
     reason = v.failure;
   }
-  return { label, reason, note, canSend: label === "PAS_ENVOYEE" };
+  return { label, reason, note, canSend: label === "PAS_ENVOYEE", paymentReported: v.paymentReported ?? false };
 }
 
 /**

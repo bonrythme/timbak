@@ -92,7 +92,7 @@ export type WorksTotals = z.infer<typeof worksTotalsSchema>;
 
 /** Envoi par la plateforme officielle : null si la facture n'y est jamais partie. */
 export const einvoiceInfoSchema = z
-  .object({ label: z.enum(OUTGOING_LABELS), reason: z.string().nullable(), note: z.string().nullable(), canSend: z.boolean() })
+  .object({ label: z.enum(OUTGOING_LABELS), reason: z.string().nullable(), note: z.string().nullable(), canSend: z.boolean(), paymentReported: z.boolean() })
   .strict();
 export type EinvoiceInfoDto = z.infer<typeof einvoiceInfoSchema>;
 

@@ -4,6 +4,7 @@ import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { OUTGOING_TONE_CLASS, outgoingStatusText } from "../einvoice/outgoing-label.js";
 import { invoiceLabel, kindPrefix, shownTotal } from "./invoice-label.js";
 
 /** Mes factures (T2.3) : plus récent en haut, un seul bouton principal « Nouvelle facture ». Avoirs en négatif. */
@@ -53,6 +54,7 @@ export function MesFactures(props: { api: ApiClient; refreshKey: number; onOpen:
                   <span className="amount whitespace-nowrap text-base text-text-body">{formatCents(shownTotal(i))} TTC</span>
                 </span>
                 <span className={`amount text-base ${TONE_CLASS[s.tone]}`}>{s.text}</span>
+                {i.einvoice && <span className={`text-base ${OUTGOING_TONE_CLASS[outgoingStatusText(i.einvoice).tone]}`}>Plateforme : {outgoingStatusText(i.einvoice).text}</span>}
               </button>
             </li>
           );

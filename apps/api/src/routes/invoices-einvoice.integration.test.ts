@@ -58,7 +58,7 @@ describe("émission et envoi par la plateforme", () => {
     const d = await draft(t, a.token, a.clientId);
     const check = await req(t, "POST", `/invoices/${d.id}/einvoice-check`, a.token, seenOf(d));
     expect(check.statusCode).toBe(200);
-    expect(check.json()).toEqual({ route: "PLATEFORME", problems: [] });
+    expect(check.json()).toEqual({ route: "PLATEFORME", problems: [], outsideDirectory: false });
     expect((await req(t, "GET", `/invoices/${d.id}`, a.token)).json()).toMatchObject({ status: "BROUILLON", number: null });
     const issued = await req(t, "POST", `/invoices/${d.id}/issue`, a.token, seenOf(d));
     expect(issued.json()).toMatchObject({ status: "EMISE", number: "F-2026-0001" });
@@ -76,10 +76,11 @@ describe("émission et envoi par la plateforme", () => {
     t.platform.rejectNext(["[BR-CO-15] Invoice total amount with VAT = total without VAT + VAT", "[BR-FR-10] legal registration identifier"]);
     expect((await req(t, "POST", `/invoices/${d.id}/einvoice-check`, a.token, seenOf(d))).json()).toEqual({
       route: "PLATEFORME",
+      outsideDirectory: false,
       problems: ["Les totaux de la facture ne tombent pas juste.", "Le numéro SIREN du client n'est pas reconnu."],
     });
     t.platform.failNext("validate", "INDISPONIBLE");
-    expect((await req(t, "POST", `/invoices/${d.id}/einvoice-check`, a.token, seenOf(d))).json()).toEqual({ route: "A_VERIFIER", problems: [] });
+    expect((await req(t, "POST", `/invoices/${d.id}/einvoice-check`, a.token, seenOf(d))).json()).toEqual({ route: "A_VERIFIER", problems: [], outsideDirectory: false });
     // Toujours le premier numéro : les essais n'ont rien consommé.
     expect((await req(t, "POST", `/invoices/${d.id}/issue`, a.token, seenOf(d))).json()).toMatchObject({ number: "F-2026-0001" });
   });
@@ -89,18 +90,18 @@ describe("émission et envoi par la plateforme", () => {
     const a = await ready(t);
     t.platform.inactiveSirens.add("404833048");
     const d = await draft(t, a.token, a.clientId);
-    expect((await req(t, "POST", `/invoices/${d.id}/einvoice-check`, a.token, seenOf(d))).json()).toEqual({ route: "EMAIL", problems: [] });
+    expect((await req(t, "POST", `/invoices/${d.id}/einvoice-check`, a.token, seenOf(d))).json()).toEqual({ route: "EMAIL", problems: [], outsideDirectory: true });
     await req(t, "POST", `/invoices/${d.id}/issue`, a.token, seenOf(d));
     expect(await outgoingRows(d.id)).toHaveLength(0);
     expect((await req(t, "POST", `/invoices/${d.id}/einvoice/send`, a.token)).json()).toEqual({ error: "CLIENT_HORS_ANNUAIRE" });
 
     const b = await ready(t, { clientSiren: null });
     const d2 = await draft(t, b.token, b.clientId);
-    expect((await req(t, "POST", `/invoices/${d2.id}/einvoice-check`, b.token, seenOf(d2))).json()).toEqual({ route: "EMAIL", problems: [] });
+    expect((await req(t, "POST", `/invoices/${d2.id}/einvoice-check`, b.token, seenOf(d2))).json()).toEqual({ route: "EMAIL", problems: [], outsideDirectory: false });
 
     const c = await ready(t, { connect: false });
     const d3 = await draft(t, c.token, c.clientId);
-    expect((await req(t, "POST", `/invoices/${d3.id}/einvoice-check`, c.token, seenOf(d3))).json()).toEqual({ route: "EMAIL", problems: [] });
+    expect((await req(t, "POST", `/invoices/${d3.id}/einvoice-check`, c.token, seenOf(d3))).json()).toEqual({ route: "EMAIL", problems: [], outsideDirectory: false });
     await req(t, "POST", `/invoices/${d3.id}/issue`, c.token, seenOf(d3));
     expect((await req(t, "POST", `/invoices/${d3.id}/einvoice/send`, c.token)).json()).toEqual({ error: "NON_BRANCHEE" });
     expect(t.platform.calls.validate).toBe(0);

@@ -272,7 +272,9 @@ export function invoiceRoutes(app: FastifyInstance, deps: InvoiceDeps): void {
     if (!d) return fail(reply, "INTROUVABLE");
     if (d.status !== "BROUILLON") return fail(reply, "PAS_UN_BROUILLON");
     const decision = await decideRoute(routeDeps, auth.orgId, { kind: d.client?.kind ?? null, siren: d.client?.siren ?? null });
-    if (decision.route !== "PLATEFORME" || !ein?.platform || !decision.tokens || !decision.connSiren) return { route: decision.route, problems: [] };
+    // Branchée mais client absent de l'annuaire : l'aperçu le dit (« envoyez-la par email »).
+    const outsideDirectory = decision.route === "EMAIL" && decision.connSiren !== null;
+    if (decision.route !== "PLATEFORME" || !ein?.platform || !decision.tokens || !decision.connSiren) return { route: decision.route, problems: [], outsideDirectory };
     let trial: TrialRollback | null = null;
     try {
       await guarded(() =>
@@ -298,11 +300,11 @@ export function invoiceRoutes(app: FastifyInstance, deps: InvoiceDeps): void {
       trial = e;
     }
     // Émission refusée telle quelle (blocage, facture changée) : l'aperçu le montre déjà ; rien à vérifier.
-    if (!trial) return { route: decision.route, problems: [] };
+    if (!trial) return { route: decision.route, problems: [], outsideDirectory };
     const v = await ein.platform.validate(decision.tokens, enInvoiceOf(trial.frozen, decision.env, decision.connSiren, "PROVISOIRE"), trial.pdf);
-    if ("error" in v) return { route: "A_VERIFIER", problems: [] };
+    if ("error" in v) return { route: "A_VERIFIER", problems: [], outsideDirectory };
     if (!v.ok) request.log.info({ invoiceId: id, count: v.messages.length }, "vérification à blanc refusée");
-    return { route: decision.route, problems: v.ok ? [] : explainValidation(v.messages) };
+    return { route: decision.route, problems: v.ok ? [] : explainValidation(v.messages), outsideDirectory };
   });
 
   /** « Envoyer par la plateforme » : nouvel essai après « pas envoyée », ou facture émise avant le branchement. */

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
+import { A_VERIFIER_HINT, needsCorrection, OUTGOING_TONE_CLASS, outgoingStatusText } from "../einvoice/outgoing-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { frDate, frDateParis, frTimeParis } from "../quotes/quote-label.js";
 import { InvoiceBody } from "./FactureApercu.js";
@@ -53,6 +54,34 @@ export function FactureEmise(props: {
     }
   }
 
+  /** « Envoyer par la plateforme » (pas envoyée) et « Actualiser » : relisent la fiche ; rien ne part deux fois. */
+  async function sendByPlatform() {
+    setBusy(true);
+    setError(null);
+    try {
+      await props.api.einvoiceSend(i.id);
+      props.onChanged(await props.api.invoice(i.id), "Envoi par la plateforme lancé.");
+    } catch (e) {
+      setError(errorMessage(e, "facture"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function refresh() {
+    setBusy(true);
+    setError(null);
+    try {
+      // Demande une lecture de la plateforme (au plus une par minute), puis relit la fiche un peu après.
+      await props.api.einvoiceRefresh().catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 2500));
+      props.onChanged(await props.api.invoice(i.id), "Fiche actualisée.");
+    } catch (e) {
+      setError(errorMessage(e, "facture"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function cancelPayment(paymentId: string) {
     setConfirm(null);
     setBusy(true);
@@ -87,6 +116,7 @@ export function FactureEmise(props: {
         {i.correctsInvoice && <p className="amount text-base text-text-muted">Remplace la facture {i.correctsInvoice.number}.</p>}
       </div>
       {error && <Message tone="warning">{error}</Message>}
+      {i.einvoice && <PlatformStatus i={i} busy={busy || !!props.pending} canCorrect={creditable} onSend={() => void sendByPlatform()} onRefresh={() => void refresh()} onCorrect={() => setConfirm({ kind: "correct" })} />}
       <InvoiceBody i={i} />
 
       <section aria-label="Historique" className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
@@ -176,5 +206,36 @@ export function FactureEmise(props: {
         </Button>
       </BottomActions>
     </StepScreen>
+  );
+}
+
+/** Devenir de la facture sur la plateforme officielle (T2.4 étape 3b) : étiquette, raison, note du client, gestes. */
+function PlatformStatus(props: { i: InvoiceDetailDto; busy: boolean; canCorrect: boolean; onSend: () => void; onRefresh: () => void; onCorrect: () => void }) {
+  const e = props.i.einvoice!;
+  const s = outgoingStatusText(e);
+  return (
+    <section aria-label="Plateforme officielle" className="flex flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-4">
+      <p className="text-base text-text-muted">Plateforme officielle</p>
+      <p className={`text-base font-semibold ${OUTGOING_TONE_CLASS[s.tone]}`}>{s.text}</p>
+      {e.reason && <p className="text-base text-text-body">{e.reason}</p>}
+      {e.note && <p className="whitespace-pre-line text-base text-text-body">Note : « {e.note} »</p>}
+      {e.label === "A_VERIFIER" && <p className="text-base text-text-muted">{A_VERIFIER_HINT}</p>}
+      {e.paymentReported && <p className="text-base text-text-muted">Encaissement signalé à la plateforme.</p>}
+      {e.canSend && (
+        <Button variant="secondary" disabled={props.busy} onClick={props.onSend}>
+          Envoyer par la plateforme
+        </Button>
+      )}
+      {!e.canSend && !needsCorrection(e) && (
+        <Button variant="link" className="w-auto justify-start" disabled={props.busy} onClick={props.onRefresh}>
+          Actualiser
+        </Button>
+      )}
+      {needsCorrection(e) && props.canCorrect && (
+        <Button variant="secondary" disabled={props.busy} onClick={props.onCorrect}>
+          Corrigez-la
+        </Button>
+      )}
+    </section>
   );
 }

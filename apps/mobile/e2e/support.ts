@@ -237,3 +237,59 @@ export function fakeStatementPdf(name: string, annotation: object): { name: stri
   out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return { name, mimeType: "application/pdf", buffer: Buffer.from(out, "utf8") };
 }
+
+/** SIRET au hasard dont la clé est juste : un SIREN ne s'active qu'une fois dans tout Timbak. */
+export function randomSiret(): string {
+  for (;;) {
+    const siren = String(100_000_000 + Math.floor(Math.random() * 799_999_999));
+    for (let n = 0; n < 100; n++) {
+      const s = siren + String(n).padStart(5, "0");
+      const sum = [...s].reverse().reduce((acc, c, i) => {
+        let d = Number(c) * (i % 2 ? 2 : 1);
+        if (d > 9) d -= 9;
+        return acc + d;
+      }, 0);
+      if (sum % 10 === 0) return s;
+    }
+  }
+}
+
+/** Clients de démonstration de la plateforme simulée (T2.4 étape 3b) : voir DEMO_CLIENTS côté API. */
+export const DEMO_CLIENT_SIRENS = { inscrit: "404833048", offline: "900000001", outside: "910000009", refuses: "920000007" } as const;
+
+/**
+ * Micro-entrepreneur prêt à facturer et branché à la plateforme simulée, entièrement par l'API (T2.4 étape 3b) :
+ * SIRET, taux en franchise confirmés, signature, réglages des factures, activation ; un client pro par SIREN demandé
+ * et un brouillon de facture (2 h de pose à 45 €) pour chacun.
+ */
+export async function readyToSendViaApi(page: Page, request: APIRequestContext, sirens: readonly string[]): Promise<{ drafts: { id: string; updatedAt: string; totalTtcCents: number }[]; headers: Record<string, string> }> {
+  const headers = { authorization: `Bearer ${await page.evaluate(() => window.localStorage.getItem("timbak.session"))}` };
+  const ok = async (what: string, r: Promise<{ ok(): boolean; status(): number }>) => {
+    const res = await r;
+    if (!res.ok()) throw new Error(`${what} : ${res.status()}`);
+  };
+  await ok("identité", request.put(`${API}/company/identity`, { headers, data: { siret: randomSiret(), legalName: "Plomberie du Lagon", addressLine1: "12 rue des Lilas", addressLine2: null, postalCode: "69001", city: "Lyon", legalFormCode: "1000", nafCode: null, nafNomenclature: null, source: "MANUAL" } }));
+  const answers = { territory: "FR_METRO", isMicro: true, microActivity: "SERVICES_BIC", cfpCategory: "ARTISAN", vlOption: false, activityStart: "2020-01-01", chargesVat: "NO", declarationPeriod: "MENSUELLE", secondMicroActivity: null };
+  const preview = await (await request.post(`${API}/company/tax-settings/preview`, { headers, data: answers })).json();
+  await ok("taux", request.post(`${API}/company/tax-settings`, { headers, data: { answers, rates: preview.rates } }));
+  const png = (await photoPng(page, true)).toString("base64");
+  await ok("signature", request.put(`${API}/company/signature`, { headers, data: { imagePngBase64: png, source: "PHOTO" } }));
+  await ok("réglages", request.put(`${API}/invoice-settings`, { headers, data: { paymentDays: 30, latePenaltyText: "Pénalités de retard : trois fois le taux d'intérêt légal", discountText: "néant", vatNumber: null, vatNumberConfirmed: false, shareCapitalCents: null, registration: null, vatOnDebits: false, approvedCenter: false } }));
+  const activation = await (await request.post(`${API}/einvoice/activation`, { headers, data: {} })).json();
+  await ok("retour d'inscription", request.get(new URL(activation.url as string, API).toString()));
+  const drafts = [];
+  for (const siren of sirens) {
+    const client = await (await request.post(`${API}/clients`, { headers, data: { name: `Garage ${siren.slice(0, 3)}`, email: `garage-${siren}@exemple.fr`, phone: null, addressLine1: "3 rue du Port", addressLine2: null, postalCode: "97420", city: "Le Port", kind: "PROFESSIONNEL", siren } })).json();
+    const today = new Date().toISOString().slice(0, 10);
+    const d = await (
+      await request.post(`${API}/invoices`, {
+        headers,
+        data: { clientId: client.id, site: null, operationDate: today, purchaseOrder: null, paymentDays: 30, note: null, lines: [{ catalogItemId: null, label: "Pose", unit: "HEURE", qtyMilli: 2_000, unitPriceCents: 4_500, vatCategory: "NORMAL", nature: "SERVICE" }] },
+      })
+    ).json();
+    if (d.issueBlockers?.length) throw new Error(`brouillon bloqué : ${d.issueBlockers.join(", ")}`);
+    drafts.push(d as { id: string; updatedAt: string; totalTtcCents: number });
+  }
+  await page.reload();
+  return { drafts, headers };
+}

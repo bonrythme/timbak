@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { createFakeEInvoicePlatform, DEMO_PDF, type PlatformTokens } from "./einvoice.js";
+import { createFakeEInvoicePlatform, DEMO_CLIENTS, DEMO_PDF, type PlatformTokens } from "./einvoice.js";
 const DEMO_BYTES = DEMO_PDF;
 import { createSuperPdpPlatform } from "./superpdp.js";
 
@@ -315,6 +315,24 @@ describe("faux fournisseur", () => {
     const ea = await p.listEvents(a, null, 100);
     expect("error" in eb ? null : eb.events).toEqual([]);
     expect("error" in ea ? null : ea.events.map((e) => e.code)).toEqual(["fr:205"]);
+  });
+  it("mode démonstration : clients de démonstration (annuaire en panne, hors annuaire, refus) pour les parcours à l'écran", async () => {
+    const p = createFakeEInvoicePlatform({ demo: true });
+    const a = { accessToken: "fake-a.111111111.1", refreshToken: "fake-r.111111111.1.x", accessExpiresAt: new Date(Date.now() + 60_000).toISOString() };
+    expect(await p.directoryActive(a, DEMO_CLIENTS.offline)).toEqual({ error: "INDISPONIBLE" });
+    expect(await p.directoryActive(a, DEMO_CLIENTS.outside)).toBe(false);
+    expect(await p.directoryActive(a, DEMO_CLIENTS.refuses)).toBe(true);
+    const file = new TextEncoder().encode(`%PDF\n%donnees {"buyer":"315143296_${DEMO_CLIENTS.refuses}"}`);
+    const sent = await p.send(a, file, "x");
+    if ("error" in sent) throw new Error("dépôt refusé");
+    const ev = await p.listEvents(a, null, 100);
+    expect("error" in ev ? null : ev.events.map((e) => [e.invoiceId, e.code, e.reasonCode ?? null])).toEqual([
+      [sent.id, "fr:202", null],
+      [sent.id, "fr:210", "TX_TVA_ERR"],
+    ]);
+    // Hors démonstration : rien de tout cela.
+    const plain = createFakeEInvoicePlatform();
+    expect(await plain.directoryActive({ ...a }, DEMO_CLIENTS.offline)).toBe(true);
   });
 });
 

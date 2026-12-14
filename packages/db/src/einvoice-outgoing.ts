@@ -139,6 +139,10 @@ export interface OutgoingView {
   codes: string[];
   /** Dernier refus ou rejet (motif officiel et note du client), pour l'écran. */
   lastReason: { code: string; reasonCode: string | null; note: string | null } | null;
+  /** Au moins un « Encaissée » parti (fr:212). */
+  paymentReported: boolean;
+  /** Incertain réclamé il y a moins de 2 minutes (heure de la base) : dépôt sans doute encore en cours. */
+  inFlight: boolean;
 }
 
 /** Dernier essai de chaque facture et statuts lus (une facture jamais envoyée est absente). */
@@ -146,12 +150,18 @@ export async function outgoingForInvoices(tx: Tx, invoiceIds: readonly string[])
   const ids = invoiceIds.filter((i) => UUID.test(i));
   const out = new Map<string, OutgoingView>();
   if (ids.length === 0) return out;
-  const tries = await tx.select().from(einvoiceOutgoing).where(inArray(einvoiceOutgoing.invoiceId, ids)).orderBy(desc(einvoiceOutgoing.requestedAt), desc(einvoiceOutgoing.id));
+  const tries = (
+    await tx
+      .select({ t: einvoiceOutgoing, inFlight: sql<boolean>`coalesce(${einvoiceOutgoing.settledAt} > now() - interval '2 minutes', false)` })
+      .from(einvoiceOutgoing)
+      .where(inArray(einvoiceOutgoing.invoiceId, ids))
+      .orderBy(desc(einvoiceOutgoing.requestedAt), desc(einvoiceOutgoing.id))
+  ).map((r) => ({ ...r.t, inFlight: r.t.state === "INCERTAIN" && r.inFlight }));
   for (const t of tries) {
     // Le dépôt réussi l'emporte toujours sur un essai plus récent (il n'y en a pas, mais l'écran ne doit jamais mentir).
     const seen = out.get(t.invoiceId);
     if (seen && (seen.state === "DEPOSEE" || t.state !== "DEPOSEE")) continue;
-    out.set(t.invoiceId, { outgoingId: t.id, state: t.state, platformInvoiceId: t.platformInvoiceId, failure: t.failure, codes: [], lastReason: null });
+    out.set(t.invoiceId, { outgoingId: t.id, state: t.state, platformInvoiceId: t.platformInvoiceId, failure: t.failure, codes: [], lastReason: null, paymentReported: false, inFlight: t.inFlight });
   }
   const events = await tx
     .select()
@@ -163,6 +173,14 @@ export async function outgoingForInvoices(tx: Tx, invoiceIds: readonly string[])
     if (!v) continue;
     v.codes.push(e.statusCode);
     if (e.reasonCode || e.note || e.statusCode === "fr:210" || e.statusCode === "fr:213" || e.statusCode === "api:rejected") v.lastReason = { code: e.statusCode, reasonCode: e.reasonCode, note: e.note };
+  }
+  const reported = await tx
+    .selectDistinct({ invoiceId: einvoicePaymentReports.invoiceId })
+    .from(einvoicePaymentReports)
+    .where(and(inArray(einvoicePaymentReports.invoiceId, ids), eq(einvoicePaymentReports.state, "ENVOYEE")));
+  for (const r of reported) {
+    const v = out.get(r.invoiceId);
+    if (v) v.paymentReported = true;
   }
   return out;
 }

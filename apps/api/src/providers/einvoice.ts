@@ -175,6 +175,12 @@ export interface FakeEInvoicePlatform extends EInvoicePlatform {
  * entreprise (SIREN) ses deux factures de démonstration, datées au moment où elles sont lues pour la première fois ;
  * les statuts d'une entreprise ne touchent jamais les factures d'une autre.
  */
+/**
+ * Clients de démonstration (mode `fake` seulement) pour vérifier les parcours à l'écran : annuaire en panne,
+ * client absent de l'annuaire, client qui refuse la facture (« le taux de TVA est faux »).
+ */
+export const DEMO_CLIENTS = { offline: "900000001", outside: "910000009", refuses: "920000007" } as const;
+
 export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeEInvoicePlatform {
   const demo = opts.demo === true;
   const invoices: IncomingInvoice[] = [];
@@ -335,6 +341,8 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
       const f = fail("directoryActive");
       if (f) return f;
       if (!sirenOf(t)) return { error: "NON_AUTORISE" };
+      if (demo && siren === DEMO_CLIENTS.offline) return { error: "INDISPONIBLE" };
+      if (demo && siren === DEMO_CLIENTS.outside) return false;
       return !platform.inactiveSirens.has(siren);
     },
     async validate(t) {
@@ -360,6 +368,11 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
         const id = nextInvoiceId++;
         outgoing.push({ id, externalId, createdAt: new Date().toISOString(), siren: siren ?? "" });
         platform.deposits.push({ id, externalId, siren: siren ?? "", bytes: file });
+        if (demo && siren && new TextDecoder().decode(file).includes(`_${DEMO_CLIENTS.refuses}`)) {
+          const into = storeOf(siren).events;
+          addEvent(id, "fr:202", undefined, into);
+          addEvent(id, "fr:210", undefined, into, { reasonCode: "TX_TVA_ERR", note: "Le taux devait être de 10 %." });
+        }
         if (!e) return { id };
       }
       return { error: e!.error };
