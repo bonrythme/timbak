@@ -42,7 +42,7 @@ const base: FrozenInvoice = {
     approvedCenter: null,
     insurance: null,
   },
-  territory: "FR_REUNION",
+  territory: "REUNION",
 };
 const addr = { seller: "732829320", buyer: "552100554" };
 type En = Record<string, any>;
