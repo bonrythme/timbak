@@ -1,4 +1,18 @@
-import { claimPendingAction, finishPendingAction, getInvoicePdf, getQuotePdf, organizations, recordInvoiceEmailed, recordQuoteEmailed, sweepPendingActions, users, withOrgContext, type Db } from "@timbak/db";
+import {
+  claimPendingAction,
+  finishPendingAction,
+  getInvoicePdf,
+  getQuotePdf,
+  organizations,
+  recordInvoiceEmailed,
+  recordInvoiceReminded,
+  recordQuoteEmailed,
+  reminderGuardState,
+  sweepPendingActions,
+  users,
+  withOrgContext,
+  type Db,
+} from "@timbak/db";
 import { parseActionPayload } from "@timbak/shared";
 import { eq } from "drizzle-orm";
 import type { EmailSender } from "../providers/email.js";
@@ -35,7 +49,8 @@ export async function processActionJob(deps: ProcessDeps, job: ActionJob): Promi
   // Le PDF d'un devis est relu dans l'entreprise de l'action seulement (RLS), au moment de l'envoi.
   const loadQuotePdf = (quoteId: string) => withOrgContext(deps.db, system, (tx) => getQuotePdf(tx, quoteId));
   const loadInvoicePdf = (invoiceId: string) => withOrgContext(deps.db, system, (tx) => getInvoicePdf(tx, invoiceId));
-  const result = await executeAction(action.kind, action.payload, { email: deps.email, loadQuotePdf, loadInvoicePdf }, claim.context);
+  const loadReminderState = (invoiceId: string) => withOrgContext(deps.db, system, (tx) => reminderGuardState(tx, invoiceId));
+  const result = await executeAction(action.kind, action.payload, { email: deps.email, loadQuotePdf, loadInvoicePdf, loadReminderState }, claim.context);
   await withOrgContext(deps.db, system, async (tx) => {
     await finishPendingAction(tx, { id: job.actionId, outcome: result.ok ? null : result.outcome });
     if (result.ok && action.kind === "QUOTE_EMAIL") {
@@ -45,6 +60,10 @@ export async function processActionJob(deps: ProcessDeps, job: ActionJob): Promi
     if (result.ok && action.kind === "INVOICE_EMAIL") {
       const p = parseActionPayload("INVOICE_EMAIL", action.payload);
       if (p.ok) await recordInvoiceEmailed(tx, { invoiceId: p.payload.invoiceId, userId: action.approvedBy, sha256: p.payload.pdfSha256 });
+    }
+    if (result.ok && action.kind === "INVOICE_REMINDER") {
+      const p = parseActionPayload("INVOICE_REMINDER", action.payload);
+      if (p.ok) await recordInvoiceReminded(tx, { invoiceId: p.payload.invoiceId, userId: action.approvedBy, sha256: p.payload.pdfSha256 });
     }
   });
   return result.ok ? "DONE" : "FAILED";

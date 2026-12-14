@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { approvePendingAction, auditLogs, cancelPendingAction, createPendingAction, payloadSha256, pendingActions, withOrgContext } from "@timbak/db";
-import { appDb, ownerDb, seedOrg, seedQuoteReadyOrg, seedSignedQuote, type SeededOrg } from "@timbak/db/testing";
+import { approvePendingAction, auditLogs, cancelPendingAction, createPendingAction, payloadSha256, pendingActions, prepareReminders, recordPayment, setRemindersStopped, withOrgContext } from "@timbak/db";
+import { appDb, markInvoiceEmailed, ownerDb, seedIssuedInvoice, seedOrg, seedQuoteReadyOrg, seedSignedQuote, type SeededOrg } from "@timbak/db/testing";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFakeSender, type EmailSender } from "../providers/email.js";
@@ -183,6 +183,60 @@ describe("worker : envoi d'un devis signé (T2.2 étape 2)", () => {
     });
     const sender = createFakeSender();
     expect(await processActionJob(deps(sender, plus(5000)), job)).toBe("FAILED");
+    expect(sender.sentEmails).toHaveLength(0);
+  });
+});
+
+describe("relance d'impayé : garde juste avant l'envoi (T2.5)", () => {
+  const NOW = new Date("2027-01-18T09:00:00Z");
+  /** Facture échue le 15/01, transmise, relance préparée puis validée par le dirigeant ; réveil 5 s plus tard. */
+  async function approvedReminder(label: string) {
+    const o = await seedQuoteReadyOrg(owner, label);
+    const i = await seedIssuedInvoice(app, o, { issuedOn: "2027-01-01", dueOn: "2027-01-15" });
+    await markInvoiceEmailed(app, o, i.invoiceId, i.number);
+    await withOrgContext(app.db, { orgId: o.orgId, role: "SYSTEM" }, (tx) => prepareReminders(tx, "2027-01-18"));
+    const [a] = await owner.db.select().from(pendingActions).where(and(eq(pendingActions.organizationId, o.orgId), eq(pendingActions.kind, "INVOICE_REMINDER")));
+    const approvalId = randomUUID();
+    await withOrgContext(app.db, { orgId: o.orgId, userId: o.adminId, role: "ADMIN" }, (tx) => approvePendingAction(tx, { id: a!.id, userId: o.adminId, payloadSha256: a!.payloadSha256, now: NOW, approvalId }));
+    return { o, i, action: a!, job: { orgId: o.orgId, actionId: a!.id, approvalId } };
+  }
+  const run = (job: ActionJob, sender: EmailSender) => processActionJob({ db: app.db, email: sender, now: () => new Date(NOW.getTime() + 5000) }, job);
+  const reminded = (invoiceId: string) => owner.db.select().from(auditLogs).where(and(eq(auditLogs.entityId, invoiceId), eq(auditLogs.action, "INVOICE_REMINDED")));
+
+  it("facture inchangée → partie une fois, texte et facture jointe exacts, « relance envoyée » au journal", async () => {
+    const { o, i, action, job } = await approvedReminder("RemOk");
+    const sender = createFakeSender();
+    expect(await run(job, sender)).toBe("DONE");
+    expect(sender.sentEmails).toHaveLength(1);
+    const p = action.payload as { subject: string; text: string; to: string; pdfSha256: string };
+    expect(sender.sentEmails[0]).toMatchObject({ to: p.to, subject: p.subject, text: p.text });
+    expect(sender.sentEmails[0]!.attachments![0]!.name).toBe(`Facture-${i.number}.pdf`);
+    const rows = await reminded(i.invoiceId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ userId: o.adminId, sha256: p.pdfSha256, organizationId: o.orgId, entityType: "INVOICE" });
+  });
+
+  it("paiement partiel pendant les 5 s → rien ne part ; l'étape revient au passage suivant avec le nouveau montant", async () => {
+    const { o, i, job } = await approvedReminder("RemPay");
+    await withOrgContext(app.db, { orgId: o.orgId, userId: o.adminId, role: "ADMIN" }, (tx) => recordPayment(tx, i.invoiceId, { paidOn: "2027-01-18", method: "VIREMENT", amountCents: 3000 }, o.adminId));
+    const sender = createFakeSender();
+    expect(await run(job, sender)).toBe("FAILED");
+    expect(sender.sentEmails).toHaveLength(0);
+    expect((await rowOf(job.actionId)).outcome).toBe("ERREUR");
+    expect(await reminded(i.invoiceId)).toHaveLength(0);
+    expect(await withOrgContext(app.db, { orgId: o.orgId, role: "SYSTEM" }, (tx) => prepareReminders(tx, "2027-01-18"))).toMatchObject({ prepared: 1 });
+    const [again] = await owner.db
+      .select()
+      .from(pendingActions)
+      .where(and(eq(pendingActions.organizationId, o.orgId), eq(pendingActions.kind, "INVOICE_REMINDER"), eq(pendingActions.status, "PENDING_APPROVAL")));
+    expect((again!.payload as { balanceCents: number }).balanceCents).toBe(7800);
+  });
+
+  it("relances arrêtées pendant les 5 s → rien ne part", async () => {
+    const { o, i, job } = await approvedReminder("RemStop");
+    await withOrgContext(app.db, { orgId: o.orgId, userId: o.adminId, role: "ADMIN" }, (tx) => setRemindersStopped(tx, i.invoiceId, true, o.adminId));
+    const sender = createFakeSender();
+    expect(await run(job, sender)).toBe("FAILED");
     expect(sender.sentEmails).toHaveLength(0);
   });
 });

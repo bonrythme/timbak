@@ -5,7 +5,7 @@ import { fullyCreditedIds } from "./invoice-deposits.js";
 import { invoiceFigures } from "./invoices.js";
 import type { Db, Tx } from "./org-context.js";
 import { createPendingAction, withdrawPendingAction } from "./pending-actions.js";
-import { clients, companyMemory, invoiceDepositDeductions, invoiceDocuments, invoiceReminders, invoiceReminderStops, invoices, organizations, pendingActions, users } from "./schema/index.js";
+import { auditLogs, clients, companyMemory, invoiceDepositDeductions, invoiceDocuments, invoiceReminders, invoiceReminderStops, invoices, organizations, pendingActions, users } from "./schema/index.js";
 
 /**
  * Relances d'impayés (T2.5, ADR-035). Le passage horaire prépare, pour chaque facture échue déjà transmise au client,
@@ -301,6 +301,18 @@ export async function setRemindersStopped(tx: Tx, invoiceId: string, stopped: bo
   await tx.insert(invoiceReminderStops).values({ organizationId: ORG, invoiceId, stopped, by: userId });
   if (stopped) await withdrawStaleReminders(tx, invoiceId);
   return "OK";
+}
+
+/** Garde à l'envoi (exécuteur) : état relu juste avant le départ. La règle des 60 jours ne s'applique pas ici. */
+export async function reminderGuardState(tx: Tx, invoiceId: string): Promise<{ status: string; balanceCents: number; excluded: boolean } | null> {
+  const f = (await reminderFacts(tx, [invoiceId])).get(invoiceId);
+  if (!f) return null;
+  return { status: "EMISE", balanceCents: f.balanceCents, excluded: !f.open || f.platformBlocked || f.stopped };
+}
+
+/** Après une relance partie : « relance envoyée » au journal d'audit, avec l'empreinte du PDF joint. */
+export async function recordInvoiceReminded(tx: Tx, input: { invoiceId: string; userId: string | null; sha256: string }): Promise<void> {
+  await tx.insert(auditLogs).values({ organizationId: ORG, userId: input.userId, action: "INVOICE_REMINDED", entityType: "INVOICE", entityId: input.invoiceId, sha256: input.sha256 });
 }
 
 /** Vrai si le dirigeant a arrêté les relances de cette facture (dernière ligne). */

@@ -134,3 +134,50 @@ describe("exécuteur INVOICE_EMAIL (T2.3)", () => {
     expect(email.sentEmails).toHaveLength(0);
   });
 });
+
+describe("exécuteur INVOICE_REMINDER (T2.5) : garde juste avant l'envoi", () => {
+  const pdf = Buffer.from("%PDF-1.7 facture");
+  const sha = createHash("sha256").update(pdf).digest("hex");
+  const reminder = {
+    invoiceId: "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    invoiceNumber: "F-2027-0012",
+    step: 2,
+    pdfSha256: sha,
+    balanceCents: 48_000,
+    dueOn: "2027-01-15",
+    to: "garage@exemple.invalid",
+    toName: "Garage Rivière",
+    subject: "Relance — Facture F-2027-0012 — Plomberie",
+    text: "Bonjour,\nSauf erreur de notre part…",
+  };
+  const loadInvoicePdf = async () => ({ number: "F-2027-0012", status: "EMISE", pdf, sha256: sha });
+  const state = (s: Partial<{ status: string; balanceCents: number; excluded: boolean }> | null) => async () => (s ? { status: "EMISE", balanceCents: 48_000, excluded: false, ...s } : null);
+
+  it("facture inchangée → la relance part une fois, texte exact, facture jointe", async () => {
+    const email = createFakeSender();
+    expect(await executeAction("INVOICE_REMINDER", reminder, { email, loadInvoicePdf, loadReminderState: state({}) }, context)).toEqual({ ok: true });
+    expect(email.sentEmails).toHaveLength(1);
+    expect(email.sentEmails[0]).toMatchObject({ to: reminder.to, toName: reminder.toName, subject: reminder.subject, text: reminder.text, ...context });
+    expect(email.sentEmails[0]!.attachments).toEqual([{ name: "Facture-F-2027-0012.pdf", content: pdf }]);
+  });
+
+  it("reste à payer changé, facture exclue (arrêtée, rejetée, refusée, payée), plus émise, introuvable ou panne → ERREUR, rien ne part", async () => {
+    const email = createFakeSender();
+    const cases = [
+      state({ balanceCents: 18_000 }),
+      state({ excluded: true }),
+      state({ status: "BROUILLON" }),
+      state(null),
+      async () => {
+        throw new Error("base indisponible");
+      },
+    ];
+    for (const loadReminderState of cases) expect(await executeAction("INVOICE_REMINDER", reminder, { email, loadInvoicePdf, loadReminderState }, context)).toEqual({ ok: false, outcome: "ERREUR" });
+    // Sans lecteur d'état : jamais d'envoi à l'aveugle.
+    expect(await executeAction("INVOICE_REMINDER", reminder, { email, loadInvoicePdf }, context)).toEqual({ ok: false, outcome: "ERREUR" });
+    // PDF remplacé : même contrôle que l'envoi d'une facture.
+    const other = async () => ({ number: "F-2027-0012", status: "EMISE", pdf: Buffer.from("%PDF autre"), sha256: sha });
+    expect(await executeAction("INVOICE_REMINDER", reminder, { email, loadInvoicePdf: other, loadReminderState: state({}) }, context)).toEqual({ ok: false, outcome: "ERREUR" });
+    expect(email.sentEmails).toHaveLength(0);
+  });
+});
