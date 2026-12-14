@@ -4,3 +4,6 @@ export * from "./csv.js";
 export * from "./ofx.js";
 export * from "./dedup.js";
 export * from "./pdf-statement.js";
+export * from "./matching.js";
+export * from "./vat-due.js";
+export * from "./available.js";
