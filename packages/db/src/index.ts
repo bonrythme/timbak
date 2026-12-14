@@ -64,19 +64,23 @@ export {
 } from "./quotes.js";
 export { getQuoteEmailDraft, prepareQuoteEmail, type QuoteEmailError } from "./quote-email.js";
 export {
+  correctInvoice,
   createInvoiceDraft,
   deleteInvoiceDraft,
   draftFromQuote,
   getInvoice,
   InvoiceStockError,
   issueBlockers,
+  issueCreditNote,
   issueInvoice,
   listInvoices,
   liveInvoiceForQuote,
   lockInvoice,
   saveInvoiceDraft,
+  type CreditError,
   type InvoiceDraftError,
   type IssueDeps,
   type IssueError,
 } from "./invoices.js";
 export { getInvoiceSettings, getInvoiceSettingsDto, putInvoiceSettings, setCounterStart } from "./invoice-settings.js";
+export { cancelPayment, recordPayment, type PaymentError } from "./invoice-payments.js";

@@ -1,8 +1,12 @@
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import {
+  creditNoteTotals,
+  creditableQty,
   documentTotals,
   dueDate,
+  isWholeForUnit,
+  type CreditNoteRequest,
   formatInvoiceNumber,
   invoiceMentions,
   legalFormLabel,
@@ -549,6 +553,8 @@ interface EmitInput {
   deps: Pick<IssueDeps, "now" | "buildPdf">;
   /** Mouvements de stock, faits après l'attribution du numéro et avant le PDF. */
   stock: () => Promise<void>;
+  /** Avoir : le client tel qu'il a été figé sur la facture créditée. */
+  clientSnap?: InvoiceClientSnapshot;
 }
 
 /**
@@ -568,8 +574,9 @@ async function emit(tx: Tx, e: EmitInput): Promise<{ number: string; sha256: str
   const number = formatInvoiceNumber(series, year, seq);
 
   const [org] = await tx.select().from(organizations);
-  const client = inv.clientId ? await getClient(tx, inv.clientId) : null;
-  if (!org || !client || !client.kind) throw new Error("emit : données lues incohérentes");
+  const live = e.clientSnap ? null : inv.clientId ? await getClient(tx, inv.clientId) : null;
+  const client = e.clientSnap ?? (live?.kind ? { ...live, kind: live.kind } : null);
+  if (!org || !client) throw new Error("emit : données lues incohérentes");
   const settings = await getInvoiceSettings(tx);
   const quoteSettings = await getQuoteSettings(tx);
   const [quote] = inv.quoteId ? await tx.select({ number: quotes.number }).from(quotes).where(eq(quotes.id, inv.quoteId)) : [];
@@ -705,5 +712,186 @@ export async function issueInvoice(tx: Tx, id: string, deps: IssueDeps): Promise
     return { error: "TOTAL_TROP_GRAND" };
   }
   if (totals.totalTtcCents !== deps.seen.totalTtcCents) return { error: "FACTURE_CHANGEE" };
-  return emit(tx, { inv, lines, vatBps, totals, chargesVat, today, territory, credited: null, deps, stock: () => issueStockFor(tx, id, inv.quoteId, lines) });
+  const r = await emit(tx, { inv, lines, vatBps, totals, chargesVat, today, territory, credited: null, deps, stock: () => issueStockFor(tx, id, inv.quoteId, lines) });
+  if (inv.correctsInvoiceId) await carryPayments(tx, inv.correctsInvoiceId, id, r.number);
+  return r;
+}
+
+// ---------------------------------------------------------------- Avoirs et correction (niveau 3)
+
+export type CreditError = "INTROUVABLE" | "PAS_UNE_FACTURE_EMISE" | "QUANTITE_TROP_GRANDE" | "RIEN_A_CREDITER";
+type CreditDeps = Pick<IssueDeps, "now" | "userId" | "buildPdf">;
+
+/** Totaux déjà crédités sur une facture (avoirs émis), par taux. */
+async function creditedTotals(tx: Tx, invoiceId: string): Promise<{ totalHtCents: number; byRate: { vatBp: number; baseCents: number; vatCents: number }[] }> {
+  const [ht] = await tx
+    .select({ ht: sql<string>`coalesce(sum(${invoices.totalHtCents}), 0)::text` })
+    .from(invoices)
+    .where(and(eq(invoices.creditedInvoiceId, invoiceId), eq(invoices.status, "EMISE")));
+  const rates = await tx
+    .select({ vatBp: invoiceVatTotals.vatBp, base: sql<string>`sum(${invoiceVatTotals.baseCents})::text`, vat: sql<string>`sum(${invoiceVatTotals.vatCents})::text` })
+    .from(invoiceVatTotals)
+    .innerJoin(invoices, eq(invoices.id, invoiceVatTotals.invoiceId))
+    .where(and(eq(invoices.creditedInvoiceId, invoiceId), eq(invoices.status, "EMISE")))
+    .groupBy(invoiceVatTotals.vatBp);
+  return { totalHtCents: Number(ht?.ht ?? 0), byRate: rates.map((r) => ({ vatBp: r.vatBp, baseCents: Number(r.base), vatCents: Number(r.vat) })) };
+}
+
+/**
+ * Émet un avoir sur une facture émise (conception §8) : facture d'origine verrouillée, quantités restantes contrôlées,
+ * série A, totaux plafonnés au reste (`creditNoteTotals`), PDF, journal, puis « Retour client » pour les articles cochés.
+ * Jamais proposé ni préparé par l'assistant (niveau 3, CLAUDE.md §6).
+ */
+export async function issueCreditNote(tx: Tx, invoiceId: string, req: Omit<CreditNoteRequest, "reason"> & { reason?: string | null }, deps: CreditDeps): Promise<{ id: string; number: string; sha256: string } | { error: CreditError }> {
+  const orig = await lockInvoice(tx, invoiceId);
+  if (!orig) return { error: "INTROUVABLE" };
+  if (orig.kind !== "FACTURE" || orig.status !== "EMISE") return { error: "PAS_UNE_FACTURE_EMISE" };
+  const lines = await loadLines(tx, invoiceId);
+  const done = await creditedByLine(tx, invoiceId);
+  const rest = new Map(lines.map((l) => [l.id, creditableQty(l.qtyMilli, done.get(l.id) ?? 0)]));
+
+  let wanted: { line: LineRow; qtyMilli: number; backToStock: boolean }[];
+  if (req.mode === "TOUT") {
+    wanted = lines.filter((l) => rest.get(l.id)! > 0).map((l) => ({ line: l, qtyMilli: rest.get(l.id)!, backToStock: Boolean(req.backToStock) && l.stocked }));
+  } else {
+    wanted = [];
+    for (const w of req.lines ?? []) {
+      const line = lines.find((l) => l.id === w.lineId);
+      if (!line) return { error: "INTROUVABLE" };
+      if (w.qtyMilli > rest.get(line.id)!) return { error: "QUANTITE_TROP_GRANDE" };
+      if (!isWholeForUnit(w.qtyMilli, line.unit)) return { error: "QUANTITE_TROP_GRANDE" };
+      wanted.push({ line, qtyMilli: w.qtyMilli, backToStock: w.backToStock && line.stocked });
+    }
+    wanted.sort((a, b) => a.line.position - b.line.position);
+  }
+  if (wanted.length === 0) return { error: "RIEN_A_CREDITER" };
+  const creditsEverything = lines.every((l) => rest.get(l.id)! === (wanted.find((w) => w.line.id === l.id)?.qtyMilli ?? 0));
+
+  const chargesVat = orig.chargesVat ?? true;
+  const invoiceRates = (await tx.select().from(invoiceVatTotals).where(eq(invoiceVatTotals.invoiceId, invoiceId))).map((r) => ({ vatBp: r.vatBp, baseCents: r.baseCents, vatCents: r.vatCents }));
+  const totals = creditNoteTotals({
+    lines: wanted.map((w) => ({ qtyMilli: w.qtyMilli, unitPriceCents: w.line.unitPriceCents, vatBp: w.line.vatBp ?? 0 })),
+    invoice: { totalHtCents: orig.totalHtCents ?? 0, byRate: invoiceRates },
+    credited: await creditedTotals(tx, invoiceId),
+    creditsEverything,
+    chargesVat,
+  });
+
+  const [avoir] = await tx
+    .insert(invoices)
+    .values({
+      organizationId: ORG,
+      kind: "AVOIR",
+      clientId: orig.clientId,
+      creditedInvoiceId: invoiceId,
+      site: orig.site,
+      operationDate: orig.operationDate,
+      purchaseOrder: orig.purchaseOrder,
+      paymentDays: orig.paymentDays,
+      note: req.reason ?? null,
+      createdBy: deps.userId,
+    })
+    .returning();
+  if (!avoir) throw new Error("issueCreditNote : avoir non créé");
+  await tx.insert(invoiceLines).values(
+    wanted.map((w, position) => ({
+      organizationId: ORG,
+      invoiceId: avoir.id,
+      position,
+      catalogItemId: w.line.catalogItemId,
+      creditedLineId: w.line.id,
+      label: w.line.label,
+      unit: w.line.unit,
+      qtyMilli: w.qtyMilli,
+      unitPriceCents: w.line.unitPriceCents,
+      vatCategory: w.line.vatCategory,
+      nature: w.line.nature,
+      backToStock: w.backToStock,
+    })),
+  );
+  const avoirLines = await loadLines(tx, avoir.id);
+  const territory = await orgTerritory(tx);
+  const today = localDate(deps.now, territory);
+  const r = await emit(tx, {
+    inv: avoir,
+    lines: avoirLines,
+    vatBps: wanted.map((w) => w.line.vatBp ?? 0),
+    totals,
+    chargesVat,
+    today,
+    territory,
+    credited: { number: orig.number!, issuedOn: orig.issuedOn! },
+    clientSnap: orig.clientSnapshot as InvoiceClientSnapshot,
+    deps,
+    stock: async () => {
+      const back = new Map<string, number>();
+      for (const l of avoirLines) if (l.backToStock && l.catalogItemId) back.set(l.catalogItemId.toLowerCase(), (back.get(l.catalogItemId.toLowerCase()) ?? 0) + l.qtyMilli);
+      for (const itemId of lockOrder(back.keys())) await move(tx, { itemId, kind: "RETOUR_CLIENT", qtyMilli: back.get(itemId)!, source: { kind: "FACTURE", id: avoir.id } });
+    },
+  });
+  return { id: avoir.id, ...r };
+}
+
+/**
+ * « Corriger cette facture » : dans la même transaction, avoir de tout ce qui reste (les articles restants reviennent en
+ * stock), puis copie en brouillon des lignes et quantités restantes (même client, même devis), liée à la facture corrigée.
+ * Le paiement déjà reçu est reporté à l'émission de la copie (`issueInvoice`).
+ */
+export async function correctInvoice(tx: Tx, invoiceId: string, deps: CreditDeps): Promise<{ creditNoteNumber: string; draftId: string } | { error: CreditError }> {
+  const orig = await lockInvoice(tx, invoiceId);
+  if (!orig) return { error: "INTROUVABLE" };
+  if (orig.kind !== "FACTURE" || orig.status !== "EMISE") return { error: "PAS_UNE_FACTURE_EMISE" };
+  const lines = await loadLines(tx, invoiceId);
+  const done = await creditedByLine(tx, invoiceId);
+  const remaining = lines.map((l) => ({ l, qty: l.qtyMilli - (done.get(l.id) ?? 0) })).filter((x) => x.qty > 0);
+  const credit = await issueCreditNote(tx, invoiceId, { mode: "TOUT", backToStock: true, reason: `Correction de la facture ${orig.number}` }, deps);
+  if ("error" in credit) return credit;
+  const [copy] = await tx
+    .insert(invoices)
+    .values({
+      organizationId: ORG,
+      kind: "FACTURE",
+      clientId: orig.clientId,
+      quoteId: orig.quoteId,
+      correctsInvoiceId: invoiceId,
+      site: orig.site,
+      operationDate: orig.operationDate,
+      purchaseOrder: orig.purchaseOrder,
+      paymentDays: orig.paymentDays,
+      note: orig.note,
+      createdBy: deps.userId,
+    })
+    .returning({ id: invoices.id });
+  if (!copy) throw new Error("correctInvoice : copie non créée");
+  await insertLines(
+    tx,
+    copy.id,
+    remaining.map(({ l, qty }) => ({ catalogItemId: l.catalogItemId, label: l.label, unit: l.unit, qtyMilli: qty, unitPriceCents: l.unitPriceCents, vatCategory: l.vatCategory as VatCategory, nature: l.nature })),
+  );
+  return { creditNoteNumber: credit.number, draftId: copy.id };
+}
+
+/**
+ * Copie corrigée émise : ce que le client avait payé sur la facture corrigée y est reporté (annulation sur l'ancienne,
+ * paiement de même date et même moyen sur la nouvelle), avec le journal. Même transaction que l'émission.
+ */
+async function carryPayments(tx: Tx, fromId: string, toId: string, toNumber: string): Promise<void> {
+  const [from] = await tx.select({ number: invoices.number }).from(invoices).where(eq(invoices.id, fromId));
+  const all = await tx.select().from(invoicePayments).where(eq(invoicePayments.invoiceId, fromId)).orderBy(asc(invoicePayments.createdAt));
+  const cancelled = new Set(all.flatMap((p) => (p.cancelsPaymentId ? [p.cancelsPaymentId] : [])));
+  for (const p of all) {
+    if (p.cancelsPaymentId || cancelled.has(p.id)) continue;
+    const [c] = await tx
+      .insert(invoicePayments)
+      .values({ organizationId: ORG, invoiceId: fromId, paidOn: p.paidOn, method: p.method, amountCents: p.amountCents, cancelsPaymentId: p.id, note: `Reporté sur ${toNumber}`, createdBy: USER })
+      .returning({ id: invoicePayments.id });
+    const [n] = await tx
+      .insert(invoicePayments)
+      .values({ organizationId: ORG, invoiceId: toId, paidOn: p.paidOn, method: p.method, amountCents: p.amountCents, note: `Reporté de ${from?.number ?? ""}`, createdBy: USER })
+      .returning({ id: invoicePayments.id });
+    await tx.insert(auditLogs).values([
+      { organizationId: ORG, userId: USER, action: "INVOICE_PAYMENT_CANCELLED", entityType: "INVOICE_PAYMENT", entityId: c!.id },
+      { organizationId: ORG, userId: USER, action: "INVOICE_PAYMENT_RECORDED", entityType: "INVOICE_PAYMENT", entityId: n!.id },
+    ]);
+  }
 }
