@@ -29,6 +29,10 @@ export default defineConfig({
         SIRENE_MODE: "fake",
         // Assistant simulé (développement) : lecteur de documents de l'import de factures (ADR-024).
         MISTRAL_MODE: "fake",
+        // Plateforme officielle simulée (factures reçues, T2.4 étape 3a) : inscription et factures de démonstration.
+        SUPERPDP_MODE: "fake",
+        // Base de développement partagée avec les tests d'intégration : le plafond global du jour ne bloque pas les e2e.
+        SUPERPDP_DAILY_ACTIVATIONS: "9999",
         // Transcription simulée (dictée d'un devis) : renvoie toujours « Transcription simulée. ».
         GLADIA_MODE: "fake",
         REDIS_URL: process.env["REDIS_URL"] ?? "redis://localhost:6379",

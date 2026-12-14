@@ -1,4 +1,4 @@
-import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto } from "@timbak/shared";
+import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, StatusRequestBody } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient, errorMessage, type TokenStorage } from "./api/client.js";
 import { BandeauAnnuler, type Scheduled } from "./components/BandeauAnnuler.js";
@@ -43,6 +43,9 @@ import { APointer } from "./screens/bank/APointer.js";
 import type { BankTab } from "./screens/bank/BankNav.js";
 import { ImporterReleve } from "./screens/bank/ImporterReleve.js";
 import { MonDisponible } from "./screens/bank/MonDisponible.js";
+import { ActiverFactures } from "./screens/einvoice/ActiverFactures.js";
+import { FactureRecue } from "./screens/einvoice/FactureRecue.js";
+import { FacturesRecues } from "./screens/einvoice/FacturesRecues.js";
 
 type View =
   | { name: "chargement" }
@@ -50,10 +53,13 @@ type View =
   | { name: "inscription" }
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
-  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number }
+  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number }
   | { name: "banque-import" }
   | { name: "banque-pointer" }
   | { name: "banque-dispo" }
+  | { name: "recues" }
+  | { name: "recue"; id: string }
+  | { name: "recues-reglage" }
   | { name: "recettes" }
   | { name: "recette-ajout" }
   | { name: "declarer"; periodStart: string | null }
@@ -129,6 +135,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
   const quoteEmails = useRef(new Map<string, { quote: QuoteDetailDto; form: QuoteEmailForm }>());
   // Envois de factures et d'avoirs validés (T2.3) : même règle que le devis.
   const invoiceEmails = useRef(new Map<string, { invoice: InvoiceDetailDto; form: QuoteEmailForm }>());
+  // Statuts de factures reçues (T2.4 étape 3a) : demandés au serveur, qui envoie 5 s plus tard ; [Annuler] les retire.
+  const receivedStatuses = useRef(new Map<string, string>());
 
   function flash(text: string, tone: "ok" | "info") {
     setMessage({ text, tone });
@@ -262,6 +270,24 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     }, delays[attempt]);
   }
 
+  /** C'est bon, Refuser, Je l'ai payée (T2.4 étape 3a) : le serveur enregistre et envoie 5 s plus tard, sauf [Annuler]. */
+  async function scheduleReceivedStatus(invoice: ReceivedInvoiceDetailDto, body: StatusRequestBody) {
+    try {
+      const r = await api.sendReceivedStatus(invoice.id, body);
+      const id = `recue-${r.requestId}`;
+      receivedStatuses.current.set(id, invoice.id);
+      const label = body.kind === "VALIDEE" ? "Validation envoyée dans 5 secondes" : body.kind === "PAYEE" ? "Paiement envoyé dans 5 secondes" : "Refus envoyé dans 5 secondes";
+      setScheduled((list) => [...list, { id, deadline: Date.now() + 5000, label }]);
+    } catch (e) {
+      flash(errorMessage(e, "recues"), "info");
+      setRefreshKey((n) => n + 1);
+    }
+  }
+
+  function receivedPending(invoiceId: string): boolean {
+    return scheduled.some((x) => receivedStatuses.current.get(x.id) === invoiceId);
+  }
+
   function invoicePending(invoiceId: string): string | null {
     for (const step of ["emission", "avoir", "correction", "paiement"] as const) if (isPending(invoiceKey(step, invoiceId))) return INVOICE_PENDING_TEXT[step];
     if (scheduled.some((x) => invoiceEmails.current.get(x.id)?.invoice.id === invoiceId)) return "Envoi au client en cours…";
@@ -337,6 +363,18 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       }
       return;
     }
+    const receivedId = receivedStatuses.current.get(id);
+    if (receivedId) {
+      receivedStatuses.current.delete(id);
+      try {
+        await api.cancelReceivedStatus(receivedId);
+        flash("Annulé : rien n'est parti.", "info");
+      } catch (e) {
+        flash(errorMessage(e, "recues"), "info");
+      }
+      setRefreshKey((n) => n + 1);
+      return;
+    }
     const invoiceEmail = invoiceEmails.current.get(id);
     if (invoiceEmail) {
       invoiceEmails.current.delete(id);
@@ -373,6 +411,10 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     if (quoteEmail) {
       quoteEmails.current.delete(id);
       refreshQuoteLater(quoteEmail.quote.id, quoteEmail.quote.lastEmail?.at ?? null);
+    }
+    if (receivedStatuses.current.delete(id)) {
+      // L'envoi se fait en tâche de fond juste après le délai : l'écran est relu un peu plus tard.
+      for (const ms of [1500, 4000]) setTimeout(() => setRefreshKey((n) => n + 1), ms);
     }
     const invoiceEmail = invoiceEmails.current.get(id);
     if (invoiceEmail) {
@@ -440,7 +482,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       setMicro(profile);
       const microData = profile && a?.declarationPeriod ? await microHome() : null;
       const toMatch = (await api.bankAvailable().catch(() => null))?.toMatchCount ?? 0;
-      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch });
+      const toReview = (await api.einvoiceStatus().catch(() => null))?.toReview ?? 0;
+      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview });
     } catch {
       setView({ name: "connexion" });
     }
@@ -507,6 +550,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           onFigures={microTab}
           toMatch={view.toMatch ?? 0}
           onBank={bankTab}
+          toReview={view.toReview ?? 0}
+          onReceived={() => setView({ name: "recues" })}
           onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
         />
       );
@@ -605,6 +650,30 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           onConfirmTaxes={() => api.me().then((me) => setView({ name: "parcours", me, only: "TAXES", then: { name: "banque-dispo" } }), () => undefined)}
           onTab={bankTab}
           onBack={() => void enter()}
+        />
+      );
+    case "recues":
+      return <FacturesRecues api={api} refreshKey={refreshKey} onOpen={(id) => setView({ name: "recue", id })} onSettings={() => setView({ name: "recues-reglage" })} onBack={() => void enter()} />;
+    case "recue":
+      return (
+        <FactureRecue
+          key={view.id}
+          api={api}
+          id={view.id}
+          refreshKey={refreshKey}
+          canDownload={canDownload}
+          pending={receivedPending(view.id)}
+          onStatus={(invoice, body) => void scheduleReceivedStatus(invoice, body)}
+          onBack={() => setView({ name: "recues" })}
+        />
+      );
+    case "recues-reglage":
+      return (
+        <ActiverFactures
+          api={api}
+          refreshKey={refreshKey}
+          onVerifySiret={() => api.me().then((me) => setView({ name: "parcours", me, only: "IDENTITY", then: { name: "recues-reglage" } }), () => undefined)}
+          onBack={() => setView({ name: "recues" })}
         />
       );
     case "catalogue":

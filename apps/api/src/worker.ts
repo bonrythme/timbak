@@ -1,7 +1,8 @@
 import { createDb } from "@timbak/db";
 import { createBullScheduler } from "./actions/bull-scheduler.js";
 import { startActionWorker } from "./actions/worker-runtime.js";
-import { assertAiReady, emailSenderFor, loadConfig } from "./config.js";
+import { assertAiReady, einvoicePlatformFor, emailSenderFor, loadConfig } from "./config.js";
+import { startEinvoiceWorker } from "./einvoice/bull-einvoice.js";
 
 /** Worker des actions validées (T1.2, ADR-022), lancé à part de l'API : un redémarrage de l'API ne coupe pas un envoi. */
 const config = loadConfig(process.env);
@@ -17,6 +18,17 @@ const worker = startActionWorker({
   sweepEveryMs: 60_000,
   log: (event, fields) => console.log(JSON.stringify({ worker: event, ...fields })),
 });
+// Factures électroniques (T2.4 étape 3a, ADR-032) : lecture toutes les 15 minutes et envois de statuts.
+const einvoicePlatform = einvoicePlatformFor(config);
+const einvoiceWorker = einvoicePlatform
+  ? await startEinvoiceWorker({
+      db,
+      platform: einvoicePlatform,
+      tokenKey: config.einvoice.tokenKey,
+      redisUrl: config.redisUrl,
+      log: (event, fields) => console.log(JSON.stringify({ factures_electroniques: event, ...fields })),
+    })
+  : null;
 console.log(JSON.stringify({ worker: "pret" }));
 
 let stopping = false;
@@ -24,6 +36,7 @@ async function stop(): Promise<void> {
   if (stopping) return;
   stopping = true;
   await worker.close();
+  await einvoiceWorker?.close();
   await scheduler.close();
   await closeDb();
   process.exit(0);

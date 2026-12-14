@@ -125,6 +125,28 @@ describe("garde-fou RLS", () => {
     }
   });
 
+  it("les fonctions des factures électroniques appartiennent à timbak_einvoice, sans connexion ni exemption, et fixent leur search_path", async () => {
+    const rows = await owner.db.execute<{ fn: string; owner: string; definer: boolean; config: string[] | null }>(sql`
+      select p.proname as fn, pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig as config
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'einvoice_private' order by p.proname`);
+    expect(rows.map((r) => r.fn)).toEqual(["activations_since", "orgs_to_sync", "resolve_activation", "siren_taken"]);
+    for (const r of rows) {
+      expect({ fn: r.fn, owner: r.owner, definer: r.definer, searchPath: r.config?.some((c) => c.startsWith("search_path=")) }).toEqual({
+        fn: r.fn,
+        owner: "timbak_einvoice",
+        definer: true,
+        searchPath: true,
+      });
+    }
+    const role = await owner.db.execute<{ login: boolean; bypass: boolean; superuser: boolean }>(sql`
+      select rolcanlogin as login, rolbypassrls as bypass, rolsuper as superuser from pg_roles where rolname = 'timbak_einvoice'`);
+    expect(role[0]).toEqual({ login: false, bypass: false, superuser: false });
+    // Ce rôle ne fait que lire, et seulement trois tables.
+    const grants = await owner.db.execute<{ t: string; p: string }>(sql`
+      select table_name as t, privilege_type as p from information_schema.role_table_grants where grantee = 'timbak_einvoice' order by 1, 2`);
+    expect(grants.map((g) => `${g.t}:${g.p}`)).toEqual(["einvoice_activation_links:SELECT", "einvoice_connections:SELECT", "sessions:SELECT"]);
+  });
+
   it("le rôle de l'API ne possède aucune table", async () => {
     const rows = await owner.db.execute<{ n: number }>(
       sql`select count(*)::int as n from pg_tables where schemaname = 'public' and tableowner = 'timbak_app'`,

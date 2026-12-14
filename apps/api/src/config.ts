@@ -1,6 +1,8 @@
 import { hasPrice } from "@timbak/shared";
 import { createBrevoSender } from "./providers/brevo.js";
 import { createConsoleSender, type EmailSender } from "./providers/email.js";
+import { createFakeEInvoicePlatform, type EInvoicePlatform } from "./providers/einvoice.js";
+import { createSuperPdpPlatform } from "./providers/superpdp.js";
 import { createFakeLlm, type Llm } from "./providers/llm.js";
 import { createGladiaTranscriber } from "./providers/gladia.js";
 import { createFakeDocumentReader, type DocumentReader } from "./providers/document-reader.js";
@@ -30,6 +32,40 @@ export interface Config {
     /** Lecture de document (ADR-024) : `MISTRAL_OCR_MODEL` avec la clé Mistral ; sinon l'import de factures est caché. */
     documents: { mode: "live"; apiKey: string; model: string } | { mode: "fake" } | { mode: "off" };
   };
+  /**
+   * Factures électroniques (T2.4 étape 3a, ADR-032). `off` : fonction cachée. `fake` : plateforme simulée (développement,
+   * tests de bout en bout), interdite en production. Les secrets ne sont jamais journalisés.
+   */
+  einvoice:
+    | { mode: "off" | "fake"; tokenKey: Buffer; dailyActivations: number }
+    | { mode: "sandbox" | "production"; clientId: string; clientSecret: string; redirectUri: string; tokenKey: Buffer; dailyActivations: number };
+}
+
+/** Clé de développement du mode simulé seulement (aucune donnée réelle n'est chiffrée avec). */
+const FAKE_EINVOICE_KEY = Buffer.alloc(32, 0x5a);
+
+function loadEinvoice(env: NodeJS.ProcessEnv, isProduction: boolean): Config["einvoice"] {
+  const mode = env["SUPERPDP_MODE"]?.trim() || "off";
+  const dailyRaw = env["SUPERPDP_DAILY_ACTIVATIONS"]?.trim();
+  const dailyActivations = dailyRaw && /^\d{1,4}$/.test(dailyRaw) ? Number(dailyRaw) : 20;
+  if (mode === "off") return { mode, tokenKey: FAKE_EINVOICE_KEY, dailyActivations };
+  if (mode === "fake") {
+    if (isProduction) throw new Error("SUPERPDP_MODE=fake est interdit en production.");
+    return { mode, tokenKey: FAKE_EINVOICE_KEY, dailyActivations };
+  }
+  if (mode !== "sandbox" && mode !== "production") throw new Error("SUPERPDP_MODE doit valoir fake, sandbox ou production.");
+  if (mode === "sandbox" && isProduction) throw new Error("SUPERPDP_MODE=sandbox est interdit en production.");
+  const clientId = env["SUPERPDP_CLIENT_ID"]?.trim();
+  const clientSecret = env["SUPERPDP_CLIENT_SECRET"]?.trim();
+  const redirectUri = env["SUPERPDP_REDIRECT_URI"]?.trim();
+  const keyB64 = env["SUPERPDP_TOKEN_KEY"]?.trim();
+  if (!clientId || !clientSecret || !redirectUri || !keyB64) {
+    throw new Error("SUPERPDP_CLIENT_ID, SUPERPDP_CLIENT_SECRET, SUPERPDP_REDIRECT_URI et SUPERPDP_TOKEN_KEY sont obligatoires.");
+  }
+  if (!/^https:\/\/[^\s]+$/.test(redirectUri)) throw new Error("SUPERPDP_REDIRECT_URI doit être une adresse https.");
+  const tokenKey = Buffer.from(keyB64, "base64");
+  if (tokenKey.length !== 32) throw new Error("SUPERPDP_TOKEN_KEY doit faire 32 octets (en base64).");
+  return { mode, clientId, clientSecret, redirectUri, tokenKey, dailyActivations };
 }
 
 /** Valeur factice de `.env.example` : interdite en production. */
@@ -73,7 +109,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (gladiaMode === "fake" && isProduction) throw new Error("GLADIA_MODE=fake est interdit en production.");
   const gladiaKey = env["GLADIA_API_KEY"]?.trim() || null;
   const transcriber: Config["ai"]["transcriber"] = gladiaMode === "fake" ? { mode: "fake" } : gladiaKey ? { mode: "live", apiKey: gladiaKey } : { mode: "off" };
+  const einvoice = loadEinvoice(env, isProduction);
   return {
+    einvoice,
     sirene,
     ai: { llm, transcriber, documents },
     appDatabaseUrl,
@@ -90,6 +128,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     // Nombre de proxys de confiance devant l'API (1 derrière Coolify) : ne jamais faire confiance à toute la chaîne.
     trustProxy: /^\d+$/.test(env["TRUST_PROXY"] ?? "") ? Number(env["TRUST_PROXY"]) : false,
   };
+}
+
+/** Plateforme de facture électronique selon la configuration ; `null` = fonction cachée (`off`). */
+export function einvoicePlatformFor(config: Config): EInvoicePlatform | null {
+  const c = config.einvoice;
+  if (!("clientId" in c)) return c.mode === "fake" ? createFakeEInvoicePlatform({ demo: true }) : null;
+  return createSuperPdpPlatform({ mode: c.mode, clientId: c.clientId, clientSecret: c.clientSecret, redirectUri: c.redirectUri });
 }
 
 /** Mode console seulement si EMAIL_MODE=console (développement ; refusé en production par loadConfig). */

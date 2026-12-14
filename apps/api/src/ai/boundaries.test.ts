@@ -19,9 +19,13 @@ describe("frontières des fournisseurs de l'assistant", () => {
     const hits = all.filter((f) => /api(\.eu)?\.mistral\.ai|api\.gladia\.io/i.test(f.text)).map((f) => f.path);
     expect(hits.sort()).toEqual(["apps/api/src/providers/gladia.ts", "apps/api/src/providers/mistral.ts"]);
   });
+  it("seul providers/superpdp.ts contient l'adresse de la plateforme officielle, et seul config.ts l'importe", () => {
+    expect(all.filter((f) => /superpdp\.tech/i.test(f.text)).map((f) => f.path)).toEqual(["apps/api/src/providers/superpdp.ts"]);
+    expect(all.filter((f) => /from\s+["'][^"']*providers\/superpdp(\.js)?["']/.test(f.text)).map((f) => f.path)).toEqual(["apps/api/src/config.ts"]);
+  });
   it("aucun fichier de apps/api/src/ai/ n'importe Brevo, l'email ou un fournisseur concret", () => {
     for (const f of all.filter((x) => x.path.startsWith("apps/api/src/ai/"))) {
-      expect({ file: f.path, bad: /from\s+["'][^"']*providers\/(brevo|email|mistral|gladia|sirene)/.test(f.text) }).toEqual({ file: f.path, bad: false });
+      expect({ file: f.path, bad: /from\s+["'][^"']*providers\/(brevo|email|mistral|gladia|sirene|einvoice|superpdp)/.test(f.text) }).toEqual({ file: f.path, bad: false });
     }
   });
   it("tool-handlers.ts n'importe ni @timbak/db ni un fournisseur", () => {

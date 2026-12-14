@@ -6,12 +6,12 @@ import { createFakeSender, type EmailSender } from "./providers/email.js";
 import type { Llm } from "./providers/llm.js";
 import type { Transcriber } from "./providers/transcriber.js";
 import { createFakeDirectory } from "./providers/sirene-fake.js";
-import { buildServer } from "./server.js";
+import { buildServer, type ServerDeps } from "./server.js";
 
 export const TEST_SECRET = "secret-de-test-uniquement-0123456789";
 
 /** Serveur de test : faux expéditeur (éventuellement lent), horloge réglable, journaux capturés. */
-export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: number; documentReader?: DocumentReader | null; llm?: Llm | null; transcriber?: Transcriber | null } = {}) {
+export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: number; documentReader?: DocumentReader | null; llm?: Llm | null; transcriber?: Transcriber | null; einvoice?: ServerDeps["einvoice"] } = {}) {
   const email = createFakeSender();
   const sender: EmailSender = opts.emailDelayMs
     ? {
@@ -40,6 +40,7 @@ export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: nu
     documentReader: opts.documentReader ?? null,
     llm: opts.llm ?? null,
     transcriber: opts.transcriber ?? null,
+    ...(opts.einvoice ? { einvoice: opts.einvoice } : {}),
     now: () => clock.now,
     logger: { level: "info", stream },
   });

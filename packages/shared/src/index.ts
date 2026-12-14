@@ -12,3 +12,4 @@ export * from "./dates/index.js";
 export * from "./invoices/index.js";
 export * from "./micro/index.js";
 export * from "./bank/index.js";
+export * from "./einvoice/index.js";

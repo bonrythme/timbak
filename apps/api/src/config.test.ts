@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, llmFor, loadConfig, transcriberFor } from "./config.js";
+import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, einvoicePlatformFor, llmFor, loadConfig, transcriberFor } from "./config.js";
 
 const base = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", EMAIL_MODE: "console" };
 const prod = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", NODE_ENV: "production" };
@@ -113,5 +113,39 @@ describe("configuration : lecture de document (ADR-024)", () => {
     expect(warnings).toHaveLength(2);
     await expect(checkDocumentsReady(loadConfig(base), models([]))).resolves.toBe(false);
     await expect(checkDocumentsReady(loadConfig({ ...base, MISTRAL_MODE: "fake" }), models([]))).resolves.toBe(true);
+  });
+});
+
+describe("factures électroniques (SUPERPDP_*)", () => {
+  const key = Buffer.alloc(32, 7).toString("base64");
+  const live = { SUPERPDP_CLIENT_ID: "id", SUPERPDP_CLIENT_SECRET: "s", SUPERPDP_REDIRECT_URI: "https://api.timbak.fr/einvoice/callback", SUPERPDP_TOKEN_KEY: key };
+  it("sans mode : désactivé ; fake : clé de développement, 20 activations par jour par défaut", () => {
+    expect(loadConfig(base).einvoice.mode).toBe("off");
+    const c = loadConfig({ ...base, SUPERPDP_MODE: "fake" });
+    expect(c.einvoice.mode).toBe("fake");
+    expect(c.einvoice.tokenKey.length).toBe(32);
+    expect(c.einvoice.dailyActivations).toBe(20);
+    expect(loadConfig({ ...base, SUPERPDP_MODE: "fake", SUPERPDP_DAILY_ACTIVATIONS: "5" }).einvoice.dailyActivations).toBe(5);
+  });
+  it("bac à sable ou production : les 4 réglages sont obligatoires, la clé fait 32 octets", () => {
+    expect(() => loadConfig({ ...base, SUPERPDP_MODE: "sandbox" })).toThrow();
+    expect(() => loadConfig({ ...base, SUPERPDP_MODE: "sandbox", ...live, SUPERPDP_TOKEN_KEY: Buffer.alloc(16).toString("base64") })).toThrow();
+    expect(() => loadConfig({ ...base, SUPERPDP_MODE: "sandbox", ...live, SUPERPDP_REDIRECT_URI: "http://api.timbak.fr/cb" })).toThrow();
+    const c = loadConfig({ ...base, SUPERPDP_MODE: "sandbox", ...live });
+    expect(c.einvoice).toMatchObject({ mode: "sandbox", clientId: "id", redirectUri: live.SUPERPDP_REDIRECT_URI });
+  });
+  it("production : le mode simulé et le bac à sable sont interdits", () => {
+    expect(() => loadConfig({ ...prod, BREVO_API_KEY: "k", SUPERPDP_MODE: "fake" })).toThrow();
+    expect(() => loadConfig({ ...prod, BREVO_API_KEY: "k", SUPERPDP_MODE: "sandbox", ...live })).toThrow();
+    expect(loadConfig({ ...prod, BREVO_API_KEY: "k", SUPERPDP_MODE: "production", ...live }).einvoice.mode).toBe("production");
+  });
+  it("mode inconnu refusé", () => {
+    expect(() => loadConfig({ ...base, SUPERPDP_MODE: "prod" })).toThrow();
+  });
+  it("plateforme : aucune si désactivé, simulée en fake, réelle sinon (bac à sable ou production)", () => {
+    expect(einvoicePlatformFor(loadConfig(base))).toBeNull();
+    expect(einvoicePlatformFor(loadConfig({ ...base, SUPERPDP_MODE: "fake" }))?.authorizeUrl({ state: "s", codeChallenge: "c", email: "a@b.fr", siren: "732829320" })).toMatch(/^\/einvoice\/callback\?/);
+    expect(einvoicePlatformFor(loadConfig({ ...base, SUPERPDP_MODE: "sandbox", ...live }))?.env).toBe("SANDBOX");
+    expect(einvoicePlatformFor(loadConfig({ ...prod, BREVO_API_KEY: "k", SUPERPDP_MODE: "production", ...live }))?.env).toBe("PRODUCTION");
   });
 });

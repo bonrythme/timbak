@@ -1,5 +1,11 @@
 import type {
   AcceptResultDto,
+  ActivationResponse,
+  EinvoiceStatusDto,
+  ReceivedInvoiceDetailDto,
+  ReceivedInvoiceListDto,
+  StatusRequestBody,
+  StatusRequestResponse,
   AvailableResponseDto,
   BankAccountsDto,
   BankImportsDto,
@@ -248,6 +254,18 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     urssafPaid: (declarationId: string) => call<{ matchId: string }>("POST", "/bank/urssaf-paid", { declarationId }),
     vatPaid: (paidUntil: string) => call<{ matchId: string }>("POST", "/bank/vat-paid", { paidUntil }),
     bankAvailable: () => call<AvailableResponseDto>("GET", "/bank/available"),
+    // Factures électroniques (T2.4 étape 3a) : activation, factures reçues, statuts envoyés 5 s après le clic.
+    einvoiceStatus: () => call<EinvoiceStatusDto>("GET", "/einvoice/status"),
+    einvoiceActivate: () => call<ActivationResponse>("POST", "/einvoice/activation", {}),
+    einvoiceDirectory: () => call<void>("POST", "/einvoice/directory", {}),
+    einvoiceRefresh: () => call<{ ok: true }>("POST", "/einvoice/refresh", {}),
+    einvoiceDisconnect: () => call<void>("POST", "/einvoice/disconnect", {}),
+    receivedInvoices: () => call<ReceivedInvoiceListDto>("GET", "/received-invoices"),
+    receivedInvoice: (id: string) => call<ReceivedInvoiceDetailDto>("GET", `/received-invoices/${id}`),
+    receivedInvoicePdf: (id: string) => blob(`/received-invoices/${id}/pdf`),
+    sendReceivedStatus: (id: string, body: StatusRequestBody) => call<StatusRequestResponse>("POST", `/received-invoices/${id}/status`, body),
+    cancelReceivedStatus: (id: string) => call<void>("POST", `/received-invoices/${id}/status/cancel`, {}),
+    unblockReceivedStatus: (id: string) => call<void>("POST", `/received-invoices/${id}/status/unblock`, {}),
     invoiceEmailDraft: (id: string) => call<InvoiceEmailDraft>("GET", `/invoices/${id}/email-draft`),
     prepareInvoiceEmail: (id: string, req: QuoteEmailRequest) => call<QuoteEmailResponse>("POST", `/invoices/${id}/email`, req),
 
@@ -377,9 +395,32 @@ const BANK_MESSAGES: Record<string, string> = {
   REMBOURSEMENT_A_ANNULER: "Ce paiement a été remboursé au client : annulez d'abord le remboursement dans « Mes recettes ».",
 };
 
+/** Factures reçues (T2.4 étape 3a) : un message par refus, sans mot technique. */
+const EINVOICE_MESSAGES: Record<string, string> = {
+  DEJA_ACTIVE_AILLEURS: "Cette entreprise est déjà activée dans Timbak, sur un autre compte. Contactez-nous si ce n'est pas vous.",
+  ACTIVATION_EN_COURS: "Une activation est déjà en cours : terminez-la dans la page ouverte, ou réessayez dans 10 minutes.",
+  TROP_D_ESSAIS: "Trop d'essais aujourd'hui. Réessayez demain.",
+  PLAFOND_DU_JOUR: "Trop d'activations aujourd'hui chez Timbak. Réessayez demain.",
+  DEJA_ACTIVE: "Vos factures électroniques sont déjà activées.",
+  SIRET_A_COMPLETER: "Vérifiez d'abord le SIRET de votre entreprise.",
+  SIRET_CHANGE: "Le SIRET de votre entreprise a changé depuis l'activation. Contactez-nous pour brancher le nouveau.",
+  EMAIL_A_CONFIRMER: "Confirmez d'abord votre adresse email.",
+  INDISPONIBLE: "Les factures électroniques ne sont pas disponibles pour l'instant.",
+  TROP_TOT: "Déjà actualisé il y a moins d'une minute.",
+  AUCUN_BRANCHEMENT: "Activez d'abord vos factures électroniques.",
+  A_RECONNECTER: "Votre accès à la plateforme officielle a expiré : reconnectez-vous.",
+  PLATEFORME_INDISPONIBLE: "La plateforme officielle ne répond pas. Réessayez dans quelques minutes.",
+  OCCUPE: "Une actualisation est en cours. Réessayez dans un instant.",
+  FILE_INDISPONIBLE: "Timbak ne peut pas envoyer pour l'instant : rien n'est parti. Réessayez dans un instant.",
+  EN_COURS: "Un envoi est déjà en cours pour cette facture.",
+  NON_PERMIS: "Ce n'est plus possible pour cette facture. Rechargez la liste.",
+  TROP_TARD: "Trop tard, c'est déjà parti.",
+};
+
 /** Message simple pour le dirigeant ou le salarié, sans jargon. */
-export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" | "chiffres" | "banque" = "general"): string {
+export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" | "chiffres" | "banque" | "recues" = "general"): string {
   if (!(error instanceof ApiError)) return "Une erreur est survenue. Réessayez.";
+  if (context === "recues" && EINVOICE_MESSAGES[error.code]) return EINVOICE_MESSAGES[error.code]!;
   if (context === "banque" && BANK_MESSAGES[error.code]) return BANK_MESSAGES[error.code]!;
   if (context === "facture" && INVOICE_MESSAGES[error.code]) return INVOICE_MESSAGES[error.code]!;
   if (context === "chiffres" && MICRO_MESSAGES[error.code]) return MICRO_MESSAGES[error.code]!;

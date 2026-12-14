@@ -27,6 +27,9 @@ import { onboardingRoutes } from "./routes/onboarding.js";
 import { signatureRoutes } from "./routes/signature.js";
 import { taxRateRoutes } from "./routes/tax-rates.js";
 import { teamRoutes } from "./routes/team.js";
+import { einvoiceRoutes, receivedInvoiceRoutes, redactUrl } from "./routes/einvoice.js";
+import type { EInvoicePlatform } from "./providers/einvoice.js";
+import type { EinvoiceQueue } from "./einvoice/bull-einvoice.js";
 
 export interface ServerDeps {
   db: Db;
@@ -40,15 +43,20 @@ export interface ServerDeps {
   /** Dictée d'un devis (T2.2 étape 2) : absents = dictée indisponible. */
   llm?: Llm | null;
   transcriber?: Transcriber | null;
+  /** Factures électroniques (T2.4 étape 3a) : plateforme absente = fonction cachée. */
+  einvoice?: { platform: EInvoicePlatform | null; tokenKey: Buffer; dailyActivations: number; queue?: EinvoiceQueue | null };
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
+
+/** Requête journalisée sans chaîne de requête sensible (retour d'inscription : `code`, `state`). */
+const reqSerializer = (req: { method: string; url: string; ip: string }) => ({ method: req.method, url: redactUrl(req.url), remoteAddress: req.ip });
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
   // Faire confiance à exactement N proxys (1 derrière Coolify), jamais à toute la chaîne X-Forwarded-For.
   const hops = deps.config.trustProxy ?? false;
   const options: FastifyHttpOptions<Server> = {
-    logger: deps.logger ?? false,
+    logger: deps.logger && typeof deps.logger === "object" ? { ...deps.logger, serializers: { ...deps.logger.serializers, req: reqSerializer } } : deps.logger === true ? { serializers: { req: reqSerializer } } : false,
     trustProxy: hops === false ? false : (_address: string, hop: number) => hop < hops,
   };
   const app: FastifyInstance = Fastify(options);
@@ -89,6 +97,16 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   invoiceRoutes(app, { db: deps.db, now, buildPdf: buildInvoicePdf });
   microRoutes(app, { db: deps.db, now });
   bankRoutes(app, { db: deps.db, now, reader: deps.documentReader ?? null });
+  const einvoiceDeps = {
+    db: deps.db,
+    now,
+    platform: deps.einvoice?.platform ?? null,
+    tokenKey: deps.einvoice?.tokenKey ?? Buffer.alloc(32, 0x5a),
+    dailyActivations: deps.einvoice?.dailyActivations ?? 20,
+    queue: deps.einvoice?.queue ?? null,
+  };
+  einvoiceRoutes(app, einvoiceDeps);
+  receivedInvoiceRoutes(app, einvoiceDeps);
   quoteDictationRoutes(app, { db: deps.db, now, llm: deps.llm ?? null, transcriber: deps.transcriber ?? null });
 
   return app;
