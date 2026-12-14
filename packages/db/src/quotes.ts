@@ -88,7 +88,10 @@ export async function getClient(tx: Tx, id: string): Promise<ClientDto | null> {
   return r ? toClientDto(r) : null;
 }
 
-export async function createClient(tx: Tx, input: ClientInput, userId: string): Promise<ClientDto> {
+/** Fiche client à écrire : type et SIREN facultatifs (fiches d'avant T2.3, appels internes). */
+export type ClientWrite = Omit<ClientInput, "kind" | "siren"> & Partial<Pick<ClientInput, "kind" | "siren">>;
+
+export async function createClient(tx: Tx, input: ClientWrite, userId: string): Promise<ClientDto> {
   const [r] = await tx
     .insert(clients)
     .values({ ...input, organizationId: ORG, createdBy: userId })
@@ -97,7 +100,7 @@ export async function createClient(tx: Tx, input: ClientInput, userId: string): 
   return toClientDto(r);
 }
 
-export async function updateClient(tx: Tx, id: string, input: ClientInput): Promise<ClientDto | null> {
+export async function updateClient(tx: Tx, id: string, input: ClientWrite): Promise<ClientDto | null> {
   const [r] = await tx
     .update(clients)
     .set({ ...input, updatedAt: sql`now()` })

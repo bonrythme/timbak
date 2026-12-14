@@ -8,3 +8,5 @@ export * from "./ai/index.js";
 export * from "./stock/index.js";
 export * from "./catalog/index.js";
 export * from "./quotes/index.js";
+export * from "./dates/index.js";
+export * from "./invoices/index.js";

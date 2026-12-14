@@ -1,0 +1,60 @@
+import type { ClientKind } from "./constants.js";
+
+/** Date à partir de laquelle la franchise de TVA cite le CIBS (ordonnance n° 2026-671 ; 293 B toléré jusqu'au 30/06/2028). */
+export const FRANCHISE_CIBS_FROM = "2027-01-01";
+
+/** Mention de franchise de TVA selon la date du document (facture ou devis). */
+export function franchiseMention(documentDate: string): string {
+  return documentDate < FRANCHISE_CIBS_FROM ? "TVA non applicable, article 293 B du CGI" : "TVA non applicable, article L. 233-3 du CIBS";
+}
+
+export interface MentionContext {
+  issuedOn: string;
+  chargesVat: boolean;
+  company: { isIndividual: boolean; isCommercialCompany: boolean; shareCapitalCents: number | null; registration: string | null };
+  clientKind: ClientKind;
+  hasGoods: boolean;
+  settings: { latePenaltyText: string; discountText: string; vatOnDebits: boolean; approvedCenter: boolean };
+  insurance: { insurerName: string | null; insurancePolicy: string | null; insuranceArea: string | null };
+}
+
+/** Mentions imprimées, choisies par le code et figées à l'émission (`mentions_snapshot`). */
+export interface Mentions {
+  individualTag: "EI" | null;
+  capital: string | null;
+  registration: string | null;
+  franchise: string | null;
+  latePenalty: string;
+  lateIndemnity: string | null;
+  discount: string;
+  conformityGuarantee: string | null;
+  vatOnDebits: string | null;
+  approvedCenter: string | null;
+  insurance: string | null;
+}
+
+const euros = (cents: number) => `${new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100).replace(/[  ]/g, " ")} €`;
+
+export function invoiceMentions(c: MentionContext): Mentions {
+  const ins = c.insurance;
+  const insurance = ins.insurerName
+    ? [`Assurance professionnelle : ${ins.insurerName}`, ins.insurancePolicy ? `contrat n° ${ins.insurancePolicy}` : null, ins.insuranceArea ? `couverture : ${ins.insuranceArea}` : null]
+        .filter(Boolean)
+        .join(", ")
+    : null;
+  return {
+    individualTag: c.company.isIndividual ? "EI" : null,
+    capital: c.company.isCommercialCompany && c.company.shareCapitalCents ? `Capital : ${euros(c.company.shareCapitalCents)}` : null,
+    registration: c.company.registration,
+    franchise: c.chargesVat ? null : franchiseMention(c.issuedOn),
+    latePenalty: c.settings.latePenaltyText,
+    lateIndemnity: c.clientKind === "PROFESSIONNEL" ? "Indemnité forfaitaire pour frais de recouvrement en cas de retard de paiement : 40 €" : null,
+    discount: `Escompte pour paiement anticipé : ${c.settings.discountText}`,
+    conformityGuarantee: c.clientKind === "PARTICULIER" && c.hasGoods ? "Garantie légale de conformité : 2 ans à compter de la livraison" : null,
+    vatOnDebits: c.settings.vatOnDebits ? "Option pour le paiement de la taxe d'après les débits" : null,
+    approvedCenter: c.settings.approvedCenter
+      ? "Membre d'un centre de gestion agréé : le règlement par chèque et par carte bancaire est accepté."
+      : null,
+    insurance,
+  };
+}

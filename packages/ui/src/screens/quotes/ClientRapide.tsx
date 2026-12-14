@@ -24,6 +24,8 @@ export function ClientRapide(props: { api: ApiClient; onCreated: (c: ClientDto) 
       addressLine2: null,
       postalCode: f.postalCode.trim() || null,
       city: f.city.trim() || null,
+      kind: null,
+      siren: null,
     };
     setBusy(true);
     setError(null);
