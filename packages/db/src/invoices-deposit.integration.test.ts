@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FrozenInvoice } from "@timbak/shared";
 import { createCatalogItem, recordStockMovement } from "./catalog.js";
 import { putInvoiceSettings } from "./invoice-settings.js";
-import { draftDepositFromQuote, draftFromQuote, getInvoice, issueCreditNote, issueInvoice, saveDepositDraft, saveInvoiceDraft, type IssueDeps } from "./invoices.js";
+import { recordPayment } from "./invoice-payments.js";
+import { correctInvoice, draftDepositFromQuote, draftFromQuote, getInvoice, issueCreditNote, issueInvoice, saveDepositDraft, saveInvoiceDraft, type IssueDeps } from "./invoices.js";
 import { withOrgContext, type OrgContext } from "./org-context.js";
 import { acceptQuote, cancelQuote, createClient, createDraft, getQuote, signQuote } from "./quotes.js";
 import { invoiceDepositDeductions, invoiceLines, invoiceVatTotals, invoices, stockLevels, stockMovements } from "./schema/index.js";
@@ -267,5 +268,130 @@ describe("stock : la réservation du devis tombe à zéro au solde", () => {
     await issue(A, await balanceDraft(A, q));
     const moves = await owner.db.select({ kind: stockMovements.kind }).from(stockMovements).where(eq(stockMovements.itemId, item));
     expect(moves.map((m) => m.kind).sort()).toEqual(["RECEPTION", "RESERVATION", "SORTIE_RESERVEE"].sort());
+  });
+});
+
+/* Tâche 4 : avoirs et correction sur acompte et solde (dont les 2 cas limites demandés par Nicolas le 14/12). */
+
+const frozenSeen: FrozenInvoice[] = [];
+const capturePdf = async (f: FrozenInvoice) => {
+  frozenSeen.push(f);
+  return fakePdf(f);
+};
+const credit = (o: SeededOrg, id: string, req: Parameters<typeof issueCreditNote>[2]) => as(o, (tx) => issueCreditNote(tx, id, req, { now: NOW, userId: o.adminId, buildPdf: capturePdf }));
+const totalsOf = async (id: string) => {
+  const [r] = await owner.db.select({ ht: invoices.totalHtCents, vat: invoices.totalVatCents, ttc: invoices.totalTtcCents }).from(invoices).where(eq(invoices.id, id));
+  return r!;
+};
+async function issuedId(o: SeededOrg, id: string): Promise<string> {
+  const r = await issue(o, id);
+  if ("error" in r) throw new Error(r.error);
+  return id;
+}
+
+describe("avoir sur une facture de solde (cas limite 1)", () => {
+  it("avoir partiel puis avoir du reste : la somme des avoirs est exactement le net du solde", async () => {
+    const q = await acceptedQuote(A);
+    await issuedId(A, await depositDraft(A, q)); // 136,08 €
+    const bal = await issuedId(A, await balanceDraft(A, q)); // net 317,52 € (HT 264,60, TVA 52,92)
+    const line = (await as(A, (tx) => getInvoice(tx, bal, TODAY)))!.lines[0]!;
+    const a1 = await credit(A, bal, { mode: "LIGNES", lines: [{ lineId: line.id, qtyMilli: 1000, backToStock: false }], reason: null });
+    if ("error" in a1) throw new Error(a1.error);
+    expect(await totalsOf(a1.id)).toEqual({ ht: 18_900, vat: 3780, ttc: 22_680 });
+    const a2 = await credit(A, bal, { mode: "TOUT", backToStock: false, reason: null });
+    if ("error" in a2) throw new Error(a2.error);
+    expect(await totalsOf(a2.id)).toEqual({ ht: 7560, vat: 1512, ttc: 9072 });
+    const rates = await owner.db.select({ base: invoiceVatTotals.baseCents, vat: invoiceVatTotals.vatCents }).from(invoiceVatTotals).where(eq(invoiceVatTotals.invoiceId, a2.id));
+    expect(rates).toEqual([{ base: 7560, vat: 1512 }]);
+    // PDF de l'avoir du reste : montants nets, la part réglée par l'acompte est rappelée à part.
+    const f = frozenSeen.at(-1)!;
+    expect(f).toMatchObject({ kind: "AVOIR", totalTtcCents: 9072, credited: { number: expect.stringMatching(/^F-/) } });
+    expect(f.coveredByDeposits).toEqual({ totalHtCents: 11_340, totalVatCents: 2268, totalTtcCents: 13_608 });
+    expect((await as(A, (tx) => getInvoice(tx, bal, TODAY)))!.state).toBe("ANNULEE_PAR_AVOIR");
+  });
+
+  it("acompte de 90 % : un avoir partiel d'une ligne est plafonné au net du solde", async () => {
+    const q = await acceptedQuote(A);
+    await issuedId(A, await depositDraft(A, q, "POURCENTAGE", 9000)); // 408,24 €
+    const bal = await issuedId(A, await balanceDraft(A, q)); // net 45,36 €
+    expect(await totalsOf(bal)).toEqual({ ht: 3780, vat: 756, ttc: 4536 });
+    const line = (await as(A, (tx) => getInvoice(tx, bal, TODAY)))!.lines[0]!;
+    const a = await credit(A, bal, { mode: "LIGNES", lines: [{ lineId: line.id, qtyMilli: 1000, backToStock: false }], reason: null });
+    if ("error" in a) throw new Error(a.error);
+    expect(await totalsOf(a.id)).toEqual({ ht: 3780, vat: 756, ttc: 4536 });
+    expect(frozenSeen.at(-1)!.coveredByDeposits).toEqual({ totalHtCents: 15_120, totalVatCents: 3024, totalTtcCents: 18_144 });
+    // Plus rien de crédité au-delà : l'avoir de la dernière ligne est à 0 €.
+    const b = await credit(A, bal, { mode: "TOUT", backToStock: false, reason: null });
+    if ("error" in b) throw new Error(b.error);
+    expect((await totalsOf(b.id)).ttc).toBe(0);
+  });
+
+  it("facture sans acompte : rien de « réglé par les acomptes » sur l'avoir", async () => {
+    const q = await acceptedQuote(A);
+    const bal = await issuedId(A, await balanceDraft(A, q));
+    expect("number" in (await credit(A, bal, { mode: "TOUT", backToStock: false, reason: null }))).toBe(true);
+    expect(frozenSeen.at(-1)!.coveredByDeposits).toBeUndefined();
+  });
+});
+
+describe("avoir sur une facture d'acompte (cas limite 2)", () => {
+  it("avoir total accepté ; avoir partiel refusé", async () => {
+    const q = await acceptedQuote(A);
+    const dep = await issuedId(A, await depositDraft(A, q));
+    const line = (await as(A, (tx) => getInvoice(tx, dep, TODAY)))!.lines[0]!;
+    expect(await credit(A, dep, { mode: "LIGNES", lines: [{ lineId: line.id, qtyMilli: 1000, backToStock: false }], reason: null })).toEqual({ error: "AVOIR_TOTAL_SEULEMENT" });
+    const a = await credit(A, dep, { mode: "TOUT", backToStock: false, reason: null });
+    if ("error" in a) throw new Error(a.error);
+    expect(await totalsOf(a.id)).toEqual({ ht: 11_340, vat: 2268, ttc: 13_608 });
+  });
+
+  it("ACOMPTE_DEJA_DEDUIT tant que le solde qui le déduit vit ; accepté une fois le solde entièrement annulé", async () => {
+    const q = await acceptedQuote(A);
+    const dep = await issuedId(A, await depositDraft(A, q));
+    const bal = await issuedId(A, await balanceDraft(A, q));
+    expect(await creditAll(A, dep)).toEqual({ error: "ACOMPTE_DEJA_DEDUIT" });
+    // Solde partiellement annulé : il vit encore.
+    const line = (await as(A, (tx) => getInvoice(tx, bal, TODAY)))!.lines[0]!;
+    expect("number" in (await credit(A, bal, { mode: "LIGNES", lines: [{ lineId: line.id, qtyMilli: 1000, backToStock: false }], reason: null }))).toBe(true);
+    expect(await creditAll(A, dep)).toEqual({ error: "ACOMPTE_DEJA_DEDUIT" });
+    expect(await as(A, (tx) => correctInvoice(tx, dep, { now: NOW, userId: A.adminId, buildPdf: fakePdf }))).toEqual({ error: "ACOMPTE_DEJA_DEDUIT" });
+    // Solde entièrement annulé : l'acompte peut être annulé.
+    expect("number" in (await creditAll(A, bal))).toBe(true);
+    expect("number" in (await creditAll(A, dep))).toBe(true);
+  });
+});
+
+describe("corriger un acompte ou un solde", () => {
+  it("corriger un acompte payé : avoir + brouillon d'acompte du même montant, paiement reporté à son émission", async () => {
+    const q = await acceptedQuote(A);
+    const dep = await issuedId(A, await depositDraft(A, q));
+    expect(await as(A, (tx) => recordPayment(tx, dep, { paidOn: TODAY, method: "VIREMENT", amountCents: 5000 }, A.adminId))).toHaveProperty("id");
+    const c = await as(A, (tx) => correctInvoice(tx, dep, { now: NOW, userId: A.adminId, buildPdf: fakePdf }));
+    if ("error" in c) throw new Error(c.error);
+    const copy = await as(A, (tx) => getInvoice(tx, c.draftId, TODAY));
+    expect(copy).toMatchObject({ kind: "ACOMPTE", status: "BROUILLON", totalTtcCents: 13_608, correctsInvoice: { id: dep }, issueBlockers: [] });
+    expect(copy!.deposit).toMatchObject({ mode: "DEVIS", alreadyRequestedCents: 0 });
+    await issuedId(A, c.draftId);
+    const old = await as(A, (tx) => getInvoice(tx, dep, TODAY));
+    const neu = await as(A, (tx) => getInvoice(tx, c.draftId, TODAY));
+    expect(old).toMatchObject({ state: "ANNULEE_PAR_AVOIR", paidCents: 0 });
+    expect(neu).toMatchObject({ state: "A_PAYER", paidCents: 5000, balanceCents: 8608 });
+  });
+
+  it("corriger un solde : avoir du reste + copie qui redéduit les mêmes acomptes", async () => {
+    const q = await acceptedQuote(A);
+    const dep = await issuedId(A, await depositDraft(A, q));
+    const bal = await issuedId(A, await balanceDraft(A, q));
+    const c = await as(A, (tx) => correctInvoice(tx, bal, { now: NOW, userId: A.adminId, buildPdf: fakePdf }));
+    if ("error" in c) throw new Error(c.error);
+    const copy = await as(A, (tx) => getInvoice(tx, c.draftId, TODAY));
+    expect(copy).toMatchObject({ kind: "FACTURE", totalTtcCents: 31_752, issueBlockers: [] });
+    expect(copy!.deductions.map((d) => d.invoiceId)).toEqual([dep]);
+    await issuedId(A, c.draftId);
+    const ded = await owner.db.select({ d: invoiceDepositDeductions.depositInvoiceId }).from(invoiceDepositDeductions).where(eq(invoiceDepositDeductions.invoiceId, c.draftId));
+    expect(ded).toEqual([{ d: dep }]);
+    expect(await totalsOf(c.draftId)).toEqual({ ht: 26_460, vat: 5292, ttc: 31_752 });
+    // L'acompte est à nouveau déduit par un solde vivant.
+    expect(await creditAll(A, dep)).toEqual({ error: "ACOMPTE_DEJA_DEDUIT" });
   });
 });

@@ -45,6 +45,7 @@ import {
   computeDeposit,
   deductionsByRate,
   frozenDeductions,
+  liveBalanceDeducting,
   liveDeposits,
   quoteDepositBasis,
   type DepositComputation,
@@ -980,12 +981,14 @@ async function issueDeposit(tx: Tx, inv: InvoiceRow, today: string, territory: T
   );
   const lines = await loadLines(tx, inv.id);
   const chargesVat = v.vat.settings!.chargesVat;
-  return emit(tx, { inv, lines, vatBps: v.comp.lines.map((l) => l.vatBp), totals, chargesVat, today, territory, credited: null, deps, stock: async () => {} });
+  const r = await emit(tx, { inv, lines, vatBps: v.comp.lines.map((l) => l.vatBp), totals, chargesVat, today, territory, credited: null, deps, stock: async () => {} });
+  if (inv.correctsInvoiceId) await carryPayments(tx, inv.correctsInvoiceId, inv.id, r.number);
+  return r;
 }
 
 // ---------------------------------------------------------------- Avoirs et correction (niveau 3)
 
-export type CreditError = "INTROUVABLE" | "PAS_UNE_FACTURE_EMISE" | "QUANTITE_TROP_GRANDE" | "RIEN_A_CREDITER";
+export type CreditError = "INTROUVABLE" | "PAS_UNE_FACTURE_EMISE" | "QUANTITE_TROP_GRANDE" | "RIEN_A_CREDITER" | "AVOIR_TOTAL_SEULEMENT" | "ACOMPTE_DEJA_DEDUIT";
 type CreditDeps = Pick<IssueDeps, "now" | "userId" | "buildPdf">;
 
 /** Totaux déjà crédités sur une facture (avoirs émis), par taux. */
@@ -1012,6 +1015,12 @@ export async function issueCreditNote(tx: Tx, invoiceId: string, req: Omit<Credi
   const orig = await lockInvoice(tx, invoiceId);
   if (!orig) return { error: "INTROUVABLE" };
   if (orig.kind === "AVOIR" || orig.status !== "EMISE") return { error: "PAS_UNE_FACTURE_EMISE" };
+  if (orig.kind === "ACOMPTE") {
+    // Un acompte s'annule en entier, et seulement s'il n'est pas déduit par une facture de solde encore vivante
+    // (sinon le client paierait deux fois) ; une fois le solde annulé par avoir, il redevient libre.
+    if (req.mode !== "TOUT") return { error: "AVOIR_TOTAL_SEULEMENT" };
+    if (await liveBalanceDeducting(tx, invoiceId)) return { error: "ACOMPTE_DEJA_DEDUIT" };
+  }
   const lines = await loadLines(tx, invoiceId);
   const done = await creditedByLine(tx, invoiceId);
   const rest = new Map(lines.map((l) => [l.id, creditableQty(l.qtyMilli, done.get(l.id) ?? 0)]));
@@ -1042,6 +1051,18 @@ export async function issueCreditNote(tx: Tx, invoiceId: string, req: Omit<Credi
     creditsEverything,
     chargesVat,
   });
+  // Avoir d'une facture de solde : les lignes portent les travaux, les totaux le net. Ce que l'avoir ne crédite pas des
+  // lignes choisies a été réglé par les acomptes : rappelé à part sur le PDF.
+  let coveredByDeposits: FrozenInvoice["coveredByDeposits"];
+  if (orig.kind === "FACTURE" && (await frozenDeductions(tx, invoiceId)).length > 0) {
+    const gross = documentTotals(
+      wanted.map((w) => ({ qtyMilli: w.qtyMilli, unitPriceCents: w.line.unitPriceCents, vatBp: w.line.vatBp ?? 0 })),
+      { chargesVat },
+    );
+    const ht = gross.totalHtCents - totals.totalHtCents;
+    const vat = gross.totalVatCents - totals.totalVatCents;
+    if (ht + vat > 0) coveredByDeposits = { totalHtCents: ht, totalVatCents: vat, totalTtcCents: ht + vat };
+  }
 
   const [avoir] = await tx
     .insert(invoices)
@@ -1088,6 +1109,7 @@ export async function issueCreditNote(tx: Tx, invoiceId: string, req: Omit<Credi
     territory,
     credited: { number: orig.number!, issuedOn: orig.issuedOn! },
     clientSnap: orig.clientSnapshot as InvoiceClientSnapshot,
+    extra: coveredByDeposits ? { coveredByDeposits } : undefined,
     deps,
     stock: async () => {
       const back = new Map<string, number>();
@@ -1106,7 +1128,32 @@ export async function issueCreditNote(tx: Tx, invoiceId: string, req: Omit<Credi
 export async function correctInvoice(tx: Tx, invoiceId: string, deps: CreditDeps): Promise<{ creditNoteNumber: string; draftId: string } | { error: CreditError }> {
   const orig = await lockInvoice(tx, invoiceId);
   if (!orig) return { error: "INTROUVABLE" };
-  if (orig.kind !== "FACTURE" || orig.status !== "EMISE") return { error: "PAS_UNE_FACTURE_EMISE" };
+  if (orig.kind === "AVOIR" || orig.status !== "EMISE") return { error: "PAS_UNE_FACTURE_EMISE" };
+  if (orig.kind === "ACOMPTE") {
+    // Acompte : avoir total, puis brouillon d'acompte au même mode (même montant), lié à l'acompte corrigé.
+    const credit = await issueCreditNote(tx, invoiceId, { mode: "TOUT", backToStock: false, reason: `Correction de la facture ${orig.number}` }, deps);
+    if ("error" in credit) return credit;
+    const [copy] = await tx
+      .insert(invoices)
+      .values({
+        organizationId: ORG,
+        kind: "ACOMPTE",
+        clientId: orig.clientId,
+        quoteId: orig.quoteId,
+        correctsInvoiceId: invoiceId,
+        site: orig.site,
+        operationDate: orig.operationDate,
+        purchaseOrder: orig.purchaseOrder,
+        paymentDays: orig.paymentDays,
+        note: orig.note,
+        depositMode: orig.depositMode,
+        depositValue: orig.depositValue,
+        createdBy: deps.userId,
+      })
+      .returning({ id: invoices.id });
+    if (!copy) throw new Error("correctInvoice : copie d'acompte non créée");
+    return { creditNoteNumber: credit.number, draftId: copy.id };
+  }
   const lines = await loadLines(tx, invoiceId);
   const done = await creditedByLine(tx, invoiceId);
   const remaining = lines.map((l) => ({ l, qty: l.qtyMilli - (done.get(l.id) ?? 0) })).filter((x) => x.qty > 0);
