@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { paymentReportDue, type FrozenInvoice, type InvoiceKind, type LineNature } from "@timbak/shared";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Tx } from "./org-context.js";
-import { auditLogs, einvoiceInvoiceData, einvoiceOutgoing, einvoiceOutgoingEvents, einvoiceOutgoingFiles, einvoicePaymentReports, invoiceLines, invoicePayments, invoices } from "./schema/index.js";
+import { auditLogs, einvoiceConnections, einvoiceInvoiceData, einvoiceOutgoing, einvoiceOutgoingEvents, einvoiceOutgoingFiles, einvoicePaymentReports, invoiceLines, invoicePayments, invoices } from "./schema/index.js";
 
 /*
  * Envoi électronique de nos factures (T2.4 étape 3b, ADR-033) : file des dépôts, fichier officiel, statuts lus,
@@ -113,6 +113,15 @@ export async function dueOutgoing(tx: Tx, now: Date, limit: number): Promise<str
     .orderBy(asc(einvoiceOutgoing.executeAt))
     .limit(limit);
   return rows.map((r) => r.id);
+}
+
+/** Curseur de relecture de nos factures déposées (plus grand identifiant plateforme déjà vu). */
+export async function getOutCursor(tx: Tx): Promise<number | null> {
+  const [c] = await tx.select({ cursor: einvoiceConnections.outInvoiceCursor }).from(einvoiceConnections);
+  return c?.cursor ?? null;
+}
+export async function advanceOutCursor(tx: Tx, cursor: number): Promise<void> {
+  await tx.update(einvoiceConnections).set({ outInvoiceCursor: sql`greatest(coalesce(${einvoiceConnections.outInvoiceCursor}, 0), ${cursor})` });
 }
 
 /** Essais « incertains » à trancher (plus anciens d'abord). */

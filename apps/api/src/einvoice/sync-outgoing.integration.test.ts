@@ -1,0 +1,104 @@
+import { appDb, ownerDb } from "@timbak/db/testing";
+import { sql } from "drizzle-orm";
+import { afterAll, describe, expect, it } from "vitest";
+import { draftInvoice, KEY, outgoingServer, readyOrg, req, seenOf, type OutT } from "./outgoing-test-support.js";
+import { runOutgoing } from "./send-job.js";
+import { syncOrg } from "./sync.js";
+
+/*
+ * T2.4 étape 3b (ADR-033) — lecture planifiée étendue : dépôts restés en attente relancés, dépôts incertains tranchés
+ * AVANT la lecture des statuts, statuts de nos factures rangés sous la bonne facture avant que le curseur avance,
+ * « Encaissée » envoyés une fois.
+ */
+const app = appDb();
+const owner = ownerDb();
+afterAll(async () => {
+  await app.close();
+  await owner.close();
+});
+
+async function issued(t: OutT) {
+  const a = await readyOrg(t, owner);
+  const d = await draftInvoice(t, a.token, a.clientId);
+  expect((await req(t, "POST", `/invoices/${d.id}/issue`, a.token, seenOf(d))).json()).toMatchObject({ status: "EMISE" });
+  const outgoingId = t.queue.deposits.at(-1)!.outgoingId;
+  const deps = { db: app.db, platform: t.platform, tokenKey: KEY, now: () => t.clock.now };
+  return { ...a, invoiceId: d.id, outgoingId, deps };
+}
+const state = async (id: string) => (await owner.db.execute<{ state: string; failure: string | null }>(sql`select state, failure from einvoice_outgoing where id = ${id}`))[0]!;
+const outEvents = (invoiceId: string) => owner.db.execute<{ status_code: string; reason_code: string | null; note: string | null }>(sql`select status_code, reason_code, note from einvoice_outgoing_events where invoice_id = ${invoiceId} order by occurred_at, platform_event_id`);
+const eventCursor = async (orgId: string) => (await owner.db.execute<{ c: string | null }>(sql`select event_cursor as c from einvoice_connections where organization_id = ${orgId}`))[0]!.c;
+
+describe("lecture planifiée : nos factures", () => {
+  it("dépôt resté en attente (réveil perdu) → déposé une seule fois par la lecture", async () => {
+    const t = outgoingServer(app.db);
+    const s = await issued(t);
+    expect(await syncOrg(s.deps, s.orgId)).not.toHaveProperty("error");
+    expect(await state(s.outgoingId)).toMatchObject({ state: "DEPOSEE" });
+    await syncOrg(s.deps, s.orgId);
+    expect(t.platform.deposits).toHaveLength(1);
+    expect(await runOutgoing(s.deps, s.orgId, s.outgoingId)).toBe("SKIPPED");
+  });
+
+  it("dépôt incertain retrouvé AVANT la lecture des statuts : ses statuts sont rangés dès ce passage (jamais sautés)", async () => {
+    const t = outgoingServer(app.db);
+    const s = await issued(t);
+    t.platform.failNext("send", "INCERTAIN", { applied: true });
+    expect(await runOutgoing(s.deps, s.orgId, s.outgoingId)).toBe("INCERTAIN");
+    const pid = t.platform.deposits[0]!.id;
+    t.platform.addEvent(pid, "fr:202");
+    t.platform.addEvent(pid, "fr:210", undefined, { reasonCode: "TX_TVA_ERR", note: "Mauvais taux" });
+    await syncOrg(s.deps, s.orgId);
+    expect(await state(s.outgoingId)).toMatchObject({ state: "DEPOSEE" });
+    expect((await outEvents(s.invoiceId)).map((e) => [e.status_code, e.reason_code, e.note])).toEqual([
+      ["fr:202", null, null],
+      ["fr:210", "TX_TVA_ERR", "Mauvais taux"],
+    ]);
+    expect(Number(await eventCursor(s.orgId))).toBeGreaterThan(0);
+  });
+
+  it("dépôt incertain absent chez la plateforme → pas envoyé (envoi à la main redevenu possible)", async () => {
+    const t = outgoingServer(app.db);
+    const s = await issued(t);
+    t.platform.failNext("send", "INCERTAIN");
+    expect(await runOutgoing(s.deps, s.orgId, s.outgoingId)).toBe("INCERTAIN");
+    await syncOrg(s.deps, s.orgId);
+    expect(await state(s.outgoingId)).toEqual({ state: "PAS_ENVOYEE", failure: "La facture n'est pas arrivée à la plateforme." });
+    expect((await req(t, "POST", `/invoices/${s.invoiceId}/einvoice/send`, s.token)).statusCode).toBe(202);
+  });
+
+  it("panne pendant la relecture des dépôts : statuts non lus, curseur inchangé, incertain gardé", async () => {
+    const t = outgoingServer(app.db);
+    const s = await issued(t);
+    t.platform.failNext("send", "INCERTAIN", { applied: true });
+    await runOutgoing(s.deps, s.orgId, s.outgoingId);
+    const before = await eventCursor(s.orgId);
+    t.platform.failNext("listOutgoing", "INDISPONIBLE");
+    expect(await syncOrg(s.deps, s.orgId)).toEqual({ error: "INDISPONIBLE" });
+    expect(await state(s.outgoingId)).toMatchObject({ state: "INCERTAIN" });
+    expect(await eventCursor(s.orgId)).toBe(before);
+    expect(t.platform.calls.listEvents).toBe(0);
+  });
+
+  it("« Encaissée » : envoyé une fois avec le montant du paiement ; paiement annulé avant la lecture → rien", async () => {
+    const t = outgoingServer(app.db);
+    const s = await issued(t);
+    await runOutgoing(s.deps, s.orgId, s.outgoingId);
+    const pid = t.platform.deposits[0]!.id;
+    const p1 = (await req(t, "POST", `/invoices/${s.invoiceId}/payments`, s.token, { paidOn: "2026-12-14", method: "VIREMENT", amountCents: 4_000 })).json();
+    const firstPay = p1.payments.at(-1).id as string;
+    await req(t, "POST", `/invoices/${s.invoiceId}/payments`, s.token, { paidOn: "2026-12-14", method: "CHEQUE", amountCents: 1_000 });
+    const second = (await req(t, "GET", `/invoices/${s.invoiceId}`, s.token)).json().payments.find((x: { amountCents: number }) => x.amountCents === 1_000).id as string;
+    expect((await req(t, "POST", `/invoices/${s.invoiceId}/payments/${second}/cancel`, s.token)).statusCode).toBe(200);
+    await syncOrg(s.deps, s.orgId);
+    await syncOrg(s.deps, s.orgId);
+    expect(t.platform.payments).toEqual([{ invoiceId: pid, amountCents: 4_000, paidOn: "2026-12-14" }]);
+    const rep = await owner.db.execute<{ payment_id: string; state: string }>(sql`select payment_id, state from einvoice_payment_reports where invoice_id = ${s.invoiceId} order by created_at`);
+    expect(rep.map((r) => [r.payment_id, r.state])).toEqual([
+      [firstPay, "ENVOYEE"],
+      [second, "ANNULEE"],
+    ]);
+    // Le « Encaissée » lu ensuite est rangé sous la facture.
+    expect((await outEvents(s.invoiceId)).map((e) => e.status_code)).toContain("fr:212");
+  });
+});

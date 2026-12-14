@@ -181,12 +181,14 @@ export {
   type StatusOutcome,
 } from "./einvoice.js";
 export {
+  advanceOutCursor,
   cancelPaymentReport,
   claimOutgoing,
   claimPaymentReport,
   dueOutgoing,
   duePaymentReports,
   getFrozenInvoice,
+  getOutCursor,
   ingestOutgoingEvents,
   keepOutgoingFile,
   NOT_FOUND_FAILURE,
