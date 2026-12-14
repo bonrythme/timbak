@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { parseActionPayload, quoteAttachmentName, type ActionKind } from "@timbak/shared";
+import { invoiceAttachmentName, parseActionPayload, quoteAttachmentName, type ActionKind } from "@timbak/shared";
 import type { EmailSender, SendResult } from "../providers/email.js";
 
 /**
@@ -10,6 +10,8 @@ export interface ExecutorDeps {
   email: EmailSender;
   /** PDF signé d'un devis, relu en base dans l'entreprise de l'action (T2.2 étape 2). */
   loadQuotePdf?: (quoteId: string) => Promise<{ number: string; status: string; pdf: Uint8Array; sha256: string } | null>;
+  /** PDF émis d'une facture ou d'un avoir, relu en base dans l'entreprise de l'action (T2.3). */
+  loadInvoicePdf?: (invoiceId: string) => Promise<{ number: string; status: string; pdf: Uint8Array; sha256: string } | null>;
 }
 /** Ce que le serveur ajoute au contenu validé (jamais modifiable par l'IA) : nom de l'entreprise, adresse de réponse. */
 export interface ExecutionContext {
@@ -44,6 +46,26 @@ const executors: Record<ActionKind, Executor> = {
       text: p.text,
       ...context,
       attachments: [{ name: quoteAttachmentName(p.quoteNumber), content: doc.pdf }],
+    });
+  },
+  /**
+   * Facture ou avoir émis (ADR-028), même contrôle que le devis : rien ne part si le PDF relu n'est plus exactement
+   * celui validé (empreinte enregistrée et recalculée), si le numéro diffère ou si la pièce n'est pas émise.
+   */
+  INVOICE_EMAIL: async (payload, deps, context) => {
+    const parsed = parseActionPayload("INVOICE_EMAIL", payload);
+    if (!parsed.ok || !deps.loadInvoicePdf) return { ok: false, outcome: "ERREUR" };
+    const p = parsed.payload;
+    const doc = await deps.loadInvoicePdf(p.invoiceId).catch(() => null);
+    if (!doc || doc.status !== "EMISE" || doc.number !== p.invoiceNumber || doc.sha256 !== p.pdfSha256) return { ok: false, outcome: "ERREUR" };
+    if (createHash("sha256").update(doc.pdf).digest("hex") !== p.pdfSha256) return { ok: false, outcome: "ERREUR" };
+    return deps.email.sendEmail({
+      to: p.to,
+      toName: p.toName,
+      subject: p.subject,
+      text: p.text,
+      ...context,
+      attachments: [{ name: invoiceAttachmentName(p.invoiceNumber), content: doc.pdf }],
     });
   },
 };

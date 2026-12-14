@@ -6,11 +6,13 @@ import {
   deleteInvoiceDraft,
   draftFromQuote,
   getInvoice,
+  getInvoiceEmailDraft,
   getInvoicePdf,
   getInvoiceSettingsDto,
   issueCreditNote,
   issueInvoice,
   listInvoices,
+  prepareInvoiceEmail,
   putInvoiceSettings,
   recordPayment,
   saveInvoiceDraft,
@@ -26,12 +28,15 @@ import {
   counterStartSchema,
   creditNoteRequestSchema,
   invoiceDetailDtoSchema,
+  invoiceEmailDraftSchema,
   invoiceDraftInputSchema,
   invoiceListDtoSchema,
   invoiceSettingsDtoSchema,
   invoiceSettingsSchema,
   issueRequestSchema,
   paymentRequestSchema,
+  quoteEmailRequestSchema,
+  quoteEmailResponseSchema,
 } from "@timbak/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
@@ -222,6 +227,30 @@ export function invoiceRoutes(app: FastifyInstance, deps: InvoiceDeps): void {
     const auth = authOf(request);
     const r = await run(auth, (tx) => cancelPayment(tx, p.data.id, p.data.pid, auth.userId));
     return r === "OK" ? await detail(auth, p.data.id) : fail(reply, r);
+  });
+
+  /** Envoi au client (ADR-028, comme le devis) : texte proposé, adresse de la fiche client, nom de la pièce jointe. */
+  app.get("/invoices/:id/email-draft", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const auth = authOf(request);
+    const r = await run(auth, async (tx) => getInvoiceEmailDraft(tx, id, await todayFor(tx, deps.now()), auth.userId));
+    return "error" in r ? fail(reply, r.error) : invoiceEmailDraftSchema.parse(r);
+  });
+
+  /**
+   * Prépare l'envoi (action « à valider », niveau 2) ; l'écran la valide aussitôt par `POST /actions/:id/approve`
+   * avec l'empreinte renvoyée. Rien ne part sans cette validation, puis 5 s d'annulation.
+   */
+  app.post("/invoices/:id/email", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const body = quoteEmailRequestSchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
+    const auth = authOf(request);
+    const r = await run(auth, (tx) => prepareInvoiceEmail(tx, { orgId: auth.orgId, userId: auth.userId, invoiceId: id, req: body.data }));
+    if ("error" in r) return fail(reply, r.error);
+    return reply.code(201).send(quoteEmailResponseSchema.parse(r));
   });
 
   /** Le PDF tel qu'il a été émis : ses octets sont ceux dont l'empreinte est au journal. */

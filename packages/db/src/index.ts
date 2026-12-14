@@ -85,3 +85,4 @@ export {
 } from "./invoices.js";
 export { getInvoiceSettings, getInvoiceSettingsDto, putInvoiceSettings, setCounterStart } from "./invoice-settings.js";
 export { cancelPayment, recordPayment, type PaymentError } from "./invoice-payments.js";
+export { getInvoiceEmailDraft, prepareInvoiceEmail, recordInvoiceEmailed, type InvoiceEmailError } from "./invoice-email.js";

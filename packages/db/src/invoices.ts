@@ -47,6 +47,7 @@ import {
   invoiceVatTotals,
   invoices,
   organizations,
+  pendingActions,
   quoteLines,
   quotes,
   stockMovements,
@@ -423,7 +424,7 @@ export async function getInvoice(tx: Tx, id: string, today: string): Promise<Inv
       .map((p) => ({ id: p.id, paidOn: p.paidOn, method: p.method, amountCents: p.amountCents, note: p.note, cancelled: cancelled.has(p.id), createdAt: p.createdAt.toISOString() })),
     creditNotes: creditNotes.map((c) => ({ id: c.id, number: c.number!, issuedOn: c.issuedOn!, totalTtcCents: c.totalTtcCents ?? 0 })),
     hasPdf: Boolean(doc),
-    lastEmail: null,
+    lastEmail: inv.status === "EMISE" ? await lastInvoiceEmail(tx, id) : null,
     updatedAt: inv.updatedAt.toISOString(),
   };
 }
@@ -896,12 +897,23 @@ async function carryPayments(tx: Tx, fromId: string, toId: string, toNumber: str
   }
 }
 
-/** Le PDF tel qu'il a été émis : ses octets sont ceux dont l'empreinte est au journal. */
-export async function getInvoicePdf(tx: Tx, id: string): Promise<{ number: string; kind: InvoiceKind; pdf: Buffer; sha256: string } | null> {
+/** Dernier envoi réussi de la facture ou de l'avoir par email : date de fin et destinataire figés dans l'action. */
+export async function lastInvoiceEmail(tx: Tx, invoiceId: string): Promise<{ to: string; at: string } | null> {
   const [r] = await tx
-    .select({ number: invoices.number, kind: invoices.kind, pdf: invoiceDocuments.pdf, sha256: invoiceDocuments.sha256 })
+    .select({ to: sql<string>`${pendingActions.payload}->>'to'`, at: pendingActions.updatedAt })
+    .from(pendingActions)
+    .where(and(eq(pendingActions.kind, "INVOICE_EMAIL"), eq(pendingActions.status, "DONE"), sql`${pendingActions.payload}->>'invoiceId' = ${invoiceId}`))
+    .orderBy(desc(pendingActions.updatedAt))
+    .limit(1);
+  return r ? { to: r.to, at: r.at.toISOString() } : null;
+}
+
+/** Le PDF tel qu'il a été émis : ses octets sont ceux dont l'empreinte est au journal. */
+export async function getInvoicePdf(tx: Tx, id: string): Promise<{ number: string; kind: InvoiceKind; status: string; pdf: Buffer; sha256: string } | null> {
+  const [r] = await tx
+    .select({ number: invoices.number, kind: invoices.kind, status: invoices.status, pdf: invoiceDocuments.pdf, sha256: invoiceDocuments.sha256 })
     .from(invoiceDocuments)
     .innerJoin(invoices, eq(invoices.id, invoiceDocuments.invoiceId))
     .where(eq(invoiceDocuments.invoiceId, id));
-  return r && r.number ? { number: r.number, kind: r.kind, pdf: r.pdf, sha256: r.sha256 } : null;
+  return r && r.number ? { number: r.number, kind: r.kind, status: r.status, pdf: r.pdf, sha256: r.sha256 } : null;
 }

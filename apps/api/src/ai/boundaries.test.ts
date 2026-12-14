@@ -56,14 +56,14 @@ describe("signature des devis hors de portée de l'assistant", () => {
 
 /** Émission, avoir, correction et paiement : niveau 3, hors de portée de l'assistant (CLAUDE.md §6, ADR-028). */
 describe("factures hors de portée de l'assistant", () => {
-  const FORBIDDEN = /issueInvoice|issueCreditNote|correctInvoice|recordPayment|cancelPayment|buildInvoicePdf|invoice-pdf|invoice_payments|invoicePayments/;
+  const FORBIDDEN = /issueInvoice|issueCreditNote|correctInvoice|recordPayment|cancelPayment|prepareInvoiceEmail|INVOICE_EMAIL|buildInvoicePdf|invoice-pdf|invoice_payments|invoicePayments/;
   it("aucun fichier de l'assistant ne connaît l'émission, les avoirs ni les paiements", () => {
     const files = all.filter((x) => x.path.startsWith("apps/api/src/ai/") || x.path.startsWith("packages/shared/src/ai/"));
     expect(files.length).toBeGreaterThan(3);
     for (const f of files) expect({ file: f.path, bad: FORBIDDEN.test(f.text) }).toEqual({ file: f.path, bad: false });
   });
   it("seul routes/invoices.ts appelle l'émission, les avoirs, la correction et les paiements", () => {
-    for (const fn of ["issueInvoice", "issueCreditNote", "correctInvoice", "recordPayment", "cancelPayment"]) {
+    for (const fn of ["issueInvoice", "issueCreditNote", "correctInvoice", "recordPayment", "cancelPayment", "prepareInvoiceEmail"]) {
       const callers = all.filter((f) => new RegExp(`\\b${fn}\\(`).test(f.text) && !f.path.startsWith("packages/db/")).map((f) => f.path);
       expect({ fn, callers }).toEqual({ fn, callers: ["apps/api/src/routes/invoices.ts"] });
     }

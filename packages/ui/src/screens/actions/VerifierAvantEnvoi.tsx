@@ -1,4 +1,4 @@
-import { formatCents, quoteAttachmentName, type PendingActionDto } from "@timbak/shared";
+import { formatCents, invoiceAttachmentName, quoteAttachmentName, type PendingActionDto } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
 import { Notice, PrimaryButton, Screen, SecondaryButton } from "../../components/ui.js";
@@ -80,11 +80,13 @@ export function VerifierAvantEnvoi(props: {
               <dt className="text-text-muted">Objet :</dt>
               <dd className="text-text-primary">{action.payload.subject}</dd>
             </div>
-            {action.kind === "QUOTE_EMAIL" && (
+            {(action.kind === "QUOTE_EMAIL" || action.kind === "INVOICE_EMAIL") && (
               <>
                 <div className="flex flex-wrap gap-2">
                   <dt className="text-text-muted">Pièce jointe :</dt>
-                  <dd className="break-all text-text-primary">{quoteAttachmentName(action.payload.quoteNumber)}</dd>
+                  <dd className="break-all text-text-primary">
+                    {action.kind === "QUOTE_EMAIL" ? quoteAttachmentName(action.payload.quoteNumber) : invoiceAttachmentName(action.payload.invoiceNumber)}
+                  </dd>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <dt className="text-text-muted">Montant :</dt>

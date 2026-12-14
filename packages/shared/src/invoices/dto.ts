@@ -135,3 +135,17 @@ export const invoiceSettingsDtoSchema = z
   })
   .strict();
 export type InvoiceSettingsDto = z.infer<typeof invoiceSettingsDtoSchema>;
+
+/** Ce que l'écran « Envoyer la facture » affiche avant toute modification (la demande reprend `quoteEmailRequestSchema`). */
+export const invoiceEmailDraftSchema = z
+  .object({
+    invoiceNumber: z.string(),
+    to: z.string(),
+    toName: z.string().nullable(),
+    subject: z.string(),
+    text: z.string(),
+    totalTtcCents: z.number().int().min(0),
+    attachmentName: z.string(),
+  })
+  .strict();
+export type InvoiceEmailDraft = z.infer<typeof invoiceEmailDraftSchema>;
