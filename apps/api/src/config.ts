@@ -1,6 +1,8 @@
 import { hasPrice } from "@timbak/shared";
 import { createBrevoSender } from "./providers/brevo.js";
 import { createConsoleSender, type EmailSender } from "./providers/email.js";
+import { createFakeEInvoicePlatform, type EInvoicePlatform } from "./providers/einvoice.js";
+import { createSuperPdpPlatform } from "./providers/superpdp.js";
 import { createFakeLlm, type Llm } from "./providers/llm.js";
 import { createGladiaTranscriber } from "./providers/gladia.js";
 import { createFakeDocumentReader, type DocumentReader } from "./providers/document-reader.js";
@@ -126,6 +128,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     // Nombre de proxys de confiance devant l'API (1 derrière Coolify) : ne jamais faire confiance à toute la chaîne.
     trustProxy: /^\d+$/.test(env["TRUST_PROXY"] ?? "") ? Number(env["TRUST_PROXY"]) : false,
   };
+}
+
+/** Plateforme de facture électronique selon la configuration ; `null` = fonction cachée (`off`). */
+export function einvoicePlatformFor(config: Config): EInvoicePlatform | null {
+  const c = config.einvoice;
+  if (!("clientId" in c)) return c.mode === "fake" ? createFakeEInvoicePlatform({ demo: true }) : null;
+  return createSuperPdpPlatform({ mode: c.mode, clientId: c.clientId, clientSecret: c.clientSecret, redirectUri: c.redirectUri });
 }
 
 /** Mode console seulement si EMAIL_MODE=console (développement ; refusé en production par loadConfig). */

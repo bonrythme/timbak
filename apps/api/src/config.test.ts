@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, llmFor, loadConfig, transcriberFor } from "./config.js";
+import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, einvoicePlatformFor, llmFor, loadConfig, transcriberFor } from "./config.js";
 
 const base = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", EMAIL_MODE: "console" };
 const prod = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", NODE_ENV: "production" };
@@ -141,5 +141,11 @@ describe("factures électroniques (SUPERPDP_*)", () => {
   });
   it("mode inconnu refusé", () => {
     expect(() => loadConfig({ ...base, SUPERPDP_MODE: "prod" })).toThrow();
+  });
+  it("plateforme : aucune si désactivé, simulée en fake, réelle sinon (bac à sable ou production)", () => {
+    expect(einvoicePlatformFor(loadConfig(base))).toBeNull();
+    expect(einvoicePlatformFor(loadConfig({ ...base, SUPERPDP_MODE: "fake" }))?.authorizeUrl({ state: "s", codeChallenge: "c", email: "a@b.fr", siren: "732829320" })).toMatch(/^\/einvoice\/callback\?/);
+    expect(einvoicePlatformFor(loadConfig({ ...base, SUPERPDP_MODE: "sandbox", ...live }))?.env).toBe("SANDBOX");
+    expect(einvoicePlatformFor(loadConfig({ ...prod, BREVO_API_KEY: "k", SUPERPDP_MODE: "production", ...live }))?.env).toBe("PRODUCTION");
   });
 });
