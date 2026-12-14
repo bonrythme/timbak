@@ -18,7 +18,8 @@ import { Historique } from "./screens/catalog/Historique.js";
 import { ReprendreMemoire } from "./screens/catalog/ReprendreMemoire.js";
 import { SaisieStock } from "./screens/catalog/SaisieStock.js";
 import { DevisApercu } from "./screens/quotes/DevisApercu.js";
-import { DevisBrouillon } from "./screens/quotes/DevisBrouillon.js";
+import { DevisBrouillon, type FromDictation } from "./screens/quotes/DevisBrouillon.js";
+import { DicterDevis } from "./screens/quotes/DicterDevis.js";
 import { DevisSigne } from "./screens/quotes/DevisSigne.js";
 import { EnvoyerDevis, type QuoteEmailForm } from "./screens/quotes/EnvoyerDevis.js";
 import { MesDevis } from "./screens/quotes/MesDevis.js";
@@ -41,7 +42,8 @@ type View =
   | { name: "historique"; item: CatalogItemAdminDto }
   | { name: "reprendre" }
   | { name: "devis" }
-  | { name: "devis-brouillon"; quote: QuoteDetailDto }
+  | { name: "devis-brouillon"; quote: QuoteDetailDto; fromDictation?: FromDictation }
+  | { name: "devis-dictee" }
   | { name: "devis-apercu"; id: string }
   | { name: "devis-signe"; quote: QuoteDetailDto; result?: AcceptResultDto | null }
   | { name: "devis-envoi"; quote: QuoteDetailDto; initial: QuoteEmailForm | null }
@@ -297,7 +299,21 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     case "reprendre":
       return <ReprendreMemoire api={api} onDone={() => { flash("Prestations ajoutées.", "ok"); setView({ name: "catalogue" }); }} onBack={() => setView({ name: "catalogue" })} />;
     case "devis":
-      return <MesDevis api={api} refreshKey={refreshKey} onOpen={(q) => void openQuote(q.id)} onNew={newQuote} onSettings={() => setView({ name: "reglages-devis" })} onBack={() => void enter()} />;
+      return <MesDevis api={api} refreshKey={refreshKey} onOpen={(q) => void openQuote(q.id)} onNew={newQuote} onDictate={() => setView({ name: "devis-dictee" })} onSettings={() => setView({ name: "reglages-devis" })} onBack={() => void enter()} />;
+    case "devis-dictee":
+      return (
+        <DicterDevis
+          api={api}
+          onDrafted={(quoteId, fromDictation) =>
+            void api.quote(quoteId).then(
+              (quote) => setView({ name: "devis-brouillon", quote, fromDictation }),
+              (e: unknown) => flash(errorMessage(e), "info"),
+            )
+          }
+          onManual={() => void newQuote().catch((e: unknown) => flash(errorMessage(e), "info"))}
+          onBack={() => setView({ name: "devis" })}
+        />
+      );
     case "reglages-devis":
       return <ReglagesDevis api={api} onSaved={() => { flash("Réglages enregistrés.", "ok"); setView({ name: "devis" }); }} onBack={() => setView({ name: "devis" })} />;
     case "devis-brouillon":
@@ -306,6 +322,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           key={view.quote.id}
           api={api}
           quote={view.quote}
+          fromDictation={view.fromDictation ?? null}
           onPreview={(id) => setView({ name: "devis-apercu", id })}
           onBack={() => setView({ name: "devis" })}
           onDiscarded={() => {

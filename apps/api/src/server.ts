@@ -53,7 +53,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   void app.register(cors, {
     origin: deps.config.appOrigins,
     methods: ["GET", "POST", "PUT"],
-    allowedHeaders: ["authorization", "content-type"],
+    allowedHeaders: ["authorization", "content-type", "x-audio-seconds"],
   });
   registerAuth(app, { db: deps.db, now });
 

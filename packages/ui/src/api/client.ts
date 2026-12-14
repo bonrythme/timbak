@@ -2,6 +2,7 @@ import type {
   AcceptResultDto,
   ClientDto,
   ClientInput,
+  DictationResponse,
   QuoteDetailDto,
   QuoteDraftInput,
   QuoteEmailDraft,
@@ -182,6 +183,25 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     // Envoi au client (T2.2 étape 2) : préparé ici, parti seulement après `approveAction` puis 5 s.
     quoteEmailDraft: (id: string) => call<QuoteEmailDraft>("GET", `/quotes/${id}/email-draft`),
     prepareQuoteEmail: (id: string, req: QuoteEmailRequest) => call<QuoteEmailResponse>("POST", `/quotes/${id}/email`, req),
+    // Dictée d'un devis (T2.2 étape 2) : crée un brouillon, rien ne part.
+    dictateText: (text: string) => call<DictationResponse>("POST", "/quotes/dictation", { text }),
+    dictateAudio: async (audio: Blob, seconds: number): Promise<DictationResponse> => {
+      const token = storage.getItem(TOKEN_KEY);
+      let res: Response;
+      try {
+        res = await fetch(`${baseUrl}/quotes/dictation/audio`, {
+          method: "POST",
+          headers: { "content-type": audio.type || "audio/webm", "x-audio-seconds": String(seconds), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+          body: audio,
+        });
+      } catch {
+        throw new ApiError(0, "RESEAU");
+      }
+      if (res.status === 401 && token) storage.removeItem(TOKEN_KEY);
+      const data: unknown = await res.json().catch(() => ({}));
+      if (!res.ok) throw new ApiError(res.status, typeof data === "object" && data !== null && "error" in data ? String(data.error) : "ERREUR");
+      return data as DictationResponse;
+    },
   };
 }
 
@@ -205,13 +225,18 @@ const QUOTE_MESSAGES: Record<string, string> = {
   IDENTITE_MANQUANTE: "Complétez d'abord les informations de votre entreprise.",
   PAS_ENVOYABLE: "Seul un devis signé peut être envoyé au client.",
   ENVOI_EN_COURS: "Un envoi de ce devis est déjà en cours. Attendez qu'il soit parti.",
+  DICTEE_INCOMPRISE: "Timbak n'a pas compris. Réessayez en citant les articles de votre catalogue.",
+  DICTEE_EN_PAUSE: "La dictée est en pause jusqu'au mois prochain. Vous pouvez créer votre devis à la main.",
+  DICTEE_INDISPONIBLE: "La dictée n'est pas disponible pour l'instant. Vous pouvez créer votre devis à la main.",
+  TROP_LONG: "Enregistrement trop long : 5 minutes au plus.",
+  PAS_UN_AUDIO: "Cet enregistrement n'a pas pu être lu. Réessayez.",
 };
 
 /** Message simple pour le dirigeant ou le salarié, sans jargon. */
 export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" = "general"): string {
   if (!(error instanceof ApiError)) return "Une erreur est survenue. Réessayez.";
   if (error.status === 0) return "Impossible de joindre Timbak. Vérifiez votre connexion internet.";
-  if (error.status === 429) return "Trop d'essais. Réessayez dans un quart d'heure.";
+  if (error.status === 429 && error.code !== "DICTEE_EN_PAUSE") return "Trop d'essais. Réessayez dans un quart d'heure.";
   if (error.status === 401 && context === "connexion") return "Le code n'est pas bon ou a expiré. Demandez-en un nouveau.";
   if (error.status === 401 && context === "acces")
     return "Ce code d'accès n'est pas bon ou a expiré. Demandez-en un nouveau à votre responsable.";
