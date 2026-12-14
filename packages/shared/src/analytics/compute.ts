@@ -1,7 +1,7 @@
 import type { LineNature } from "../invoices/constants.js";
 import { buildLedger } from "../micro/ledger.js";
 import type { AnalyticsFacts, FactDoc, FactLine } from "./facts.js";
-import { comparisonPeriod, inProgress, monthsEnding, previousMonths, within, type Period } from "./period.js";
+import { comparisonPeriod, inProgress, monthsEnding, previousMonths, within, type AnalyticsPeriod } from "./period.js";
 import { mulDivRound } from "./round.js";
 
 /*
@@ -54,16 +54,16 @@ export interface NatureTotals {
   marginCents: number;
 }
 export interface MonthFigures {
-  period: Period;
+  period: AnalyticsPeriod;
   soldHtCents: number;
   cashedTtcCents: number;
   marginCents: number;
   coverageBp: number | null;
 }
 export interface ActivityFigures {
-  period: Period;
+  period: AnalyticsPeriod;
   inProgress: boolean;
-  sold: { htCents: number; ttcCents: number; previousHtCents: number; change: Change; comparison: Period };
+  sold: { htCents: number; ttcCents: number; previousHtCents: number; change: Change; comparison: AnalyticsPeriod };
   cashedTtcCents: number;
   clients: { rows: ClientRow[]; others: { count: number; htCents: number } | null; withoutInvoiceHtCents: number; top3ShareBp: number | null; concentrationAlert: boolean };
   items: {
@@ -106,7 +106,7 @@ function receiptBases(f: AnalyticsFacts): { date: string; baseCents: number }[] 
   ).map((l) => ({ date: l.date, baseCents: l.baseCents }));
 }
 
-function soldOf(f: AnalyticsFacts, receipts: { date: string; baseCents: number }[], p: Pick<Period, "start" | "end">) {
+function soldOf(f: AnalyticsFacts, receipts: { date: string; baseCents: number }[], p: Pick<AnalyticsPeriod, "start" | "end">) {
   let ht = 0;
   let ttc = 0;
   for (const d of f.docs) {
@@ -121,9 +121,9 @@ function soldOf(f: AnalyticsFacts, receipts: { date: string; baseCents: number }
   return { htCents: ht + withoutInvoice, ttcCents: ttc + withoutInvoiceTtc, docsHtCents: docsHt, withoutInvoiceHtCents: withoutInvoice };
 }
 
-const cashedOf = (f: AnalyticsFacts, p: Pick<Period, "start" | "end">) => f.movements.reduce((s, m) => (within(m.date, p) ? s + m.amountCents : s), 0);
+const cashedOf = (f: AnalyticsFacts, p: Pick<AnalyticsPeriod, "start" | "end">) => f.movements.reduce((s, m) => (within(m.date, p) ? s + m.amountCents : s), 0);
 
-function itemsOf(f: AnalyticsFacts, p: Pick<Period, "start" | "end">) {
+function itemsOf(f: AnalyticsFacts, p: Pick<AnalyticsPeriod, "start" | "end">) {
   const docs = new Map(f.docs.filter((d) => within(d.issuedOn, p) && (d.kind === "FACTURE" || (d.kind === "AVOIR" && d.creditedKind === "FACTURE"))).map((d) => [d.id, d]));
   const rows = new Map<string, ItemRow>();
   const byNature: Record<LineNature, NatureTotals> = { BIEN: { salesCents: 0, coveredCents: 0, marginCents: 0 }, SERVICE: { salesCents: 0, coveredCents: 0, marginCents: 0 } };
@@ -177,7 +177,7 @@ function itemsOf(f: AnalyticsFacts, p: Pick<Period, "start" | "end">) {
   };
 }
 
-function clientsOf(f: AnalyticsFacts, p: Period, soldHt: number, withoutInvoiceHtCents: number): ActivityFigures["clients"] {
+function clientsOf(f: AnalyticsFacts, p: AnalyticsPeriod, soldHt: number, withoutInvoiceHtCents: number): ActivityFigures["clients"] {
   const byKey = new Map<string, ClientRow & { last: string }>();
   for (const d of f.docs) {
     if (!within(d.issuedOn, p)) continue;
@@ -203,7 +203,7 @@ function clientsOf(f: AnalyticsFacts, p: Period, soldHt: number, withoutInvoiceH
   };
 }
 
-function quotesOf(f: AnalyticsFacts, p: Period): ActivityFigures["quotes"] {
+function quotesOf(f: AnalyticsFacts, p: AnalyticsPeriod): ActivityFigures["quotes"] {
   let signed = 0;
   let accepted = 0;
   let refused = 0;
@@ -218,7 +218,7 @@ function quotesOf(f: AnalyticsFacts, p: Period): ActivityFigures["quotes"] {
 
 const days = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 
-function collectionOf(f: AnalyticsFacts, p: Period): ActivityFigures["collection"] {
+function collectionOf(f: AnalyticsFacts, p: AnalyticsPeriod): ActivityFigures["collection"] {
   const hits = f.paid.filter((x) => within(x.lastPaidOn, p));
   if (hits.length === 0) return { avgDays: null, count: 0 };
   const sum = hits.reduce((s, x) => s + days(x.issuedOn, x.lastPaidOn), 0);
@@ -231,14 +231,14 @@ function change(cur: number, prev: number): Change {
 }
 
 /** Ventes HT (pièces + recettes sans facture), encaissé et marge connue d'une période quelconque. */
-export function periodTotals(f: AnalyticsFacts, p: Pick<Period, "start" | "end">) {
+export function periodTotals(f: AnalyticsFacts, p: Pick<AnalyticsPeriod, "start" | "end">) {
   const receipts = receiptBases(f);
   const s = soldOf(f, receipts, p);
   const it = itemsOf(f, p);
   return { soldHtCents: s.htCents, cashedTtcCents: cashedOf(f, p), marginCents: it.marginCents, coverageBp: it.coverageBp };
 }
 
-export function computeAnalytics(f: AnalyticsFacts, p: Period, today: string): ActivityFigures {
+export function computeAnalytics(f: AnalyticsFacts, p: AnalyticsPeriod, today: string): ActivityFigures {
   const receipts = receiptBases(f);
   const cur = soldOf(f, receipts, p);
   const cmp = comparisonPeriod(p, today);

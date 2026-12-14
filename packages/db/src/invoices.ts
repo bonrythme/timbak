@@ -459,6 +459,8 @@ function depositLineRows(inv: Pick<InvoiceRow, "id" | "organizationId">, comp: D
     backToStock: false,
     vatBp: null,
     lineTotalCents: null,
+    purchasePriceHtCents: null,
+    costFrozen: false,
     stocked: false,
   }));
 }
