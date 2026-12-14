@@ -86,7 +86,25 @@ describe("garde « zéro calcul » sur les nombres écrits", () => {
     expect(checkInsightNumbers(one("Il vous faut 45 nouveaux clients."), input)).toBe("NOMBRE_INCONNU");
     expect(checkInsightNumbers({ insights: [{ title: "Ventes", observation: "Stables.", severity: "ok", suggestedAction: "Relancez 40 devis." }] }, input)).toBe("NOMBRE_INCONNU");
   });
+  it("nom d'article envoyé contenant des chiffres : permis (revue T2.6, I1)", () => {
+    const withItem = make({ ...base, lines: [{ docId: "a", catalogItemId: "r", itemLabel: "Radiateur 1500 W", itemUnit: "PIECE", label: "Radiateur 1500 W", nature: "BIEN", unit: "PIECE", qtyMilli: 1_000, lineTotalCents: 482_000, purchasePriceHtCents: null, costFrozen: false, currentPurchaseCents: null }] });
+    expect(checkInsightNumbers(one("Votre Radiateur 1500 W fait 4 820,00 € de ventes."), withItem)).toBe("OK");
+    expect(checkInsightNumbers(one("Votre radiateur 1500 w se vend bien."), withItem)).toBe("OK");
+    expect(checkInsightNumbers(one("Un Radiateur 1600 W se vendrait mieux."), withItem)).toBe("NOMBRE_INCONNU");
+  });
+  it("contournements refusés : échelle, mois collé, année absente, signe inversé (revue T2.6, I2)", () => {
+    expect(checkInsightNumbers(one("Environ 5 k€ de ventes."), input)).toBe("NOMBRE_INCONNU");
+    expect(checkInsightNumbers(one("Près de 12 mille euros."), input)).toBe("NOMBRE_INCONNU");
+    expect(checkInsightNumbers(one("Une hausse de 10 pour cent."), input)).toBe("NOMBRE_INCONNU");
+    expect(checkInsightNumbers(one("Ventes 3 fois plus fortes."), input)).toBe("NOMBRE_INCONNU");
+    expect(checkInsightNumbers(one("Prenez 25 décisions."), input)).toBe("NOMBRE_INCONNU");
+    expect(checkInsightNumbers(one("Environ 2050 de ventes."), input)).toBe("NOMBRE_INCONNU");
+    expect(checkInsightNumbers(one("Vos ventes : -12 %."), input)).toBe("NOMBRE_INCONNU");
+    expect(checkInsightNumbers(one("Vos ventes : +12 %."), input)).toBe("OK");
+    expect(checkInsightNumbers(one("Le 25 décembre 2026."), input)).toBe("OK");
+  });
   it("mots interdits", () => {
+    expect(checkInsightNumbers(one("Vos bilans sont bons."), input)).toBe("MOT_INTERDIT");
     expect(checkInsightNumbers(one("Votre bilan est bon."), input)).toBe("MOT_INTERDIT");
     expect(checkInsightNumbers(one("Votre EBE progresse."), input)).toBe("MOT_INTERDIT");
     expect(checkInsightNumbers(one("Un bon ratio."), input)).toBe("MOT_INTERDIT");

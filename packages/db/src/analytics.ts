@@ -37,7 +37,9 @@ export function analyticsWindow(p: AnalyticsPeriod): { from: string; to: string 
 
 export async function loadAnalyticsFacts(tx: Tx, from: string, to: string): Promise<AnalyticsFacts> {
   const territory = await orgTerritory(tx);
-  const credited = sql<InvoiceKind | null>`(select c.kind::text from invoices c where c.id = ${invoices.creditedInvoiceId})`;
+  // Colonnes de la pièce qualifiées à la main : sans préfixe, `credited_invoice_id` se lirait sur `c` et `id` sur `d`
+  // (Drizzle n'ajoute pas le nom de table dans une requête sans jointure) — revue T2.6, C1.
+  const credited = sql<InvoiceKind | null>`(select c.kind::text from invoices c where c.id = "invoices"."credited_invoice_id")`;
   const rows = await tx
     .select({
       id: invoices.id,
@@ -50,7 +52,7 @@ export async function loadAnalyticsFacts(tx: Tx, from: string, to: string): Prom
       ttc: invoices.totalTtcCents,
       clientId: invoices.clientId,
       clientName: sql<string | null>`${invoices.clientSnapshot}->>'name'`,
-      isBalance: sql<boolean>`exists (select 1 from ${invoiceDepositDeductions} d where d.invoice_id = ${invoices.id})`,
+      isBalance: sql<boolean>`exists (select 1 from ${invoiceDepositDeductions} d where d.invoice_id = "invoices"."id")`,
     })
     .from(invoices)
     .where(and(eq(invoices.status, "EMISE"), gte(invoices.issuedOn, from), lte(invoices.issuedOn, to)));

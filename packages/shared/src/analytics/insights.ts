@@ -26,7 +26,7 @@ export type ActivityInsight = z.infer<typeof activityInsightSchema>;
 export type ActivityInsights = z.infer<typeof activityInsightsSchema>;
 
 /** Mots refusés dans un constat (jargon, ou ce que l'analyse n'est pas). */
-export const INSIGHTS_FORBIDDEN = ["bilan", "EBE", "BFR", "SIG", "marge contributive", "compte de résultat", "ratio", "ratios", "OCR", "Factur-X", "API", "conseil fiscal", "optimisation fiscale"];
+export const INSIGHTS_FORBIDDEN = ["bilan", "bilans", "DSP2", "BIC", "RLS", "EBE", "BFR", "SIG", "marge contributive", "compte de résultat", "ratio", "ratios", "OCR", "Factur-X", "API", "conseil fiscal", "optimisation fiscale"];
 
 /** Points de base → « 64 % » (entier le plus proche, moitié vers le haut en valeur absolue). */
 export function formatPercentBp(bp: number): string {
@@ -58,6 +58,12 @@ export interface AllowedNumbers {
   days: Set<number>;
   /** Nombres sans unité permis en plus de 0 à 12 (nombre de devis, de factures). */
   counts: Set<number>;
+  /** Pourcentages avec leur signe, pour un « +12 % » ou « -12 % » écrit avec son signe. */
+  signedPercents: Set<number>;
+  /** Années des mois envoyés. */
+  years: Set<number>;
+  /** Noms d'articles envoyés : leurs chiffres (« Radiateur 1500 W ») ne sont pas des nombres calculés. */
+  labels: string[];
 }
 export interface InsightsInput {
   json: Record<string, unknown>;
@@ -69,7 +75,7 @@ export interface InsightsInput {
 /** Entrée de l'assistant pour un mois : chiffres du mois, mois d'avant, même mois l'an dernier, 12 mois (vendu, encaissé). */
 export function insightsInput(i: { figures: ActivityFigures; previous: PeriodTotalsLite; lastYear: PeriodTotalsLite; profile: InsightsProfile }): InsightsInput {
   const f = i.figures;
-  const allowed: AllowedNumbers = { amountsCents: new Set(), percents: new Set([50, 70]), days: new Set(), counts: new Set() };
+  const allowed: AllowedNumbers = { amountsCents: new Set(), percents: new Set([50, 70]), days: new Set(), counts: new Set(), signedPercents: new Set([50, 70]), years: new Set(), labels: [] };
   const eur = (c: number) => {
     allowed.amountsCents.add(Math.abs(c));
     return formatCents(c);
@@ -77,6 +83,7 @@ export function insightsInput(i: { figures: ActivityFigures; previous: PeriodTot
   const pct = (bp: number | null) => {
     if (bp === null) return null;
     allowed.percents.add(pctInt(bp));
+    allowed.signedPercents.add(mulDivRound(bp, 1, 100));
     return formatPercentBp(bp);
   };
   const change = (c: Change) => (c === null ? null : c.kind === "NOUVEAU" ? "nouveau (rien à la période d'avant)" : `${c.bp > 0 ? "+" : ""}${pct(c.bp)}`);
@@ -119,6 +126,9 @@ export function insightsInput(i: { figures: ActivityFigures; previous: PeriodTot
     ventesEnForteBaisse: f.dropAlert,
   };
   if (f.collection.avgDays !== null) allowed.days.add(f.collection.avgDays);
+  for (const p of [f.period, cmp, ...f.months.map((m) => m.period)]) allowed.years.add(Number(p.start.slice(0, 4)));
+  allowed.years.add(Number(f.period.start.slice(0, 4)) - 1);
+  allowed.labels = f.items.rows.slice(0, 8).map((r) => normalize(r.label).toLowerCase());
   for (const n of [f.quotes.signed, f.quotes.accepted, f.quotes.refused, f.quotes.pending, f.collection.count]) allowed.counts.add(n);
   return { json, sha256Input: JSON.stringify(json), allowed };
 }
@@ -126,11 +136,14 @@ export function insightsInput(i: { figures: ActivityFigures; previous: PeriodTot
 const normalize = (s: string) => s.replace(/[   ]/g, " ");
 const NUM = String.raw`\d{1,3}(?: \d{3})+(?:,\d+)?|\d+(?:,\d+)?`;
 const AMOUNT = new RegExp(String.raw`(${NUM}) ?(?:€|euros?\b)`, "giu");
-const PERCENT = new RegExp(String.raw`(${NUM}) ?%`, "gu");
+const PERCENT = new RegExp(String.raw`([+\-−])?(${NUM}) ?%`, "gu");
 const DAYS = new RegExp(String.raw`(${NUM}) ?jours?\b`, "giu");
-const DATE = new RegExp(String.raw`\b(\d{1,2})(?:er)? (?:${MONTHS.join("|")}|janv|févr|avr|juil|sept|oct|nov|déc)`, "giu");
+const DATE = new RegExp(String.raw`\b(\d{1,2})(?:er)? (?:${MONTHS.join("|")}|janv|févr|avr|juil|sept|oct|nov|déc)(?![\p{L}])`, "giu");
+/** Petit nombre suivi d'une échelle ou d'un multiple : un calcul déguisé (« 5 k€ », « 12 mille euros », « 3 fois »). */
+const SCALE = new RegExp(String.raw`\d+(?:,\d+)? ?(?:k(?![\p{L}])|k€|mille|millions?|milliards?|pour ?cents?|fois|points?)(?![\p{L}])`, "iu");
 const ORDINAL = /\b\d{1,2}(?:er|re|e|ème)\b/gu;
 const YEAR = /\b(?:19|20)\d{2}\b/gu;
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function toCents(s: string): number | null {
   const [ent, dec = ""] = s.replace(/ /g, "").split(",");
@@ -144,6 +157,9 @@ export function checkInsightNumbers(r: ActivityInsights, input: Pick<InsightsInp
   const { allowed } = input;
   for (const c of r.insights) {
     let t = normalize([c.title, c.observation, c.suggestedAction ?? ""].join(" \n "));
+    // Les noms d'articles envoyés sont recopiés tels quels : leurs chiffres ne comptent pas.
+    for (const l of allowed.labels) if (/\d/.test(l)) t = t.replace(new RegExp(escape(l), "giu"), " ");
+    if (SCALE.test(t)) return "NOMBRE_INCONNU";
     for (const w of INSIGHTS_FORBIDDEN) if (new RegExp(String.raw`(^|[^\p{L}])${w}([^\p{L}]|$)`, "iu").test(t)) return "MOT_INTERDIT";
     let bad = false;
     t = t.replace(AMOUNT, (_m, n: string) => {
@@ -151,8 +167,9 @@ export function checkInsightNumbers(r: ActivityInsights, input: Pick<InsightsInp
       if (cents === null || !allowed.amountsCents.has(cents)) bad = true;
       return " ";
     });
-    t = t.replace(PERCENT, (_m, n: string) => {
-      if (!allowed.percents.has(toNumber(n))) bad = true;
+    t = t.replace(PERCENT, (_m, sign: string | undefined, n: string) => {
+      const v = toNumber(n);
+      if (!allowed.percents.has(v) || (sign && !allowed.signedPercents.has(sign === "+" ? v : -v))) bad = true;
       return " ";
     });
     t = t.replace(DAYS, (_m, n: string) => {
@@ -160,7 +177,7 @@ export function checkInsightNumbers(r: ActivityInsights, input: Pick<InsightsInp
       return " ";
     });
     if (bad) return "NOMBRE_INCONNU";
-    t = t.replace(DATE, (m, d: string) => (Number(d) >= 1 && Number(d) <= 31 ? " " : m)).replace(ORDINAL, " ").replace(YEAR, " ");
+    t = t.replace(DATE, (m, d: string) => (Number(d) >= 1 && Number(d) <= 31 ? " " : m)).replace(ORDINAL, " ").replace(YEAR, (y) => (allowed.years.has(Number(y)) ? " " : y));
     for (const m of t.matchAll(/\d+(?:[ ,]\d+)*/gu)) {
       const n = toNumber(m[0]);
       if (!(Number.isInteger(n) && n >= 0 && n <= 12) && !allowed.counts.has(n)) return "NOMBRE_INCONNU";

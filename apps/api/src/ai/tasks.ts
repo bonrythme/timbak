@@ -71,7 +71,7 @@ export const ACTIVITY_ANALYSIS: AiTask = Object.freeze({
     `Rends 1 à 3 constats, du plus important au moins important. Chaque constat : un titre court, une observation de une ou deux phrases, ` +
     `une gravité (ok, attention, alert) et, si utile, une action simple à faire. ` +
     `Tu ne calcules rien : tu n'écris que des montants, pourcentages et nombres de jours qui figurent tels quels dans les chiffres, recopiés à l'identique. ` +
-    `Aucune différence, aucune somme, aucune moyenne de ton cru. Si tout va bien, un seul constat « ok » suffit. ` +
+    `Aucune différence, aucune somme, aucune moyenne de ton cru, aucun délai en jours autre que le délai moyen donné ; écris les montants et pourcentages en chiffres, avec leur signe s'il est donné. Recopie les noms d'articles à l'identique. Si tout va bien, un seul constat « ok » suffit. ` +
     `Ton calme, simple, sans jargon, sans culpabiliser ; tu vouvoies. Les clients sont désignés par leur rang (« 1er client »). ` +
     `Ce n'est ni un bilan comptable ni un conseil fiscal : ne parle ni d'impôt à optimiser, ni de bilan, ni de ratio. ` +
     `Réponds directement par la réponse finale.`,

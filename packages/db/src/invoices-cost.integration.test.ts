@@ -1,6 +1,8 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CatalogItemInput, FrozenInvoice, InvoiceDraftInput } from "@timbak/shared";
+import { parsePeriod } from "@timbak/shared";
+import { getAnalytics } from "./analytics.js";
 import { createCatalogItem, updateCatalogItem } from "./catalog.js";
 import { putInvoiceSettings } from "./invoice-settings.js";
 import { createInvoiceDraft, getInvoice, issueCreditNote, issueInvoice } from "./invoices.js";
@@ -102,6 +104,11 @@ describe("prix d'achat figé à l'émission", () => {
     const r = await as((tx) => issueCreditNote(tx, id, { mode: "LIGNES", lines: [{ lineId: orig!.id, qtyMilli: 1_000, backToStock: false }] }, deps()));
     if ("error" in r) throw new Error(r.error);
     expect((await costs(r.id)).map((c) => [c.p, c.f])).toEqual([[1_000, true]]);
+    // Lu par l'analyse d'activité : l'avoir retire ses ventes et sa marge de l'article (T2.6, Review Focus 1).
+    const { figures, facts } = await as((tx) => getAnalytics(tx, parsePeriod("2026-12-01", "2026-12-31")!, TODAY));
+    expect(facts.docs.find((d) => d.id === r.id)?.creditedKind).toBe("FACTURE");
+    const row = figures.items.rows.find((x) => x.key === piece)!;
+    expect([row.salesCents, row.marginCents]).toEqual([9_000, 7_000]); // 3 × 45 € − 1 × 45 € ; marge 3 × 35 € − 35 €
   });
 
   it("avoir sur une facture d'avant l'étape 1 : reste non figé et suit sa ligne d'origine", async () => {
