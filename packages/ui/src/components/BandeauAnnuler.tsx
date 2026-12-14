@@ -40,7 +40,7 @@ export function BandeauAnnuler(props: { scheduled: Scheduled[]; message: { text:
             <button
               type="button"
               onClick={() => props.onCancel(s.id)}
-              className="min-h-12 min-w-12 rounded-full border border-[var(--border-strong)] px-5 text-base font-semibold text-text-primary tabular-nums hover:bg-chrome-hover"
+              className="min-h-12 min-w-12 shrink-0 whitespace-nowrap rounded-full border border-[var(--border-strong)] px-5 text-base font-semibold text-text-primary tabular-nums hover:bg-chrome-hover"
             >
               Annuler ({seconds} s)
             </button>

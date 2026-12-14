@@ -3,7 +3,7 @@ import { useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
-import { A_VERIFIER_HINT, needsCorrection, OUTGOING_TONE_CLASS, outgoingStatusText } from "../einvoice/outgoing-label.js";
+import { A_VERIFIER_HINT, emailActions, needsCorrection, OUTGOING_TONE_CLASS, outgoingStatusText } from "../einvoice/outgoing-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { frDate, frDateParis, frTimeParis } from "../quotes/quote-label.js";
 import { InvoiceBody } from "./FactureApercu.js";
@@ -35,6 +35,8 @@ export function FactureEmise(props: {
   const label = invoiceLabel({ kind: i.kind, status: i.status, state: i.state, dueOn: i.dueOn, paidOn: i.payments.filter((p) => !p.cancelled).at(-1)?.paidOn ?? null, creditedInvoiceNumber: i.creditedInvoice?.number ?? null, cancelledBy: i.creditNotes.at(-1)?.number ?? null });
   const creditable = isInvoice && i.lines.some((l) => (l.creditableQtyMilli ?? 0) > 0);
   const word = documentTitle(i);
+  const acts = emailActions(i.einvoice ?? null);
+  const correctFirst = acts.correctPrimary && creditable;
 
   async function download() {
     setError(null);
@@ -116,7 +118,7 @@ export function FactureEmise(props: {
         {i.correctsInvoice && <p className="amount text-base text-text-muted">Remplace la facture {i.correctsInvoice.number}.</p>}
       </div>
       {error && <Message tone="warning">{error}</Message>}
-      {i.einvoice && <PlatformStatus i={i} busy={busy || !!props.pending} canCorrect={creditable} onSend={() => void sendByPlatform()} onRefresh={() => void refresh()} onCorrect={() => setConfirm({ kind: "correct" })} />}
+      {i.einvoice && <PlatformStatus i={i} busy={busy || !!props.pending} canCorrect={creditable} onSend={() => void sendByPlatform()} onRefresh={() => void refresh()} />}
       <InvoiceBody i={i} />
 
       <section aria-label="Historique" className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
@@ -126,7 +128,7 @@ export function FactureEmise(props: {
             Envoyé{isInvoice ? "e" : ""} le {frDateParis(i.lastEmail.at)} à {frTimeParis(i.lastEmail.at)} à {i.lastEmail.to}
           </p>
         ) : (
-          <p className="text-base text-text-muted">Pas encore envoyé{isInvoice ? "e" : ""} au client.</p>
+          <p className="text-base text-text-muted">{isInvoice ? acts.noEmailText : "Pas encore envoyé au client."}</p>
         )}
         {i.payments.map((p) => (
           <div key={p.id} className="flex flex-col gap-1">
@@ -176,9 +178,14 @@ export function FactureEmise(props: {
       )}
 
       <BottomActions>
+        {correctFirst && !props.pending && (
+          <Button disabled={busy} onClick={() => setConfirm({ kind: "correct" })}>
+            Corrigez-la
+          </Button>
+        )}
         {i.hasPdf && !props.pending && (
-          <Button disabled={busy} onClick={() => props.onSend(i)}>
-            Envoyer au client
+          <Button variant={acts.emailPrimary ? "primary" : "secondary"} disabled={busy} onClick={() => props.onSend(i)}>
+            {acts.emailButton}
           </Button>
         )}
         {props.canDownload && i.hasPdf && (
@@ -196,9 +203,11 @@ export function FactureEmise(props: {
             <Button variant="link" disabled={busy} onClick={() => props.onCredit(i)}>
               Faire un avoir
             </Button>
-            <Button variant="link" disabled={busy} onClick={() => setConfirm({ kind: "correct" })}>
-              Corriger cette facture
-            </Button>
+            {!correctFirst && (
+              <Button variant="link" disabled={busy} onClick={() => setConfirm({ kind: "correct" })}>
+                Corriger cette facture
+              </Button>
+            )}
           </>
         )}
         <Button variant="secondary" onClick={props.onBack}>
@@ -210,7 +219,7 @@ export function FactureEmise(props: {
 }
 
 /** Devenir de la facture sur la plateforme officielle (T2.4 étape 3b) : étiquette, raison, note du client, gestes. */
-function PlatformStatus(props: { i: InvoiceDetailDto; busy: boolean; canCorrect: boolean; onSend: () => void; onRefresh: () => void; onCorrect: () => void }) {
+function PlatformStatus(props: { i: InvoiceDetailDto; busy: boolean; canCorrect: boolean; onSend: () => void; onRefresh: () => void }) {
   const e = props.i.einvoice!;
   const s = outgoingStatusText(e);
   return (
@@ -231,11 +240,7 @@ function PlatformStatus(props: { i: InvoiceDetailDto; busy: boolean; canCorrect:
           Actualiser
         </Button>
       )}
-      {needsCorrection(e) && props.canCorrect && (
-        <Button variant="secondary" disabled={props.busy} onClick={props.onCorrect}>
-          Corrigez-la
-        </Button>
-      )}
+      {needsCorrection(e) && props.canCorrect && <p className="text-base text-text-body">Corrigez-la : un avoir l'annule et une copie s'ouvre en brouillon.</p>}
     </section>
   );
 }

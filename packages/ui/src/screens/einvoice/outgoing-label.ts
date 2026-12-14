@@ -31,6 +31,22 @@ export const outgoingStatusText = (i: EinvoiceInfoDto) => STATUS[i.label];
 /** Rejet ou refus : à corriger par un avoir et une copie (parcours existant). */
 export const needsCorrection = (i: EinvoiceInfoDto | null) => i !== null && (i.label === "REJETEE" || i.label === "REFUSEE");
 
+/**
+ * Gestes de la fiche d'une facture (suivi 3b demandé par Nicolas) : partie par la plateforme, l'email n'est plus qu'une
+ * copie (bouton secondaire) ; refusée ou rejetée, « Corrigez-la » est l'action principale. Un avoir (e = null) ou une
+ * facture pas envoyée par la plateforme garde « Envoyer au client » en principal.
+ */
+export function emailActions(e: EinvoiceInfoDto | null): { emailButton: string; emailPrimary: boolean; correctPrimary: boolean; noEmailText: string } {
+  const viaPlatform = e !== null && e.label !== "PAS_ENVOYEE" && e.label !== "REJETEE";
+  const correctPrimary = needsCorrection(e);
+  return {
+    emailButton: viaPlatform ? "Envoyer une copie par email" : "Envoyer au client",
+    emailPrimary: !viaPlatform && !correctPrimary,
+    correctPrimary,
+    noEmailText: viaPlatform ? "Aucune copie envoyée par email." : "Pas encore envoyée au client.",
+  };
+}
+
 export const A_VERIFIER_HINT = "Timbak ne sait pas encore si la facture est bien arrivée. Actualisez dans quelques minutes.";
 
 export interface EinvoiceCheck {
