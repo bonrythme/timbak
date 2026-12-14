@@ -34,6 +34,8 @@ export const clients = pgTable(
     city: text("city"),
     kind: clientKind("kind"),
     siren: text("siren"),
+    /** T2.4 étape 3c : pays du client (code ISO), France par défaut (DOM compris). */
+    country: text("country").notNull().default("FR"),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -46,6 +48,7 @@ export const clients = pgTable(
     check("clients_email", sql`${t.email} IS NULL OR (char_length(${t.email}) BETWEEN 3 AND 254 AND ${t.email} ~ '^[^[:space:][:cntrl:]@]+@[^[:space:][:cntrl:]@]+$')`),
     check("clients_phone", noCtrl(t.phone, 20)),
     check("clients_address", sql`(${noCtrl(t.addressLine1, 120)}) AND (${noCtrl(t.addressLine2, 120)}) AND (${noCtrl(t.postalCode, 10)}) AND (${noCtrl(t.city, 80)})`),
+    check("clients_country", sql`${t.country} ~ '^[A-Z]{2}$'`),
     check("clients_siren", sql`${t.siren} IS NULL OR ${t.siren} ~ '^[0-9]{9}$'`),
     index("clients_org_name_idx").on(t.organizationId, sql`lower(${t.name})`),
   ],
@@ -233,7 +236,7 @@ export const quoteDocuments = pgTable(
   ],
 );
 
-export const auditAction = pgEnum("audit_action", ["QUOTE_SIGNED", "QUOTE_ACCEPTED", "QUOTE_REFUSED", "QUOTE_CANCELLED", "QUOTE_REPLACED", "QUOTE_EMAILED", "INVOICE_ISSUED", "CREDIT_NOTE_ISSUED", "INVOICE_EMAILED", "INVOICE_PAYMENT_RECORDED", "INVOICE_PAYMENT_CANCELLED", "BANK_IMPORTED", "BANK_IMPORT_WITHDRAWN", "BANK_MATCHED", "BANK_UNMATCHED", "EINVOICE_ACTIVATION_STARTED", "EINVOICE_ACTIVATION_REFUSED", "EINVOICE_CONNECTED", "EINVOICE_DISCONNECTED", "RECEIVED_INVOICE_APPROVED", "RECEIVED_INVOICE_REFUSED", "RECEIVED_INVOICE_PAID", "EINVOICE_STATUS_UNBLOCKED", "EINVOICE_SENT", "EINVOICE_SEND_FAILED", "EINVOICE_PAYMENT_REPORTED"]);
+export const auditAction = pgEnum("audit_action", ["QUOTE_SIGNED", "QUOTE_ACCEPTED", "QUOTE_REFUSED", "QUOTE_CANCELLED", "QUOTE_REPLACED", "QUOTE_EMAILED", "INVOICE_ISSUED", "CREDIT_NOTE_ISSUED", "INVOICE_EMAILED", "INVOICE_PAYMENT_RECORDED", "INVOICE_PAYMENT_CANCELLED", "BANK_IMPORTED", "BANK_IMPORT_WITHDRAWN", "BANK_MATCHED", "BANK_UNMATCHED", "EINVOICE_ACTIVATION_STARTED", "EINVOICE_ACTIVATION_REFUSED", "EINVOICE_CONNECTED", "EINVOICE_DISCONNECTED", "RECEIVED_INVOICE_APPROVED", "RECEIVED_INVOICE_REFUSED", "RECEIVED_INVOICE_PAID", "EINVOICE_STATUS_UNBLOCKED", "EINVOICE_SENT", "EINVOICE_SEND_FAILED", "EINVOICE_PAYMENT_REPORTED", "EINVOICE_REPORT_SENT", "EINVOICE_REPORT_RETRIED"]);
 
 /** Journal d'audit (CLAUDE.md §4, ADR-016) : ajout seulement, même pour le propriétaire de la base. Servira aussi à T2.3. */
 export const auditLogs = pgTable(
