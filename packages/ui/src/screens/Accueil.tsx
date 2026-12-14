@@ -14,7 +14,7 @@ export interface MicroHome {
   thresholds: ThresholdsDtoOut | null;
 }
 
-export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; onLogout: () => void }) {
+export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; onLogout: () => void }) {
   const o = props.onboarding;
   // Une seule carte calme (ambre) quand les taux restent à confirmer ou ont changé depuis la confirmation.
   const taxesToCheck = o !== null && (o.taxes === null || o.taxesStale || o.taxesIncomplete);
@@ -50,6 +50,13 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
         </p>
         <p className="text-base text-text-body">Rien ne part sans votre accord.</p>
         <SecondaryButton onClick={props.onActions}>Voir</SecondaryButton>
+      </Card>,
+    );
+  if ((props.toReview ?? 0) > 0 && props.onReceived)
+    cards.push(
+      <Card key="recues" className="border-status-pending/40">
+        <p className="text-base font-semibold text-status-pending">{props.toReview === 1 ? "1 facture fournisseur à regarder" : `${props.toReview} factures fournisseurs à regarder`}</p>
+        <SecondaryButton onClick={() => props.onReceived?.()}>Voir</SecondaryButton>
       </Card>,
     );
   if ((props.toMatch ?? 0) > 0 && props.onBank)
@@ -110,7 +117,7 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
   return (
     <Screen title={`Bonjour ${props.me.user.displayName}`}>
       <p className="text-base text-text-muted">{props.me.organization.name}</p>
-      {/* 3 cartes au maximum, par priorité : TVA obligatoire, actions à valider, virements à pointer, taux, déclaration URSSAF, seuil de TVA, budget de l'assistant, signature. */}
+      {/* 3 cartes au maximum, par priorité : TVA obligatoire, actions à valider, factures fournisseurs à regarder, virements à pointer, taux, déclaration URSSAF, seuil de TVA, budget de l'assistant, signature. */}
       {cards.slice(0, 3)}
       {props.me.role === "ADMIN" && (
         <PrimaryButton type="button" onClick={props.onTeam}>
@@ -120,6 +127,7 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
       {props.me.role === "ADMIN" && props.onQuotes && <SecondaryButton onClick={props.onQuotes}>Mes devis</SecondaryButton>}
       {props.me.role === "ADMIN" && props.onInvoices && <SecondaryButton onClick={props.onInvoices}>Mes factures</SecondaryButton>}
       {props.me.role === "ADMIN" && props.micro && props.onFigures && <SecondaryButton onClick={() => props.onFigures?.("recettes")}>Mes chiffres</SecondaryButton>}
+      {props.me.role === "ADMIN" && props.onReceived && <SecondaryButton onClick={props.onReceived}>Factures reçues</SecondaryButton>}
       {props.me.role === "ADMIN" && props.onBank && <SecondaryButton onClick={() => props.onBank?.("disponible")}>Ma banque</SecondaryButton>}
       {props.me.role === "ADMIN" && props.onCatalog && <SecondaryButton onClick={props.onCatalog}>Mon catalogue</SecondaryButton>}
       <SecondaryButton onClick={props.onLogout}>Me déconnecter</SecondaryButton>

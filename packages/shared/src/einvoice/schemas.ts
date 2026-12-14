@@ -30,6 +30,7 @@ export const einvoiceStatusSchema = z.object({
 export type EinvoiceStatusDto = z.infer<typeof einvoiceStatusSchema>;
 
 export const activationResponseSchema = z.object({ url: z.string().url() });
+export type ActivationResponse = z.infer<typeof activationResponseSchema>;
 
 export const REQUEST_STATES = ["EN_ATTENTE", "ANNULEE", "ENVOYEE", "REFUSEE_PAR_PLATEFORME", "INCERTAINE"] as const;
 
@@ -50,6 +51,7 @@ export const receivedInvoiceSummarySchema = z.object({
 export type ReceivedInvoiceSummaryDto = z.infer<typeof receivedInvoiceSummarySchema>;
 
 export const receivedInvoiceListSchema = z.object({ invoices: z.array(receivedInvoiceSummarySchema) });
+export type ReceivedInvoiceListDto = z.infer<typeof receivedInvoiceListSchema>;
 
 export const receivedInvoiceDetailSchema = receivedInvoiceSummarySchema.extend({
   sellerSiren: z.string().nullable(),
@@ -71,3 +73,4 @@ export const statusRequestBodySchema = z
 export type StatusRequestBody = z.infer<typeof statusRequestBodySchema>;
 
 export const statusRequestResponseSchema = z.object({ requestId: z.string().uuid(), executeAt: z.string() });
+export type StatusRequestResponse = z.infer<typeof statusRequestResponseSchema>;

@@ -123,13 +123,17 @@ export interface FakeEInvoicePlatform extends EInvoicePlatform {
  * Faux fournisseur, sans réseau. Le code d'autorisation porte le SIREN et le défi PKCE (`fake.<siren>.<défi>`) et
  * les jetons portent le SIREN et une génération : un autre processus (tâche de fond) peut ainsi les reconnaître.
  * Par défaut, un jeton de renouvellement ne sert qu'une fois dans ce processus (comme la rotation réelle) ;
- * `demo: true` (mode `fake` du serveur, plusieurs processus) accepte tout jeton bien formé et sert deux factures
- * de démonstration, datées au moment où elles sont lues pour la première fois.
+ * `demo: true` (mode `fake` du serveur, plusieurs processus) accepte tout jeton bien formé et sert à chaque
+ * entreprise (SIREN) ses deux factures de démonstration, datées au moment où elles sont lues pour la première fois ;
+ * les statuts d'une entreprise ne touchent jamais les factures d'une autre.
  */
 export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeEInvoicePlatform {
   const demo = opts.demo === true;
   const invoices: IncomingInvoice[] = [];
   const events: PlatformEvent[] = [];
+  /** Démonstration : factures et statuts propres à chaque SIREN (identifiants uniques dans tout le faux). */
+  const demoStores = new Map<string, { invoices: IncomingInvoice[]; events: PlatformEvent[] }>();
+  let nextInvoiceId = 1;
   const failures = new Map<FakeMethod, PlatformError["error"]>();
   const liveRefresh = new Set<string>();
   const calls = Object.fromEntries(
@@ -137,7 +141,6 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
   ) as Record<FakeMethod, number>;
   let nextEventId = 1;
   let generation = 0;
-  let demoSeeded = false;
 
   const fail = (m: FakeMethod): PlatformError | null => {
     calls[m]++;
@@ -153,15 +156,26 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
     liveRefresh.add(refreshToken);
     return { accessToken: `fake-a.${siren}.${generation}`, refreshToken, accessExpiresAt: new Date(Date.now() + 30 * 60_000).toISOString() };
   };
-  const addIncoming = (en: unknown, createdAt = new Date().toISOString()) => {
-    const id = invoices.length + 1;
-    invoices.push({ id, createdAt, en });
+  const addIncoming = (en: unknown, createdAt = new Date().toISOString(), into = invoices) => {
+    const id = nextInvoiceId++;
+    into.push({ id, createdAt, en });
     return id;
   };
-  const addEvent = (invoiceId: number, code: string, at = new Date().toISOString()) => {
+  const addEvent = (invoiceId: number, code: string, at = new Date().toISOString(), into = events) => {
     const id = nextEventId++;
-    events.push({ id, invoiceId, code, at });
+    into.push({ id, invoiceId, code, at });
     return id;
+  };
+  /** Factures et statuts vus par ce jeton : ceux de son SIREN en démonstration, la liste commune sinon. */
+  const storeOf = (siren: string) => {
+    if (!demo) return { invoices, events };
+    let st = demoStores.get(siren);
+    if (!st) {
+      st = { invoices: [], events: [] };
+      demoStores.set(siren, st);
+      for (const en of demoInvoices()) addIncoming(en, undefined, st.invoices);
+    }
+    return st;
   };
   const page = <T extends { id: number }>(all: T[], afterId: number | null, limit: number) => {
     const rest = all.filter((x) => afterId === null || x.id > afterId);
@@ -175,8 +189,8 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
     owner: "AUCUNE",
     registered: [],
     sent: [],
-    addIncoming,
-    addEvent,
+    addIncoming: (en, createdAt) => addIncoming(en, createdAt),
+    addEvent: (invoiceId, code, at) => addEvent(invoiceId, code, at),
     failNext: (m, e) => failures.set(m, e),
     authorizeUrl: ({ state, codeChallenge, siren }) => `/einvoice/callback?${new URLSearchParams({ code: `fake.${siren}.${codeChallenge}`, state })}`,
     async exchangeCode(code, verifier) {
@@ -222,34 +236,36 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
     async listIncoming(t, afterId, limit) {
       const f = fail("listIncoming");
       if (f) return f;
-      if (!sirenOf(t)) return { error: "NON_AUTORISE" };
-      if (demo && !demoSeeded) {
-        demoSeeded = true;
-        for (const en of demoInvoices()) addIncoming(en);
-      }
-      const { items, hasAfter } = page(invoices, afterId, limit);
+      const siren = sirenOf(t);
+      if (!siren) return { error: "NON_AUTORISE" };
+      const { items, hasAfter } = page(storeOf(siren).invoices, afterId, limit);
       return { invoices: items, hasAfter };
     },
     async file(t, id) {
       const f = fail("file");
       if (f) return f;
-      if (!sirenOf(t)) return { error: "NON_AUTORISE" };
-      return demo || invoices.some((i) => i.id === id) ? { bytes: DEMO_PDF, mediaType: "application/pdf" } : { error: "REFUSE" };
+      const siren = sirenOf(t);
+      if (!siren) return { error: "NON_AUTORISE" };
+      // Démonstration : la tâche de fond et l'API sont deux processus ; tout identifiant reçoit le PDF d'exemple.
+      return demo || storeOf(siren).invoices.some((i) => i.id === id) ? { bytes: DEMO_PDF, mediaType: "application/pdf" } : { error: "REFUSE" };
     },
     async listEvents(t, afterId, limit) {
       const f = fail("listEvents");
       if (f) return f;
-      if (!sirenOf(t)) return { error: "NON_AUTORISE" };
-      const { items, hasAfter } = page(events, afterId, limit);
+      const siren = sirenOf(t);
+      if (!siren) return { error: "NON_AUTORISE" };
+      const { items, hasAfter } = page(storeOf(siren).events, afterId, limit);
       return { events: items, hasAfter };
     },
     async sendStatus(t, p) {
       const f = fail("sendStatus");
       if (f) return f;
-      if (!sirenOf(t)) return { error: "NON_AUTORISE" };
-      if (!demo && !invoices.some((i) => i.id === p.invoiceId)) return { error: "REFUSE" };
+      const siren = sirenOf(t);
+      if (!siren) return { error: "NON_AUTORISE" };
+      const st = storeOf(siren);
+      if (!demo && !st.invoices.some((i) => i.id === p.invoiceId)) return { error: "REFUSE" };
       platform.sent.push(p);
-      return { ok: true, eventId: addEvent(p.invoiceId, p.code) };
+      return { ok: true, eventId: addEvent(p.invoiceId, p.code, undefined, st.events) };
     },
   };
   return platform;

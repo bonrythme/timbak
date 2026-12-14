@@ -279,4 +279,20 @@ describe("faux fournisseur", () => {
     const list = await worker.listIncoming(r, null, 100);
     expect("error" in list ? 0 : list.invoices.length).toBeGreaterThan(0);
   });
+  it("mode démonstration : chaque entreprise a ses factures, et ses statuts ne touchent pas les autres", async () => {
+    const p = createFakeEInvoicePlatform({ demo: true });
+    const a = { accessToken: "fake-a.111111111.1", refreshToken: "fake-r.111111111.1.x", accessExpiresAt: new Date(Date.now() + 60_000).toISOString() };
+    const b = { accessToken: "fake-a.222222222.2", refreshToken: "fake-r.222222222.2.y", accessExpiresAt: a.accessExpiresAt };
+    const la = await p.listIncoming(a, null, 100);
+    const lb = await p.listIncoming(b, null, 100);
+    if ("error" in la || "error" in lb) throw new Error("lecture refusée");
+    expect(la.invoices).toHaveLength(2);
+    expect(lb.invoices).toHaveLength(2);
+    expect(lb.invoices.map((i) => i.id)).not.toEqual(la.invoices.map((i) => i.id));
+    await p.sendStatus(a, { invoiceId: la.invoices[0]!.id, code: "fr:205" });
+    const eb = await p.listEvents(b, null, 100);
+    const ea = await p.listEvents(a, null, 100);
+    expect("error" in eb ? null : eb.events).toEqual([]);
+    expect("error" in ea ? null : ea.events.map((e) => e.code)).toEqual(["fr:205"]);
+  });
 });
