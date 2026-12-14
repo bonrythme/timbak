@@ -3,7 +3,7 @@ import { check, foreignKey, index, jsonb, pgEnum, pgTable, text, timestamp, uniq
 import { organizations } from "./organizations.js";
 import { users } from "./users.js";
 
-export const pendingActionKind = pgEnum("pending_action_kind", ["EMAIL", "QUOTE_EMAIL"]);
+export const pendingActionKind = pgEnum("pending_action_kind", ["EMAIL", "QUOTE_EMAIL", "INVOICE_EMAIL"]);
 export const pendingActionStatus = pgEnum("pending_action_status", ["PENDING_APPROVAL", "APPROVED", "EXECUTING", "DONE", "FAILED", "REJECTED"]);
 export const pendingActionEventKind = pgEnum("pending_action_event", ["CREATED", "ADJUSTED", "APPROVED", "CANCELLED", "EXECUTING", "DONE", "FAILED", "REJECTED"]);
 export const pendingActionOutcome = pgEnum("pending_action_outcome", ["REFUSE", "ERREUR", "INCERTAIN"]);

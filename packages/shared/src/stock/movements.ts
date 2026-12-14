@@ -6,8 +6,8 @@ export interface StockLevel {
   reservedMilli: number;
 }
 
-/** Mouvements de stock (conception T2.1 §5). Réception et recompte en T2.1 ; réservation et libération en T2.2 ; sorties en T2.3. */
-export const STOCK_MOVEMENT_KINDS = ["RECEPTION", "RECOMPTE", "RESERVATION", "LIBERATION", "SORTIE_RESERVEE", "SORTIE_DIRECTE"] as const;
+/** Mouvements de stock (conception T2.1 §5). Réception et recompte en T2.1 ; réservation et libération en T2.2 ; sorties et retours client (avoir) en T2.3. */
+export const STOCK_MOVEMENT_KINDS = ["RECEPTION", "RECOMPTE", "RESERVATION", "LIBERATION", "SORTIE_RESERVEE", "SORTIE_DIRECTE", "RETOUR_CLIENT"] as const;
 export type StockMovementKind = (typeof STOCK_MOVEMENT_KINDS)[number];
 
 export interface StockDeltas {
@@ -50,6 +50,9 @@ export function movementDeltas(kind: StockMovementKind, qtyMilli: number, level:
       case "SORTIE_DIRECTE":
         d = { physicalDelta: -qtyMilli, reservedDelta: 0 };
         break;
+      case "RETOUR_CLIENT":
+        d = { physicalDelta: qtyMilli, reservedDelta: 0 };
+        break;
     }
   }
   const next = applyMovement(level, d);
@@ -66,7 +69,7 @@ export function sellable(level: StockLevel): number {
   return level.physicalMilli - level.reservedMilli;
 }
 
-/** Signes permis par type de mouvement. Même table que le contrôle `stock_movements_signs` de la migration 0009. */
+/** Signes permis par type de mouvement. Même table que le contrôle `stock_movements_signs` des migrations 0009 et 0012. */
 export function deltaSignsValid(kind: StockMovementKind, physicalDelta: number, reservedDelta: number): boolean {
   switch (kind) {
     case "RECEPTION":
@@ -81,5 +84,7 @@ export function deltaSignsValid(kind: StockMovementKind, physicalDelta: number, 
       return physicalDelta < 0 && reservedDelta === physicalDelta;
     case "SORTIE_DIRECTE":
       return physicalDelta < 0 && reservedDelta === 0;
+    case "RETOUR_CLIENT":
+      return physicalDelta > 0 && reservedDelta === 0;
   }
 }

@@ -6,7 +6,7 @@ import { users } from "./users.js";
 
 export const catalogKind = pgEnum("catalog_kind", ["ARTICLE", "PRESTATION"]);
 export const stockUnit = pgEnum("stock_unit", ["PIECE", "HEURE", "JOUR", "M2", "M3", "METRE", "KG", "LITRE", "FORFAIT"]);
-export const stockMovementKind = pgEnum("stock_movement_kind", ["RECEPTION", "RECOMPTE", "RESERVATION", "LIBERATION", "SORTIE_RESERVEE", "SORTIE_DIRECTE"]);
+export const stockMovementKind = pgEnum("stock_movement_kind", ["RECEPTION", "RECOMPTE", "RESERVATION", "LIBERATION", "SORTIE_RESERVEE", "SORTIE_DIRECTE", "RETOUR_CLIENT"]);
 
 /**
  * Catalogue (T2.1, ADR-025) : articles comptés en stock et prestations. Lisible et modifiable seulement par un `ADMIN`
@@ -70,13 +70,14 @@ export const stockMovements = pgTable(
     foreignKey({ name: "stock_movements_user_same_org_fk", columns: [t.organizationId, t.userId], foreignColumns: [users.organizationId, users.id] }),
     check(
       "stock_movements_signs",
-      sql`CASE ${t.kind}
+      sql`CASE ${t.kind}::text
         WHEN 'RECEPTION' THEN ${t.physicalDeltaMilli} > 0 AND ${t.reservedDeltaMilli} = 0
         WHEN 'RECOMPTE' THEN ${t.reservedDeltaMilli} = 0
         WHEN 'RESERVATION' THEN ${t.physicalDeltaMilli} = 0 AND ${t.reservedDeltaMilli} > 0
         WHEN 'LIBERATION' THEN ${t.physicalDeltaMilli} = 0 AND ${t.reservedDeltaMilli} < 0
         WHEN 'SORTIE_RESERVEE' THEN ${t.physicalDeltaMilli} < 0 AND ${t.reservedDeltaMilli} = ${t.physicalDeltaMilli}
         WHEN 'SORTIE_DIRECTE' THEN ${t.physicalDeltaMilli} < 0 AND ${t.reservedDeltaMilli} = 0
+        WHEN 'RETOUR_CLIENT' THEN ${t.physicalDeltaMilli} > 0 AND ${t.reservedDeltaMilli} = 0
       END`,
     ),
     check("stock_movements_bounds", sql`abs(${t.physicalDeltaMilli}) <= 2000000000 AND abs(${t.reservedDeltaMilli}) <= 1000000000`),

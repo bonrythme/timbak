@@ -48,7 +48,7 @@ const executors: Record<ActionKind, Executor> = {
   },
 };
 
-export async function executeAction(kind: ActionKind, payload: unknown, deps: ExecutorDeps, context: ExecutionContext): Promise<SendResult> {
+export async function executeAction(kind: ActionKind | (string & {}), payload: unknown, deps: ExecutorDeps, context: ExecutionContext): Promise<SendResult> {
   const executor = (executors as Record<string, Executor | undefined>)[kind];
   if (!executor) return { ok: false, outcome: "ERREUR" };
   return executor(payload, deps, context);

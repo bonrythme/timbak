@@ -11,6 +11,7 @@ const KIND_LABEL: Record<StockMovementKind, string> = {
   LIBERATION: "Réservation levée",
   SORTIE_RESERVEE: "Sorti (facture d'un devis)",
   SORTIE_DIRECTE: "Sorti (facture)",
+  RETOUR_CLIENT: "Revenu (avoir)",
 };
 const signed = (n: number, unit: CatalogItemAdminDto["unit"]) => `${n > 0 ? "+" : ""}${formatQuantity(n, unit)}`;
 const day = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit" }).format(new Date(iso));

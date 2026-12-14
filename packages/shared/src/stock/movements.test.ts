@@ -31,6 +31,12 @@ describe("movementDeltas — table de la conception §5", () => {
   it("sortie directe : − en stock, même sous zéro", () => {
     expect(movementDeltas("SORTIE_DIRECTE", 5_000, L(2_000, 0))).toEqual({ physicalDelta: -5_000, reservedDelta: 0 });
   });
+  it("retour client (avoir) : + en stock, réservé inchangé", () => {
+    expect(movementDeltas("RETOUR_CLIENT", 1_000, L(-2_000, 3_000))).toEqual({ physicalDelta: 1_000, reservedDelta: 0 });
+    expect(deltaSignsValid("RETOUR_CLIENT", 1_000, 0)).toBe(true);
+    expect(deltaSignsValid("RETOUR_CLIENT", 1_000, 1_000)).toBe(false);
+    expect(deltaSignsValid("RETOUR_CLIENT", -1_000, 0)).toBe(false);
+  });
   it("quantité nulle, négative ou non entière refusée (sauf recompte à 0)", () => {
     for (const kind of STOCK_MOVEMENT_KINDS.filter((k) => k !== "RECOMPTE")) {
       expect(movementDeltas(kind, 0, L(10_000, 10_000))).toEqual({ error: "QUANTITE_INVALIDE" });

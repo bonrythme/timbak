@@ -85,6 +85,13 @@
       "when": 1797214251302,
       "tag": "0011_quote_email",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797217603795,
+      "tag": "0012_invoices",
+      "breakpoints": true
     }
   ]
 }
