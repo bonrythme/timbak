@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { B2cPaymentBody, B2cTransactionBody } from "@timbak/shared";
 
 /**
  * Plateforme officielle de facture électronique, vue par le reste de Timbak (T2.4 étape 3a, ADR-032).
@@ -84,6 +85,52 @@ export interface EInvoicePlatform {
   listOutgoing(t: PlatformTokens, afterId: number | null, limit: number): Promise<{ invoices: OutgoingInvoice[]; hasAfter: boolean; lastId: number | null } | PlatformError>;
   /** Statut « Encaissée » d'une de nos factures déposées. `INCERTAIN` : a pu partir. */
   reportPayment(t: PlatformTokens, platformInvoiceId: number, p: PaymentToReport): Promise<{ ok: true; eventId: number } | PlatformError>;
+  /* Étape 3c (ADR-034) : déclarations des ventes aux particuliers et de leurs encaissements. */
+  /** Rythme de transmission de l'entreprise (régime de TVA, option sur les débits). */
+  setVatRegime(t: PlatformTokens, p: { vatRegime: VatRegime; hasVatOnDebits: boolean }): Promise<{ ok: true } | PlatformError>;
+  /** Totaux par jour. `INCERTAIN` : a pu être enregistré, se tranche en relisant `listB2cTransactions`. */
+  postB2cTransactions(t: PlatformTokens, body: B2cTransactionBody[]): Promise<{ ids: number[] } | ReportFailure>;
+  /** Encaissements par jour. `INCERTAIN` : idem avec `listB2cPayments`. */
+  postB2cPayments(t: PlatformTokens, body: B2cPaymentBody[]): Promise<{ ids: number[] } | ReportFailure>;
+  /** Derniers totaux enregistrés, du plus récent au plus ancien. */
+  listB2cTransactions(t: PlatformTokens, limit: number): Promise<ReportedTransaction[] | PlatformError>;
+  listB2cPayments(t: PlatformTokens, limit: number): Promise<ReportedPayment[] | PlatformError>;
+  /** Transmissions faites par la plateforme à l'administration, en ordre croissant. */
+  listEreportings(t: PlatformTokens, afterId: number | null, limit: number): Promise<{ items: PlatformReporting[]; hasMore: boolean; lastId: number | null } | PlatformError>;
+}
+
+export type VatRegime = "monthly" | "quarterly" | "vat_exemption";
+/** Refus d'un envoi : le message de la plateforme, quand il y en a un, est gardé pour l'écran « Mes déclarations ». */
+export type ReportFailure = PlatformError | { error: "REFUSE"; message: string };
+export interface ReportedTransaction {
+  id: number;
+  date: string;
+  category: string;
+  htCents: number;
+  vatCents: number;
+  subtotals: { vatBp: number; htCents: number; vatCents: number }[];
+}
+export interface ReportedPayment {
+  id: number;
+  date: string;
+  subtotals: { vatBp: number; amountCents: number }[];
+}
+export interface PlatformReporting {
+  id: number;
+  kind: "transaction" | "payment";
+  start: string;
+  end: string;
+  /** Dernier statut connu (`ppf:ereporting`, `-ack`, `-ack-error`, `-rejected`, `-response-ok`). */
+  status: string;
+  at: string;
+}
+
+/** Texte décimal de la plateforme (« -500.0 », « 20 », « 302.20 ») → centièmes entiers ; null si mal formé. */
+export function decimalToCents(v: string): number | null {
+  const m = /^(-?)(\d{1,12})(?:\.(\d{1,2}))?$/.exec(v.trim());
+  if (!m) return null;
+  const cents = Number(m[2]) * 100 + Number((m[3] ?? "").padEnd(2, "0"));
+  return m[1] === "-" ? -cents || 0 : cents;
 }
 
 /** Plus longue référence à nous acceptée par la plateforme à côté d'un dépôt. */
@@ -165,6 +212,12 @@ export interface FakeEInvoicePlatform extends EInvoicePlatform {
   owner: DirectoryOwner;
   readonly registered: string[];
   readonly sent: StatusToSend[];
+  /** Étape 3c : ce que le faux a reçu, par SIREN. */
+  readonly vatRegimes: Map<string, { vatRegime: VatRegime; hasVatOnDebits: boolean }>;
+  readonly b2cTransactions: { id: number; siren: string; body: B2cTransactionBody }[];
+  readonly b2cPayments: { id: number; siren: string; body: B2cPaymentBody }[];
+  /** Transmission faite « par la plateforme » (statut au choix, par exemple `ppf:ereporting-rejected`). */
+  addEreporting(siren: string, r: { kind: "transaction" | "payment"; start: string; end: string; status: string }): number;
 }
 
 /**
@@ -196,7 +249,8 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
     (
       [
         "exchangeCode", "refresh", "revoke", "session", "company", "directoryOwner", "registerDirectory", "listIncoming", "file", "listEvents", "sendStatus",
-        "directoryActive", "validate", "convert", "send", "listOutgoing", "reportPayment",
+        "directoryActive", "validate", "convert", "send", "listOutgoing", "reportPayment", "setVatRegime", "postB2cTransactions", "postB2cPayments",
+        "listB2cTransactions", "listB2cPayments", "listEreportings",
       ] as const
     ).map((m) => [m, 0]),
   ) as Record<FakeMethod, number>;
@@ -246,8 +300,33 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
     return { items: rest.slice(0, limit), hasAfter: rest.length > limit };
   };
 
+  const ereportings: (PlatformReporting & { siren: string })[] = [];
+  /** Envoi de déclarations : `applied` garde l'envoi malgré l'erreur rendue (réponse perdue). */
+  async function postReport<B>(m: FakeMethod, t: PlatformTokens, body: B[], into: { id: number; siren: string; body: B }[]): Promise<{ ids: number[] } | ReportFailure> {
+    const e = failure(m);
+    const siren = sirenOf(t);
+    if (!e && !siren) return { error: "NON_AUTORISE" };
+    if (!e || e.applied) {
+      const ids = body.map((b) => {
+        const id = nextInvoiceId++;
+        into.push({ id, siren: siren ?? "", body: b });
+        return id;
+      });
+      if (!e) return { ids };
+    }
+    return { error: e!.error };
+  }
+
   const platform: FakeEInvoicePlatform = {
     env: "SANDBOX",
+    vatRegimes: new Map(),
+    b2cTransactions: [],
+    b2cPayments: [],
+    addEreporting: (siren, r) => {
+      const id = nextEventId++;
+      ereportings.push({ id, siren, ...r, at: new Date().toISOString() });
+      return id;
+    },
     calls,
     verification: "VERIFIEE",
     owner: "AUCUNE",
@@ -384,6 +463,53 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
       if (!siren) return { error: "NON_AUTORISE" };
       const { items, hasAfter } = page(outgoing.filter((o) => o.siren === siren), afterId, limit);
       return { invoices: items.map(({ id, externalId, createdAt }) => ({ id, externalId, createdAt })), hasAfter, lastId: items.at(-1)?.id ?? null };
+    },
+    async setVatRegime(t, p) {
+      const f = fail("setVatRegime");
+      if (f) return f;
+      const siren = sirenOf(t);
+      if (!siren) return { error: "NON_AUTORISE" };
+      platform.vatRegimes.set(siren, { ...p });
+      return { ok: true };
+    },
+    postB2cTransactions: (t, body) => postReport("postB2cTransactions", t, body, platform.b2cTransactions),
+    postB2cPayments: (t, body) => postReport("postB2cPayments", t, body, platform.b2cPayments),
+    async listB2cTransactions(t, limit) {
+      const f = fail("listB2cTransactions");
+      if (f) return f;
+      const siren = sirenOf(t);
+      if (!siren) return { error: "NON_AUTORISE" };
+      return platform.b2cTransactions
+        .filter((x) => x.siren === siren)
+        .reverse()
+        .slice(0, limit)
+        .map(({ id, body: b }) => ({
+          id,
+          date: b.date,
+          category: b.category_code,
+          htCents: decimalToCents(b.tax_exclusive_amount)!,
+          vatCents: decimalToCents(b.tax_total)!,
+          subtotals: b.tax_subtotals.map((s) => ({ vatBp: decimalToCents(s.tax_percent)!, htCents: decimalToCents(s.taxable_amount)!, vatCents: decimalToCents(s.tax_total)! })),
+        }));
+    },
+    async listB2cPayments(t, limit) {
+      const f = fail("listB2cPayments");
+      if (f) return f;
+      const siren = sirenOf(t);
+      if (!siren) return { error: "NON_AUTORISE" };
+      return platform.b2cPayments
+        .filter((x) => x.siren === siren)
+        .reverse()
+        .slice(0, limit)
+        .map(({ id, body: b }) => ({ id, date: b.date, subtotals: b.subtotals.map((s) => ({ vatBp: decimalToCents(s.tax_percent)!, amountCents: decimalToCents(s.amount)! })) }));
+    },
+    async listEreportings(t, afterId, limit) {
+      const f = fail("listEreportings");
+      if (f) return f;
+      const siren = sirenOf(t);
+      if (!siren) return { error: "NON_AUTORISE" };
+      const { items, hasAfter } = page(ereportings.filter((r) => r.siren === siren), afterId, limit);
+      return { items: items.map(({ siren: _s, ...r }) => r), hasMore: hasAfter, lastId: items.at(-1)?.id ?? null };
     },
     async reportPayment(t, platformInvoiceId, p) {
       const f = fail("reportPayment");
