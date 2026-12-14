@@ -12,7 +12,7 @@ test("facture sur mobile sans devis : entreprise sans TVA, émission et paiement
   await signupViaApi(page, request, "Jade");
   await finishOnboardingViaApi(page, request);
   const h = { authorization: `Bearer ${await page.evaluate(() => window.localStorage.getItem("timbak.session"))}` };
-  const answers = { territory: "FR_METRO", isMicro: true, microActivity: "SERVICES_BIC", cfpCategory: "ARTISAN", vlOption: false, activityStart: "2025-03-01", chargesVat: "NO" };
+  const answers = { territory: "FR_METRO", isMicro: true, microActivity: "SERVICES_BIC", cfpCategory: "ARTISAN", vlOption: false, activityStart: "2025-03-01", chargesVat: "NO", declarationPeriod: "TRIMESTRIELLE", secondMicroActivity: null };
   const preview = await (await request.post(`${API}/company/tax-settings/preview`, { headers: h, data: answers })).json();
   expect((await request.post(`${API}/company/tax-settings`, { headers: h, data: { answers, rates: preview.rates } })).ok()).toBe(true);
   // Une facture exige le numéro SIRET du vendeur.

@@ -51,6 +51,9 @@ export function EtapeTaux(props: { api: ApiClient; step: number | null; defaults
   const [vlOption, setVlOption] = useState<YesNo>(yn(prev?.vlOption));
   const [activityStart, setActivityStart] = useState(prev?.activityStart ?? props.defaults.activityStart ?? "");
   const [chargesVat, setChargesVat] = useState<string>(prev?.chargesVat ?? "");
+  // T2.4 : 2e activité ("NONE" = une seule activité) et rythme de déclaration URSSAF.
+  const [second, setSecond] = useState<string>(prev?.secondMicroActivity ?? (prev?.isMicro && prev.declarationPeriod ? "NONE" : ""));
+  const [rhythm, setRhythm] = useState<string>(prev?.declarationPeriod ?? "");
   const [preview, setPreview] = useState<{ answers: TaxAnswers; rates: ConfirmedRate[] } | null>(null);
   const [cannot, setCannot] = useState<CannotConfirmReason | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +62,7 @@ export function EtapeTaux(props: { api: ApiClient; step: number | null; defaults
   function answers(): TaxAnswers | null {
     if (!territory || !isMicro || !chargesVat) return null;
     const micro = isMicro === "OUI";
-    if (micro && (!microActivity || !cfpCategory || !vlOption)) return null;
+    if (micro && (!microActivity || !cfpCategory || !vlOption || !second || !rhythm)) return null;
     return {
       territory: territory as TaxAnswers["territory"],
       isMicro: micro,
@@ -68,6 +71,8 @@ export function EtapeTaux(props: { api: ApiClient; step: number | null; defaults
       vlOption: micro ? vlOption === "OUI" : null,
       activityStart: activityStart || null,
       chargesVat: chargesVat as TaxAnswers["chargesVat"],
+      declarationPeriod: micro ? (rhythm as NonNullable<TaxAnswers["declarationPeriod"]>) : null,
+      secondMicroActivity: micro && second !== "NONE" ? (second as TaxAnswers["secondMicroActivity"]) : null,
     };
   }
 
@@ -162,11 +167,43 @@ export function EtapeTaux(props: { api: ApiClient; step: number | null; defaults
       {isMicro === "OUI" && (
         <>
           <Question>Quelle est votre activité ?</Question>
-          <RadioGroup value={microActivity} onValueChange={setMicroActivity} aria-label="Quelle est votre activité ?">
+          <RadioGroup
+            value={microActivity}
+            onValueChange={(v) => {
+              setMicroActivity(v);
+              setSecond("");
+            }}
+            aria-label="Quelle est votre activité ?"
+          >
             <RadioOption value="VENTE" label="Vente de marchandises" />
             <RadioOption value="SERVICES_BIC" label="Prestations de services (artisan, commerçant)" />
             <RadioOption value="LIBERAL_BNC" label="Profession libérale" />
             <RadioOption value="LIBERAL_CIPAV" label="Profession libérale relevant de la Cipav" />
+          </RadioGroup>
+          {microActivity === "VENTE" && (
+            <>
+              <Question>Faites-vous aussi des prestations de services ?</Question>
+              <RadioGroup value={second} onValueChange={setSecond} aria-label="Faites-vous aussi des prestations de services ?">
+                <RadioOption value="NONE" label="Non, seulement de la vente" />
+                <RadioOption value="SERVICES_BIC" label="Oui, des prestations (artisan, commerçant)" />
+                <RadioOption value="LIBERAL_BNC" label="Oui, en profession libérale" />
+                <RadioOption value="LIBERAL_CIPAV" label="Oui, en profession libérale relevant de la Cipav" />
+              </RadioGroup>
+            </>
+          )}
+          {microActivity !== "" && microActivity !== "VENTE" && (
+            <>
+              <Question>Vendez-vous aussi des marchandises ?</Question>
+              <RadioGroup value={second} onValueChange={setSecond} aria-label="Vendez-vous aussi des marchandises ?">
+                <RadioOption value="VENTE" label="Oui" />
+                <RadioOption value="NONE" label="Non" />
+              </RadioGroup>
+            </>
+          )}
+          <Question>Vous déclarez votre chiffre d'affaires à l'URSSAF…</Question>
+          <RadioGroup value={rhythm} onValueChange={setRhythm} aria-label="Rythme de déclaration">
+            <RadioOption value="MENSUELLE" label="Chaque mois" />
+            <RadioOption value="TRIMESTRIELLE" label="Chaque trimestre" />
           </RadioGroup>
           <Question>Vous êtes plutôt…</Question>
           <RadioGroup value={cfpCategory} onValueChange={setCfpCategory} aria-label="Vous êtes plutôt…">

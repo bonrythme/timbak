@@ -192,7 +192,7 @@ export async function signupViaApi(page: Page, request: APIRequestContext, name:
  */
 export async function signedQuoteViaApi(page: Page, request: APIRequestContext, o: { clientEmail: string | null }): Promise<{ id: string; number: string }> {
   const headers = { authorization: `Bearer ${await page.evaluate(() => window.localStorage.getItem("timbak.session"))}` };
-  const answers = { territory: "FR_METRO", isMicro: true, microActivity: "VENTE", cfpCategory: "ARTISAN", vlOption: false, activityStart: "2025-03-01", chargesVat: "YES" };
+  const answers = { territory: "FR_METRO", isMicro: true, microActivity: "VENTE", cfpCategory: "ARTISAN", vlOption: false, activityStart: "2025-03-01", chargesVat: "YES", declarationPeriod: "TRIMESTRIELLE", secondMicroActivity: null };
   const preview = await (await request.post(`${API}/company/tax-settings/preview`, { headers, data: answers })).json();
   if (!(await request.post(`${API}/company/tax-settings`, { headers, data: { answers, rates: preview.rates } })).ok()) throw new Error("taux non confirmés");
   const png = (await photoPng(page, true)).toString("base64");

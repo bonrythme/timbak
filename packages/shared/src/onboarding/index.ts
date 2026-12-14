@@ -13,6 +13,8 @@ export {
   sameRates,
   selectRates,
   taxAnswersSchema,
+  storedTaxAnswersSchema,
+  DECLARATION_RHYTHMS,
   type CannotConfirmReason,
   type ConfirmedRate,
   type RateSelection,

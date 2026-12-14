@@ -26,7 +26,7 @@ async function seedCatalog(page: Page, request: APIRequestContext) {
 /** Taux confirmés par l'API (métropole, micro-entrepreneur qui facture la TVA). */
 async function confirmTaxesViaApi(page: Page, request: APIRequestContext) {
   const h = await headers(page);
-  const answers = { territory: "FR_METRO", isMicro: true, microActivity: "VENTE", cfpCategory: "ARTISAN", vlOption: false, activityStart: "2025-03-01", chargesVat: "YES" };
+  const answers = { territory: "FR_METRO", isMicro: true, microActivity: "VENTE", cfpCategory: "ARTISAN", vlOption: false, activityStart: "2025-03-01", chargesVat: "YES", declarationPeriod: "TRIMESTRIELLE", secondMicroActivity: null };
   const preview = await (await request.post(`${API}/company/tax-settings/preview`, { headers: h, data: answers })).json();
   expect(preview.status).toBe("OK");
   expect((await request.post(`${API}/company/tax-settings`, { headers: h, data: { answers, rates: preview.rates } })).ok()).toBe(true);

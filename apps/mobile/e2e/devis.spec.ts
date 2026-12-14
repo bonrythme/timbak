@@ -13,7 +13,7 @@ test("devis sur mobile : entreprise sans TVA, ligne libre, signer, accord avec [
   await finishOnboardingViaApi(page, request);
   // Taux (sans TVA) et signature par l'API : ce test porte sur les écrans de devis.
   const h = { authorization: `Bearer ${await page.evaluate(() => window.localStorage.getItem("timbak.session"))}` };
-  const answers = { territory: "FR_METRO", isMicro: true, microActivity: "SERVICES_BIC", cfpCategory: "ARTISAN", vlOption: false, activityStart: "2025-03-01", chargesVat: "NO" };
+  const answers = { territory: "FR_METRO", isMicro: true, microActivity: "SERVICES_BIC", cfpCategory: "ARTISAN", vlOption: false, activityStart: "2025-03-01", chargesVat: "NO", declarationPeriod: "TRIMESTRIELLE", secondMicroActivity: null };
   const preview = await (await request.post(`${API}/company/tax-settings/preview`, { headers: h, data: answers })).json();
   expect((await request.post(`${API}/company/tax-settings`, { headers: h, data: { answers, rates: preview.rates } })).ok()).toBe(true);
   const png = (await photoPng(page, true)).toString("base64");

@@ -7,7 +7,10 @@ import { PrimaryButton, Screen, SecondaryButton } from "../components/ui.js";
 export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; onLogout: () => void }) {
   const o = props.onboarding;
   // Une seule carte calme (ambre) quand les taux restent à confirmer ou ont changé depuis la confirmation.
-  const taxesToCheck = o !== null && (o.taxes === null || o.taxesStale);
+  const taxesToCheck = o !== null && (o.taxes === null || o.taxesStale || o.taxesIncomplete);
+  const taxesTitle = o?.taxesStale ? "Vos taux ont changé, vérifiez-les" : o?.taxesIncomplete ? "Complétez vos taux" : "Confirmer vos taux";
+  const taxesText = o?.taxesIncomplete && !o.taxesStale ? "Dites-nous à quel rythme vous déclarez à l'URSSAF : vos chiffres en ont besoin." : "Vos devis et vos cotisations ont besoin de taux confirmés par vous.";
+  const taxesButton = o?.taxesStale ? "Vérifier mes taux" : o?.taxesIncomplete ? "Compléter mes taux" : "Confirmer mes taux";
   const signatureMissing = o !== null && o.signature === null;
   const cards: ReactNode[] = [];
   if (props.actionsToApprove > 0)
@@ -23,9 +26,9 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
   if (taxesToCheck)
     cards.push(
       <Card key="taxes" className="border-status-pending/40">
-        <p className="text-base font-semibold text-status-pending">{o.taxesStale ? "Vos taux ont changé, vérifiez-les" : "Confirmer vos taux"}</p>
-        <p className="text-base text-text-body">Vos devis et vos cotisations ont besoin de taux confirmés par vous.</p>
-        <SecondaryButton onClick={props.onConfirmTaxes}>{o.taxesStale ? "Vérifier mes taux" : "Confirmer mes taux"}</SecondaryButton>
+        <p className="text-base font-semibold text-status-pending">{taxesTitle}</p>
+        <p className="text-base text-text-body">{taxesText}</p>
+        <SecondaryButton onClick={props.onConfirmTaxes}>{taxesButton}</SecondaryButton>
       </Card>,
     );
   if (props.budget && props.budget.state !== "NORMAL") cards.push(<BudgetCard key="budget" budget={props.budget} onDismiss={() => props.onDismissBudget?.()} />);

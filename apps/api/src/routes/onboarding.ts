@@ -13,6 +13,7 @@ import {
   siretQuerySchema,
   suggestTerritory,
   suggestTradePack,
+  storedTaxAnswersSchema,
   taxAnswersSchema,
   taxConfirmRequestSchema,
   taxPreviewResponseSchema,
@@ -63,7 +64,7 @@ function identityOf(o: OrgRow): CompanyIdentity | null {
 }
 
 function answersOf(t: TaxRow): TaxAnswers {
-  return taxAnswersSchema.parse({
+  return storedTaxAnswersSchema.parse({
     territory: t.territory,
     isMicro: t.isMicro,
     microActivity: t.microActivity,
@@ -71,6 +72,8 @@ function answersOf(t: TaxRow): TaxAnswers {
     vlOption: t.vlOption,
     activityStart: t.activityStart,
     chargesVat: t.chargesVat,
+    declarationPeriod: t.declarationPeriod,
+    secondMicroActivity: t.secondMicroActivity,
   });
 }
 
@@ -159,6 +162,7 @@ export function onboardingRoutes(app: FastifyInstance, deps: OnboardingDeps): vo
         tradePack: s.org.tradePack,
         taxes,
         taxesStale,
+        taxesIncomplete: s.taxes !== null && s.taxes.isMicro && s.taxes.declarationPeriod === null,
         hasAccountant: s.org.hasAccountant,
         memory: s.memory ? companyMemorySchema.parse(s.memory.data) : null,
         memoryImport: deps.memoryImport,
@@ -261,6 +265,8 @@ export function onboardingRoutes(app: FastifyInstance, deps: OnboardingDeps): vo
         cfpCategory: a.cfpCategory,
         vlOption: a.vlOption,
         activityStart: a.activityStart,
+        declarationPeriod: a.declarationPeriod,
+        secondMicroActivity: a.secondMicroActivity,
         chargesVat: a.chargesVat === "YES" ? "YES" : "NO",
         // Taux recalculés par le serveur, jamais ceux envoyés par l'écran.
         confirmedRates: selection.rates,

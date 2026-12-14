@@ -16,7 +16,7 @@ async function readyQuote(page: Page, request: APIRequestContext) {
     const res = await r;
     if (!res.ok()) throw new Error(`${what} : ${res.status()}`);
   };
-  const answers = { territory: "FR_METRO", isMicro: false, microActivity: null, cfpCategory: null, vlOption: null, activityStart: null, chargesVat: "YES" };
+  const answers = { territory: "FR_METRO", isMicro: false, microActivity: null, cfpCategory: null, vlOption: null, activityStart: null, chargesVat: "YES", declarationPeriod: null, secondMicroActivity: null };
   const preview = await (await request.post(`${API}/company/tax-settings/preview`, { headers, data: answers })).json();
   await ok(request.post(`${API}/company/tax-settings`, { headers, data: { answers, rates: preview.rates } }), "taux");
   const identity = { siret: "73282932000074", legalName: "Plomberie Paul", addressLine1: "1 rue du Port", addressLine2: null, postalCode: "69001", city: "Lyon", legalFormCode: "1000", nafCode: null, nafNomenclature: null, source: "MANUAL" };
