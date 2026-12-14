@@ -162,6 +162,8 @@ export function FactureApercu(props: { api: ApiClient; id: string; pending: bool
           ))}
         </section>
       )}
+      {/* T2.4 3c : client hors de France, jamais déclaré par Timbak pour l'instant. La facture s'émet comme d'habitude. */}
+      {inv?.client && inv.client.country !== "FR" && <p className="text-base text-status-pending">Client à l'étranger : à déclarer à part pour l'instant.</p>}
       {checking && <p className="text-base text-text-muted">Vérification auprès de la plateforme officielle…</p>}
       {route && (
         <section aria-label="Plateforme officielle" className="flex flex-col gap-1">

@@ -2,6 +2,7 @@ import type {
   AcceptResultDto,
   ActivationResponse,
   EinvoiceStatusDto,
+  ReportsOverviewDto,
   ReceivedInvoiceDetailDto,
   ReceivedInvoiceListDto,
   StatusRequestBody,
@@ -262,6 +263,10 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     einvoiceStatus: () => call<EinvoiceStatusDto>("GET", "/einvoice/status"),
     einvoiceActivate: () => call<ActivationResponse>("POST", "/einvoice/activation", {}),
     einvoiceDirectory: () => call<void>("POST", "/einvoice/directory", {}),
+    // « Mes déclarations » (T2.4 étape 3c).
+    einvoiceReports: () => call<ReportsOverviewDto>("GET", "/einvoice/reports"),
+    retryReport: (id: string) => call<void>("POST", `/einvoice/reports/${id}/retry`, {}),
+    setVatPeriod: (vatPeriod: "MENSUELLE" | "TRIMESTRIELLE") => call<void>("PUT", "/settings/vat-period", { vatPeriod }),
     einvoiceRefresh: () => call<{ ok: true }>("POST", "/einvoice/refresh", {}),
     einvoiceDisconnect: () => call<void>("POST", "/einvoice/disconnect", {}),
     receivedInvoices: () => call<ReceivedInvoiceListDto>("GET", "/received-invoices"),
@@ -408,6 +413,9 @@ const BANK_MESSAGES: Record<string, string> = {
 
 /** Factures reçues (T2.4 étape 3a) : un message par refus, sans mot technique. */
 const EINVOICE_MESSAGES: Record<string, string> = {
+  PAS_REFUSE: "Cette déclaration est déjà repartie.",
+  FRANCHISE_TVA: "Vous ne facturez pas la TVA : rien à préciser.",
+  TAUX_A_CONFIRMER: "Confirmez d'abord vos taux.",
   DEJA_ACTIVE_AILLEURS: "Cette entreprise est déjà activée dans Timbak, sur un autre compte. Contactez-nous si ce n'est pas vous.",
   ACTIVATION_EN_COURS: "Une activation est déjà en cours : terminez-la dans la page ouverte, ou réessayez dans 10 minutes.",
   TROP_D_ESSAIS: "Trop d'essais aujourd'hui. Réessayez demain.",

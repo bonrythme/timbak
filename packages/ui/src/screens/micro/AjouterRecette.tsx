@@ -18,7 +18,10 @@ function deviceToday(): string {
  * « Ajouter une recette sans facture » (T2.4) : vente au comptoir, en espèces… Date, montant, moyen de paiement ;
  * vente ou prestation seulement pour une activité mixte. Bandeau [Annuler] de 5 s avant l'enregistrement.
  */
-export function AjouterRecette(props: { mixed: boolean; defaultNature: LineNature; onSchedule: (input: ReceiptInputDto) => void; onBack: () => void }) {
+export function AjouterRecette(props: { mixed: boolean; defaultNature: LineNature; vatRates?: number[]; onSchedule: (input: ReceiptInputDto) => void; onBack: () => void }) {
+  // T2.4 3c : entreprise qui facture la TVA → le taux est demandé (taux confirmés seulement).
+  const rates = props.vatRates ?? [];
+  const [vatBp, setVatBp] = useState<string>(rates.length === 1 ? String(rates[0]) : "");
   const [receivedOn, setReceivedOn] = useState(deviceToday());
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<PaymentMethod>("ESPECES");
@@ -35,6 +38,7 @@ export function AjouterRecette(props: { mixed: boolean; defaultNature: LineNatur
     if (cents === null || cents <= 0) return setError("Écrivez le montant reçu en euros, par exemple 120 ou 89,90.");
     if (!nature) return setError("Dites s'il s'agit d'une vente ou d'une prestation.");
     if (client.trim().length > 120 || reference.trim().length > 60) return setError("Texte trop long.");
+    if (rates.length > 0 && vatBp === "") return setError("Choisissez le taux de TVA de cette recette.");
     props.onSchedule({
       kind: "RECETTE",
       receivedOn,
@@ -44,7 +48,7 @@ export function AjouterRecette(props: { mixed: boolean; defaultNature: LineNatur
       clientLabel: client.trim() || null,
       invoiceId: null,
       reference: reference.trim() || null,
-      vatBp: null,
+      vatBp: rates.length > 0 ? Number(vatBp) : null,
     });
   }
 
@@ -71,6 +75,19 @@ export function AjouterRecette(props: { mixed: boolean; defaultNature: LineNatur
             ))}
           </select>
         </Label>
+        {rates.length > 0 && (
+          <Label className="flex flex-col gap-2">
+            Taux de TVA compris dans ce montant
+            <select className={selectClass} value={vatBp} onChange={(e) => setVatBp(e.target.value)}>
+              {rates.length > 1 && <option value="">Choisir</option>}
+              {rates.map((r) => (
+                <option key={r} value={String(r)}>
+                  {(r / 100).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} %
+                </option>
+              ))}
+            </select>
+          </Label>
+        )}
         {props.mixed && (
           <>
             <Question>C'est…</Question>
