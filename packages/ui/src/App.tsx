@@ -39,6 +39,10 @@ import { AjouterRecette } from "./screens/micro/AjouterRecette.js";
 import { MesRecettes } from "./screens/micro/MesRecettes.js";
 import { MesSeuils } from "./screens/micro/MesSeuils.js";
 import type { MicroTab } from "./screens/micro/MicroNav.js";
+import { APointer } from "./screens/bank/APointer.js";
+import type { BankTab } from "./screens/bank/BankNav.js";
+import { ImporterReleve } from "./screens/bank/ImporterReleve.js";
+import { MonDisponible } from "./screens/bank/MonDisponible.js";
 
 type View =
   | { name: "chargement" }
@@ -46,7 +50,10 @@ type View =
   | { name: "inscription" }
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
-  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; micro?: MicroHome | null }
+  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number }
+  | { name: "banque-import" }
+  | { name: "banque-pointer" }
+  | { name: "banque-dispo" }
   | { name: "recettes" }
   | { name: "recette-ajout" }
   | { name: "declarer"; periodStart: string | null }
@@ -389,6 +396,22 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     });
     setScheduled((list) => [...list, { id, deadline: Date.now() + 5000, label }]);
   }
+  /** Ma banque (T2.4 étape 2) : import, pointage et « déjà payé » partent après les 5 s du bandeau [Annuler]. */
+  function scheduleBank(id: string, label: string, done: string, run: () => Promise<unknown>) {
+    localPending.current.set(id, async () => {
+      try {
+        await run();
+        flash(done, "ok");
+      } catch (e) {
+        flash(errorMessage(e, "banque"), "info");
+      }
+      setRefreshKey((n) => n + 1);
+    });
+    setScheduled((list) => [...list, { id, deadline: Date.now() + 5000, label }]);
+  }
+  const bankTab = (t: BankTab) => setView(t === "importer" ? { name: "banque-import" } : t === "pointer" ? { name: "banque-pointer" } : { name: "banque-dispo" });
+  /** Identifiants en délai [Annuler] qui commencent par ce préfixe, sans le préfixe. */
+  const pendingWith = (prefix: string) => scheduled.map((x) => x.id).filter((id) => id.startsWith(prefix)).map((id) => id.slice(prefix.length));
   const microTab = (t: MicroTab) => setView(t === "recettes" ? { name: "recettes" } : t === "declarer" ? { name: "declarer", periodStart: null } : { name: "seuils" });
 
   /** Cartes « Mes chiffres » de l'accueil : déclaration à faire (la plus ancienne non notée) et seuils. */
@@ -416,7 +439,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       const profile = a?.isMicro ? { chargesVat: a.chargesVat === "YES", mixed: a.secondMicroActivity !== null, sellsGoods: a.microActivity === "VENTE" || a.secondMicroActivity === "VENTE" } : null;
       setMicro(profile);
       const microData = profile && a?.declarationPeriod ? await microHome() : null;
-      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData });
+      const toMatch = (await api.bankAvailable().catch(() => null))?.toMatchCount ?? 0;
+      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch });
     } catch {
       setView({ name: "connexion" });
     }
@@ -481,6 +505,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           onInvoices={() => setView({ name: "factures" })}
           micro={view.micro ?? null}
           onFigures={microTab}
+          toMatch={view.toMatch ?? 0}
+          onBank={bankTab}
           onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
         />
       );
@@ -535,6 +561,48 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           sellsGoods={micro?.sellsGoods ?? false}
           onConfirmTaxes={() => api.me().then((me) => setView({ name: "parcours", me, only: "TAXES" }), () => undefined)}
           onTab={microTab}
+          onBack={() => void enter()}
+        />
+      );
+    case "banque-import":
+      return (
+        <ImporterReleve
+          api={api}
+          refreshKey={refreshKey}
+          pendingWithdraw={pendingWith("banque-retrait-")}
+          onSchedule={(req) => scheduleBank(`banque-import-${crypto.randomUUID()}`, "Import programmé", "Relevé importé.", () => api.bankImport(req))}
+          onWithdraw={(id) => scheduleBank(`banque-retrait-${id}`, "Retrait programmé", "Relevé retiré.", () => api.withdrawBankImport(id))}
+          onTab={bankTab}
+          onBack={() => void enter()}
+        />
+      );
+    case "banque-pointer":
+      return (
+        <APointer
+          api={api}
+          refreshKey={refreshKey}
+          mixed={micro?.mixed ?? false}
+          defaultNature={micro?.sellsGoods && !micro.mixed ? "BIEN" : "SERVICE"}
+          pending={[...pendingWith("banque-ligne-"), ...pendingWith("banque-annul-")]}
+          onMatch={(line, choice) =>
+            scheduleBank(`banque-ligne-${line.id}`, choice.kind === "IGNOREE" ? "Opération ignorée dans 5 secondes" : "Pointage programmé", choice.kind === "IGNOREE" ? "Opération ignorée." : "Pointé.", () => api.matchBankLine(line.id, choice))
+          }
+          onUnmatch={(matchId) => scheduleBank(`banque-annul-${matchId}`, "Annulation programmée", "Pointage annulé.", () => api.unmatchBank(matchId))}
+          onTab={bankTab}
+          onBack={() => void enter()}
+        />
+      );
+    case "banque-dispo":
+      return (
+        <MonDisponible
+          api={api}
+          refreshKey={refreshKey}
+          pending={pendingWith("banque-paye-")}
+          onUrssafPaid={(p) => scheduleBank(`banque-paye-${p.declarationId}`, "Paiement noté dans 5 secondes", "Noté comme payé.", () => api.urssafPaid(p.declarationId))}
+          onVatPaid={(d) => scheduleBank("banque-paye-tva", "Paiement noté dans 5 secondes", "TVA notée payée.", () => api.vatPaid(d))}
+          onImport={() => setView({ name: "banque-import" })}
+          onConfirmTaxes={() => api.me().then((me) => setView({ name: "parcours", me, only: "TAXES", then: { name: "banque-dispo" } }), () => undefined)}
+          onTab={bankTab}
           onBack={() => void enter()}
         />
       );
