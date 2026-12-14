@@ -30,6 +30,8 @@ test("parcours complet : plombier à La Réunion trouvé dans l'annuaire", async
   await expect(page.getByRole("radio", { name: "La Réunion" })).toBeChecked();
   await page.getByRole("radiogroup", { name: "Êtes-vous micro-entrepreneur ?" }).getByRole("radio", { name: "Oui" }).click();
   await page.getByRole("radio", { name: "Vente de marchandises" }).click();
+  await page.getByRole("radio", { name: "Non, seulement de la vente" }).click();
+  await page.getByRole("radiogroup", { name: "Rythme de déclaration" }).getByRole("radio", { name: "Chaque trimestre" }).click();
   await page.getByRole("radio", { name: "Artisan", exact: true }).click();
   await page.getByRole("radiogroup", { name: "Impôt payé avec les cotisations" }).getByRole("radio", { name: "Non" }).click();
   await page.getByLabel("Date de début d'activité").fill("2025-03-01");
