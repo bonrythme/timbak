@@ -128,6 +128,16 @@ describe("activation : verrou du contrôle d'identité", () => {
     await asAdmin(o1, (tx) => disconnectConnection(tx, NOW));
     expect(await start(o2, siren)).toEqual({ ok: false, reason: "DEJA_ACTIVE_AILLEURS" });
   });
+  it("SIRET corrigé après un branchement → aucun lien (le contrôle d'identité payé échouerait au retour)", async () => {
+    const o = await seedOrg(owner, "EinvSiretChange");
+    const siren = newSiren();
+    await connect(o, siren);
+    await owner.db.execute(sql`update einvoice_connections set state = 'A_RECONNECTER' where organization_id = ${o.orgId}`);
+    expect(await start(o, newSiren())).toEqual({ ok: false, reason: "SIRET_CHANGE" });
+    await asAdmin(o, (tx) => disconnectConnection(tx, NOW));
+    expect(await start(o, newSiren())).toEqual({ ok: false, reason: "SIRET_CHANGE" });
+    expect(await start(o, siren)).toEqual({ ok: true });
+  });
   it("branchement vivant → DEJA_ACTIVE ; à reconnecter → nouveau lien permis", async () => {
     const o = await seedOrg(owner, "EinvLive");
     const siren = newSiren();

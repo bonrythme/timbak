@@ -8,7 +8,9 @@ import { isValidSiret } from "../onboarding/siret.js";
 export const LINKS_PER_ORG_PER_DAY = 3;
 export const ACTIVATION_LINK_MINUTES = 10;
 
-export type ActivationRefusal = "SIRET_A_COMPLETER" | "EMAIL_A_CONFIRMER" | "DEJA_ACTIVE" | "DEJA_ACTIVE_AILLEURS" | "ACTIVATION_EN_COURS" | "TROP_D_ESSAIS" | "PLAFOND_DU_JOUR";
+export type ActivationRefusal = "SIRET_A_COMPLETER" | "EMAIL_A_CONFIRMER" | "DEJA_ACTIVE" | "DEJA_ACTIVE_AILLEURS" | "ACTIVATION_EN_COURS" | "TROP_D_ESSAIS" | "PLAFOND_DU_JOUR"
+  /** Le SIRET a changé depuis le branchement : la plateforme refuserait l'autre SIREN au retour (contrôle payé perdu). */
+  | "SIRET_CHANGE";
 
 /**
  * SIREN à brancher. Identité lue dans l'annuaire officiel ou saisie à la main (panne de l'annuaire à l'inscription,

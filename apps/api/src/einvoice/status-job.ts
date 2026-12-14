@@ -1,4 +1,4 @@
-import { loadStatusRequest, settleStatusRequest, withOrgContext, type StatusOutcome } from "@timbak/db";
+import { claimStatusRequest, loadStatusRequest, settleStatusRequest, withOrgContext, type StatusOutcome } from "@timbak/db";
 import { statusCodeFor } from "@timbak/shared";
 import type { StatusToSend } from "../providers/einvoice.js";
 import { freshTokens, markUnauthorized, withOrgSyncLock, type EinvoiceDeps } from "./tokens.js";
@@ -24,6 +24,10 @@ async function runLocked(deps: EinvoiceDeps, orgId: string, requestId: string): 
   if (!req || req.state !== "EN_ATTENTE") return "SKIPPED";
   if (deps.now() < req.executeAt) return { retryAt: req.executeAt };
 
+  // Réservée avant l'appel : passée « à vérifier », plus rien ne la touche (ni [Annuler], ni une tâche rejouée après
+  // un arrêt brutal). Si le processus meurt pendant l'appel, elle reste « à vérifier » et n'est jamais renvoyée seule.
+  const claimed = await withOrgContext(deps.db, sys, (tx) => claimStatusRequest(tx, requestId, deps.now()));
+  if (!claimed) return "SKIPPED";
   const settle = async (outcome: StatusOutcome) => {
     await withOrgContext(deps.db, sys, (tx) => settleStatusRequest(tx, requestId, outcome, deps.now()));
     return outcome.state;
@@ -39,6 +43,6 @@ async function runLocked(deps: EinvoiceDeps, orgId: string, requestId: string): 
   const r = await deps.platform.sendStatus(t, send);
   if ("ok" in r) return settle({ state: "ENVOYEE", eventId: r.eventId });
   if (r.error === "INCERTAIN") return settle({ state: "INCERTAINE" });
-  if (r.error === "NON_AUTORISE") await markUnauthorized(deps, orgId);
+  if (r.error === "NON_AUTORISE") await markUnauthorized(deps, orgId, t);
   return settle({ state: "REFUSEE_PAR_PLATEFORME" });
 }

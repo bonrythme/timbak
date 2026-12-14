@@ -131,6 +131,17 @@ describe("statuts envoyés", () => {
     await syncOrg(deps, orgId);
     expect(await detail(t, token, id)).toMatchObject({ state: "VALIDEE", request: { state: "ENVOYEE" } });
   });
+  it("tâche tuée pendant l'envoi → rejouée par la file : jamais renvoyé ; [Annuler] trop tard", async () => {
+    const { t, token, orgId, deps, id } = await setup();
+    const r = (await req(t, "POST", `/received-invoices/${id}/status`, token, { kind: "VALIDEE" })).json();
+    later(t, 5000);
+    const crash = { ...deps, platform: { ...t.fake, sendStatus: async () => Promise.reject(new Error("processus tué")) } };
+    await expect(runStatusRequest(crash, orgId, r.requestId)).rejects.toThrow();
+    expect(await runStatusRequest(deps, orgId, r.requestId)).toBe("SKIPPED");
+    expect(t.fake.calls.sendStatus).toBe(0);
+    expect((await req(t, "POST", `/received-invoices/${id}/status/cancel`, token)).statusCode).toBe(409);
+    expect((await detail(t, token, id)).request).toMatchObject({ state: "INCERTAINE" });
+  });
   it("déblocage : refusé avant une actualisation, accepté après une actualisation sans notre statut", async () => {
     const { t, token, orgId, deps, id } = await setup();
     const r = (await req(t, "POST", `/received-invoices/${id}/status`, token, { kind: "VALIDEE" })).json();

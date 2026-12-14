@@ -133,7 +133,9 @@ export async function startEinvoiceWorker(deps: EinvoiceWorkerDeps): Promise<{ c
       }
       log("statut", { requestId: data.requestId, result: r });
     },
-    { connection, concurrency: 5 },
+    // Une tâche dont le processus meurt n'est jamais rejouée (un envoi de statut ne part qu'une fois) ; la lecture
+    // planifiée repasse de toute façon dans 15 minutes.
+    { connection, concurrency: 5, maxStalledCount: 0 },
   );
   worker.on("failed", (job) => log("tache_en_erreur", { kind: job?.data.kind ?? "?" }));
   worker.on("error", () => log("worker_error"));

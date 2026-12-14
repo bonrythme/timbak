@@ -78,8 +78,11 @@ describe("readReceivedInvoice", () => {
     expect(r.amountsToCheck).toBe(true);
   });
 
-  it("autre devise que l'euro → à vérifier", () => {
-    expect(readReceivedInvoice({ ...base(), currency_code: "USD" }).amountsToCheck).toBe(true);
+  it("autre devise que l'euro → à vérifier, et aucun montant gardé (les colonnes sont en centimes d'euro)", () => {
+    const r = readReceivedInvoice({ ...base(), currency_code: "USD" });
+    expect(r.amountsToCheck).toBe(true);
+    expect(r.currency).toBe("USD");
+    expect([r.totalHtCents, r.totalVatCents, r.totalTtcCents, r.vat]).toEqual([null, null, null, []]);
   });
 
   it("TVA absente (franchise) : total TVA nul accepté", () => {

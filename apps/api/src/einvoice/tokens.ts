@@ -1,4 +1,4 @@
-import { getSealedToken, saveToken, setConnectionState, withOrgContext, type Db } from "@timbak/db";
+import { getSealedToken, markUnauthorizedIf, saveToken, withOrgContext, type Db } from "@timbak/db";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import type { EInvoicePlatform, PlatformError, PlatformTokens } from "../providers/einvoice.js";
@@ -56,16 +56,28 @@ export async function freshTokens(deps: EinvoiceDeps, orgId: string): Promise<Pl
   const current = openTokens(sealed, deps.tokenKey, orgId);
   const now = deps.now();
   if (current && new Date(current.accessExpiresAt).getTime() - now.getTime() > EARLY_MS) return current;
-  const next = current ? await deps.platform.refresh(current) : ({ error: "NON_AUTORISE" } as const);
+  if (!current) {
+    await withOrgContext(deps.db, ctx, (tx) => markUnauthorizedIf(tx, sealed, now));
+    return { error: "NON_AUTORISE" };
+  }
+  const next = await deps.platform.refresh(current);
   if ("error" in next) {
-    if (next.error === "NON_AUTORISE") await withOrgContext(deps.db, ctx, (tx) => setConnectionState(tx, "A_RECONNECTER", now));
+    if (next.error === "NON_AUTORISE") await markUnauthorized(deps, orgId, current);
     return next;
   }
   await withOrgContext(deps.db, ctx, (tx) => saveToken(tx, sealTokens(next, deps.tokenKey, orgId), now));
   return next;
 }
 
-/** Un appel refusé pour accès (jeton révoqué chez la plateforme) : branchement « à reconnecter ». */
-export async function markUnauthorized(deps: EinvoiceDeps, orgId: string): Promise<void> {
-  await withOrgContext(deps.db, { orgId, role: "SYSTEM" }, (tx) => setConnectionState(tx, "A_RECONNECTER", deps.now()));
+/**
+ * Un appel refusé pour accès (jeton révoqué chez la plateforme) : branchement « à reconnecter », seulement si le jeton
+ * gardé est encore celui de cet appel. Une vieille lecture ne casse jamais un branchement refait entre-temps.
+ */
+export async function markUnauthorized(deps: EinvoiceDeps, orgId: string, used: PlatformTokens): Promise<void> {
+  await withOrgContext(deps.db, { orgId, role: "SYSTEM" }, async (tx) => {
+    const sealed = await getSealedToken(tx);
+    if (!sealed) return;
+    const kept = openTokens(sealed, deps.tokenKey, orgId);
+    if (kept && kept.refreshToken === used.refreshToken && kept.accessToken === used.accessToken) await markUnauthorizedIf(tx, sealed, deps.now());
+  });
 }

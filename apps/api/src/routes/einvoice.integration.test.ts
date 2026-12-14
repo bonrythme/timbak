@@ -4,6 +4,7 @@ import { einvoiceStatusSchema } from "@timbak/shared";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { createMemoryEinvoiceQueue } from "../einvoice/bull-einvoice.js";
+import { withOrgSyncLock } from "../einvoice/tokens.js";
 import { createFakeEInvoicePlatform, type FakeEInvoicePlatform } from "../providers/einvoice.js";
 import { testServer } from "../test-support.js";
 
@@ -180,6 +181,20 @@ describe("activation des factures électroniques", () => {
     await owner.db.update(organizations).set({ siret }).where(eq(organizations.id, b.orgId));
     expect((await req(t, "POST", "/einvoice/activation", b.token)).json()).toEqual({ error: "DEJA_ACTIVE_AILLEURS" });
     expect((await req(t, "POST", "/einvoice/activation", a.token)).statusCode).toBe(200);
+  });
+  it("débrancher pendant une lecture → refusé (409), jamais de jeton renouvelé laissé sans révocation ; possible ensuite", async () => {
+    const fake = createFakeEInvoicePlatform();
+    const t = server(fake);
+    const a = await newAdmin(t);
+    await (await activate(t, a.token)).back();
+    let release!: () => void;
+    const held = withOrgSyncLock(app.db, a.orgId, () => new Promise<void>((r) => (release = r)));
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await req(t, "POST", "/einvoice/disconnect", a.token)).json()).toEqual({ error: "OCCUPE" });
+    expect(await connRow(a.orgId)).toMatchObject({ state: "ACTIF" });
+    release();
+    await held;
+    expect((await req(t, "POST", "/einvoice/disconnect", a.token)).statusCode).toBe(204);
   });
   it("[Actualiser] : lecture mise en file (une première au branchement), une fois par minute au plus", async () => {
     const t = server();

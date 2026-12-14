@@ -79,7 +79,10 @@ describe("SuperPDP : jetons", () => {
   });
   it("jeton refusé (invalid_grant) → NON_AUTORISE ; panne → INDISPONIBLE ; réponse sans jeton → INDISPONIBLE", async () => {
     expect(await platform(fakeFetch(json(400, { error: "invalid_grant" })).fn).refresh(TOKENS)).toEqual({ error: "NON_AUTORISE" });
-    expect(await platform(fakeFetch(json(401, { error: "invalid_client" })).fn).exchangeCode("c", "v")).toEqual({ error: "NON_AUTORISE" });
+    // Secret de Timbak refusé ou requête mal formée : la faute est chez nous, jamais « à reconnecter » pour le dirigeant.
+    expect(await platform(fakeFetch(json(401, { error: "invalid_client" })).fn).refresh(TOKENS)).toEqual({ error: "INDISPONIBLE" });
+    expect(await platform(fakeFetch(json(400, { error: "invalid_request" })).fn).refresh(TOKENS)).toEqual({ error: "INDISPONIBLE" });
+    expect(await platform(fakeFetch(json(400, { error: "invalid_grant" })).fn).exchangeCode("c", "v")).toEqual({ error: "NON_AUTORISE" });
     expect(await platform(fakeFetch(new TypeError("fetch failed")).fn).refresh(TOKENS)).toEqual({ error: "INDISPONIBLE" });
     expect(await platform(fakeFetch(json(503, {})).fn).refresh(TOKENS)).toEqual({ error: "INDISPONIBLE" });
     expect(await platform(fakeFetch(json(200, { access_token: "A" })).fn).refresh(TOKENS)).toEqual({ error: "INDISPONIBLE" });
@@ -107,10 +110,10 @@ describe("SuperPDP : lectures", () => {
     expect(calls[0]!.url.toString()).toBe("https://api.superpdp.tech/v1.beta/oauth2_sessions/me");
     expect(header(calls[0]!, "authorization")).toBe("Bearer acc-1");
   });
-  it("401/403 → NON_AUTORISE ; 5xx, 429 et réseau → INDISPONIBLE ; autre 4xx → REFUSE", async () => {
+  it("401 → NON_AUTORISE ; 5xx, 429 et réseau → INDISPONIBLE ; 403 et autre 4xx → REFUSE", async () => {
     const cases: [Response | Error, string][] = [
       [json(401, {}), "NON_AUTORISE"],
-      [json(403, {}), "NON_AUTORISE"],
+      [json(403, {}), "REFUSE"],
       [json(500, {}), "INDISPONIBLE"],
       [json(429, {}, { "retry-after": "3" }), "INDISPONIBLE"],
       [new TypeError("fetch failed"), "INDISPONIBLE"],
@@ -191,9 +194,26 @@ describe("SuperPDP : lectures", () => {
     expect(await p.file(TOKENS, 77, "LISIBLE")).toEqual({ error: "REFUSE" });
     expect(await p.file(TOKENS, 77, "LISIBLE")).toEqual({ error: "REFUSE" });
   });
+  it("fichier vide → REFUSE ; 403 sur un fichier → REFUSE (jamais « à reconnecter »)", async () => {
+    const { fn } = fakeFetch(new Response(new Uint8Array(0), { status: 200, headers: { "content-type": "application/pdf" } }), json(403, {}));
+    expect(await platform(fn).file(TOKENS, 77, "ORIGINAL")).toEqual({ error: "REFUSE" });
+    expect(await platform(fn).file(TOKENS, 77, "ORIGINAL")).toEqual({ error: "REFUSE" });
+  });
+  it("une ligne étrange dans une page ne bloque pas la page : facture gardée sans données, statut sauté mais curseur avancé", async () => {
+    const inv = fakeFetch(json(200, { has_after: false, data: [{ id: 5, created_at: "2026-12-14T08:00:00Z", direction: "in", en_invoice: {} }, { id: 6, direction: "in" }, { nope: true }] }));
+    expect(await platform(inv.fn).listIncoming(TOKENS, null, 100)).toEqual({
+      hasAfter: false,
+      invoices: [
+        { id: 5, createdAt: "2026-12-14T08:00:00Z", en: {} },
+        { id: 6, createdAt: "", en: null },
+      ],
+    });
+    const ev = fakeFetch(json(200, { has_after: false, data: [{ id: 3, invoice_id: 77, status_code: "fr:212", created_at: "2026-12-14T09:00:00Z" }, { id: 4, invoice_id: null, status_code: "fr:205" }] }));
+    expect(await platform(ev.fn).listEvents(TOKENS, null, 100)).toEqual({ hasAfter: false, lastId: 4, events: [{ id: 3, invoiceId: 77, code: "fr:212", at: "2026-12-14T09:00:00Z" }] });
+  });
   it("statuts lus : pagination starting_after_id", async () => {
     const { fn, calls } = fakeFetch(json(200, { has_after: false, data: [{ id: 3, invoice_id: 77, status_code: "fr:212", status_text: "Encaissée", created_at: "2026-12-14T09:00:00Z" }] }));
-    expect(await platform(fn).listEvents(TOKENS, 2, 100)).toEqual({ hasAfter: false, events: [{ id: 3, invoiceId: 77, code: "fr:212", at: "2026-12-14T09:00:00Z" }] });
+    expect(await platform(fn).listEvents(TOKENS, 2, 100)).toEqual({ hasAfter: false, lastId: 3, events: [{ id: 3, invoiceId: 77, code: "fr:212", at: "2026-12-14T09:00:00Z" }] });
     expect(calls[0]!.url.pathname).toBe("/v1.beta/invoice_events");
     expect(calls[0]!.url.searchParams.get("starting_after_id")).toBe("2");
   });

@@ -18,9 +18,12 @@ const CONNECTION: Record<EinvoiceConnectionState, { text: string; tone: Tone }> 
 };
 export const connectionText = (s: EinvoiceConnectionState) => CONNECTION[s];
 
+export const SIRET_CHANGE_TEXT = "Le SIRET de votre entreprise a changé depuis l'activation. Contactez-nous pour brancher le nouveau.";
+
 export function activationBlockedText(reason: string | null): string | null {
   if (reason === null) return null;
   if (reason === "SIRET_A_COMPLETER") return "Vérifiez d'abord le SIRET de votre entreprise.";
+  if (reason === "SIRET_CHANGE") return SIRET_CHANGE_TEXT;
   return "L'activation n'est pas disponible pour l'instant.";
 }
 

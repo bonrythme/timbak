@@ -124,8 +124,10 @@ export function readReceivedInvoice(en: unknown): ReceivedInvoiceFields {
     }
   }
 
+  // Autre devise que l'euro : les colonnes sont en centimes d'euro, aucun montant n'est gardé (« à vérifier »).
+  const foreign = currency !== null && currency !== "EUR";
   // Avoir : montants rendus négatifs (s'ils ne le sont pas déjà).
-  const sign = (c: number | null) => (c === null ? null : isCreditNote && c !== 0 ? -Math.abs(c) : c);
+  const sign = (c: number | null) => (c === null || foreign ? null : isCreditNote && c !== 0 ? -Math.abs(c) : c);
   return {
     sellerName: cleanText(seller?.["name"], 200),
     sellerSiren: sellerSiren(seller),
@@ -137,7 +139,7 @@ export function readReceivedInvoice(en: unknown): ReceivedInvoiceFields {
     totalHtCents: sign(ht),
     totalVatCents: sign(vatTotal === null || ht === null || ttc === null ? null : vatTotal),
     totalTtcCents: sign(ttc),
-    vat: vat.map((l) => ({ rateBp: l.rateBp, baseCents: sign(l.baseCents)!, vatCents: sign(l.vatCents)! })),
+    vat: foreign ? [] : vat.map((l) => ({ rateBp: l.rateBp, baseCents: sign(l.baseCents)!, vatCents: sign(l.vatCents)! })),
     amountsToCheck: toCheck,
   };
 }

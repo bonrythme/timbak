@@ -13,6 +13,7 @@ describe("libellés des factures reçues (T2.4 étape 3a)", () => {
   it("pourquoi l'activation est impossible", () => {
     expect(activationBlockedText("SIRET_A_COMPLETER")).toBe("Vérifiez d'abord le SIRET de votre entreprise.");
     expect(activationBlockedText("INDISPONIBLE")).toBe("L'activation n'est pas disponible pour l'instant.");
+    expect(activationBlockedText("SIRET_CHANGE")).toBe("Le SIRET de votre entreprise a changé depuis l'activation. Contactez-nous pour brancher le nouveau.");
     expect(activationBlockedText(null)).toBeNull();
   });
   it("états d'une facture reçue", () => {

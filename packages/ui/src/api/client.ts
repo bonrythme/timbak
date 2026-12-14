@@ -403,6 +403,7 @@ const EINVOICE_MESSAGES: Record<string, string> = {
   PLAFOND_DU_JOUR: "Trop d'activations aujourd'hui chez Timbak. Réessayez demain.",
   DEJA_ACTIVE: "Vos factures électroniques sont déjà activées.",
   SIRET_A_COMPLETER: "Vérifiez d'abord le SIRET de votre entreprise.",
+  SIRET_CHANGE: "Le SIRET de votre entreprise a changé depuis l'activation. Contactez-nous pour brancher le nouveau.",
   EMAIL_A_CONFIRMER: "Confirmez d'abord votre adresse email.",
   INDISPONIBLE: "Les factures électroniques ne sont pas disponibles pour l'instant.",
   TROP_TOT: "Déjà actualisé il y a moins d'une minute.",

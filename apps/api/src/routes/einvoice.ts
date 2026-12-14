@@ -111,13 +111,14 @@ export function einvoiceRoutes(app: FastifyInstance, deps: EinvoiceRouteDeps): v
       const conn = await getConnection(tx);
       const siren = await orgSiren(tx);
       const live = !!conn && LIVE.includes(conn.state);
-      const blockedReason = !deps.platform ? "INDISPONIBLE" : live ? null : !siren.ok ? "SIRET_A_COMPLETER" : null;
+      const sirenChanged = !!conn && siren.ok && conn.siren !== siren.siren;
+      const blockedReason = !deps.platform ? "INDISPONIBLE" : live ? null : !siren.ok ? "SIRET_A_COMPLETER" : sirenChanged ? "SIRET_CHANGE" : null;
       return {
         state: conn?.state ?? "AUCUN",
         activatedAt: conn?.activatedAt.toISOString() ?? null,
         lastSyncAt: conn?.lastSyncAt?.toISOString() ?? null,
         toReview: await countToReview(tx),
-        canActivate: !!deps.platform && !live && siren.ok,
+        canActivate: !!deps.platform && !live && siren.ok && !sirenChanged,
         blockedReason,
       };
     });
@@ -221,7 +222,7 @@ export function einvoiceRoutes(app: FastifyInstance, deps: EinvoiceRouteDeps): v
       if ("error" in t) return t.error;
       const reg = await platform.registerDirectory(t, conn.siren, todayInParis(deps.now()));
       if ("error" in reg) {
-        if (reg.error === "NON_AUTORISE") await markUnauthorized(tokenDeps(platform), auth.orgId);
+        if (reg.error === "NON_AUTORISE") await markUnauthorized(tokenDeps(platform), auth.orgId, t);
         return reg.error;
       }
       await run(auth, (tx) => setConnectionState(tx, "ACTIF", deps.now()));
@@ -248,8 +249,13 @@ export function einvoiceRoutes(app: FastifyInstance, deps: EinvoiceRouteDeps): v
   app.post("/einvoice/disconnect", { config: ADMIN_ONLY }, async (request, reply) => {
     const auth = authOf(request);
     const now = deps.now();
-    const sealed = await run(auth, (tx) => getSealedToken(tx));
-    const r = await run(auth, (tx) => disconnectConnection(tx, now));
+    // Sous le verrou de lecture : aucun jeton renouvelé en même temps ne peut rester actif sans être révoqué.
+    const locked = await withOrgSyncLock(deps.db, auth.orgId, async () => {
+      const sealed = await run(auth, (tx) => getSealedToken(tx));
+      return { sealed, r: await run(auth, (tx) => disconnectConnection(tx, now)) };
+    });
+    if (locked === "OCCUPE") return reply.code(409).send({ error: "OCCUPE" });
+    const { sealed, r } = locked;
     if (r !== "OK") return reply.code(409).send({ error: "AUCUN_BRANCHEMENT" });
     // Au mieux : le jeton est déjà effacé chez nous ; l'inscription à l'annuaire reste chez la plateforme.
     const tokens = sealed ? openTokens(sealed, deps.tokenKey, auth.orgId) : null;

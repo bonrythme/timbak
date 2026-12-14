@@ -22,14 +22,11 @@ const tokenSchema = z.object({ access_token: z.string().min(1), refresh_token: z
 const sessionSchema = z.object({ company_verification_status: z.enum(["verified", "needs_review", "failed"]) });
 const companySchema = z.object({ id: z.number().int(), number: z.string() });
 const directorySchema = z.object({ data: z.array(z.object({ identifier: z.string(), status: z.string() })) });
-const invoicesSchema = z.object({
-  has_after: z.boolean(),
-  data: z.array(z.object({ id: z.number().int(), created_at: z.string(), direction: z.enum(["in", "out"]), en_invoice: z.unknown().optional() })),
-});
-const eventsSchema = z.object({
-  has_after: z.boolean(),
-  data: z.array(z.object({ id: z.number().int(), invoice_id: z.number().int(), status_code: z.string(), created_at: z.string() })),
-});
+/** Pages lues ligne par ligne : une ligne étrange ne bloque jamais la page (ni la lecture des suivantes). */
+const pageSchema = z.object({ has_after: z.boolean(), data: z.array(z.unknown()) });
+const idOnly = z.object({ id: z.number().int().positive() });
+const invoiceRow = z.object({ id: z.number().int().positive(), created_at: z.string(), direction: z.enum(["in", "out"]), en_invoice: z.unknown().optional() });
+const eventRow = z.object({ id: z.number().int(), invoice_id: z.number().int(), status_code: z.string(), created_at: z.string() });
 const eventSchema = z.object({ id: z.number().int() });
 
 type Reply = { ok: true; res: Response } | PlatformError;
@@ -61,7 +58,8 @@ export function createSuperPdpPlatform(o: {
       return { error: "INDISPONIBLE" };
     }
     if (res.ok) return { ok: true, res };
-    if (res.status === 401 || res.status === 403) return { error: "NON_AUTORISE" };
+    // 401 seulement : accès retiré. 403 sur une ressource (un fichier, l'annuaire) n'est pas un accès retiré.
+    if (res.status === 401) return { error: "NON_AUTORISE" };
     if (res.status === 429 || res.status >= 500) return { error: "INDISPONIBLE" };
     return { error: "REFUSE" };
   }
@@ -77,14 +75,25 @@ export function createSuperPdpPlatform(o: {
   const getJson = <T>(path: string, schema: z.ZodType<T>, t: PlatformTokens) => call(path, { method: "GET" }, t).then((r) => readJson(r, schema));
 
   async function token(form: Record<string, string>): Promise<PlatformTokens | PlatformError> {
-    const r = await call("/oauth2/token", {
-      method: "POST",
-      headers: { authorization: basic, "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams(form).toString(),
-    });
-    // Code ou jeton de renouvellement refusé (invalid_grant, 400) : la connexion est à refaire.
-    if (!("ok" in r) && r.error === "REFUSE") return { error: "NON_AUTORISE" };
-    const body = await readJson(r, tokenSchema);
+    let res: Response;
+    try {
+      res = await fetchFn(`${BASE}/oauth2/token`, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: { accept: "application/json", authorization: basic, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(form).toString(),
+      });
+    } catch {
+      return { error: "INDISPONIBLE" };
+    }
+    if (!res.ok) {
+      // Seul invalid_grant (code ou jeton de renouvellement refusé) rend la connexion à refaire. Secret de Timbak refusé
+      // (invalid_client, 401) ou autre 400 : la faute est chez Timbak, jamais le dirigeant à reconnecter.
+      const err = await res.json().then((b: unknown) => (typeof b === "object" && b !== null && "error" in b ? String(b.error) : ""), () => "");
+      return res.status === 400 && err === "invalid_grant" ? { error: "NON_AUTORISE" } : { error: "INDISPONIBLE" };
+    }
+    const body = await readJson({ ok: true, res }, tokenSchema);
     if ("error" in body) return body;
     return { accessToken: body.access_token, refreshToken: body.refresh_token, accessExpiresAt: new Date(now().getTime() + body.expires_in * 1000).toISOString() };
   }
@@ -143,9 +152,20 @@ export function createSuperPdpPlatform(o: {
     async listIncoming(t, afterId, limit) {
       const q = new URLSearchParams({ direction: "in", order: "asc", ...page(afterId, limit) });
       q.append("expand[]", "en_invoice");
-      const l = await getJson(`/v1.beta/invoices?${q}`, invoicesSchema, t);
+      const l = await getJson(`/v1.beta/invoices?${q}`, pageSchema, t);
       if ("error" in l) return l;
-      return { hasAfter: l.has_after, invoices: l.data.filter((i) => i.direction === "in").map((i) => ({ id: i.id, createdAt: i.created_at, en: i.en_invoice ?? null })) };
+      const invoices: { id: number; createdAt: string; en: unknown }[] = [];
+      for (const raw of l.data) {
+        const row = invoiceRow.safeParse(raw);
+        if (row.success) {
+          if (row.data.direction === "in") invoices.push({ id: row.data.id, createdAt: row.data.created_at, en: row.data.en_invoice ?? null });
+          continue;
+        }
+        // Ligne étrange mais identifiable : gardée (« montants à vérifier »), pour ne jamais perdre une facture.
+        const id = idOnly.safeParse(raw);
+        if (id.success && (raw as { direction?: unknown }).direction !== "out") invoices.push({ id: id.data.id, createdAt: "", en: null });
+      }
+      return { hasAfter: l.has_after, invoices };
     },
     async file(t, id, kind) {
       const q = new URLSearchParams({ format: kind === "ORIGINAL" ? "original" : "factur-x" });
@@ -157,15 +177,23 @@ export function createSuperPdpPlatform(o: {
       if (!mediaType || length > MAX_RECEIVED_FILE_BYTES) return { error: "REFUSE" };
       try {
         const bytes = new Uint8Array(await r.res.arrayBuffer());
-        return bytes.length > MAX_RECEIVED_FILE_BYTES ? { error: "REFUSE" } : { bytes, mediaType };
+        return bytes.length === 0 || bytes.length > MAX_RECEIVED_FILE_BYTES ? { error: "REFUSE" } : { bytes, mediaType };
       } catch {
         return { error: "INDISPONIBLE" };
       }
     },
     async listEvents(t, afterId, limit) {
-      const l = await getJson(`/v1.beta/invoice_events?${new URLSearchParams(page(afterId, limit))}`, eventsSchema, t);
+      const l = await getJson(`/v1.beta/invoice_events?${new URLSearchParams(page(afterId, limit))}`, pageSchema, t);
       if ("error" in l) return l;
-      return { hasAfter: l.has_after, events: l.data.map((e) => ({ id: e.id, invoiceId: e.invoice_id, code: e.status_code, at: e.created_at })) };
+      const events: { id: number; invoiceId: number; code: string; at: string }[] = [];
+      let lastId: number | null = null;
+      for (const raw of l.data) {
+        const id = idOnly.safeParse(raw);
+        if (id.success) lastId = Math.max(lastId ?? 0, id.data.id);
+        const e = eventRow.safeParse(raw);
+        if (e.success) events.push({ id: e.data.id, invoiceId: e.data.invoice_id, code: e.data.status_code, at: e.data.created_at });
+      }
+      return { hasAfter: l.has_after, events, lastId };
     },
     async sendStatus(t, p) {
       // fr:211 (payée) part sans détail : la date de paiement reste dans Timbak (ruling tâche 4).
@@ -183,7 +211,7 @@ export function createSuperPdpPlatform(o: {
         // Délai dépassé ou panne réseau : la plateforme a pu enregistrer le statut. Jamais renvoyé tout seul.
         return { error: "INCERTAIN" };
       }
-      if (res.status === 401 || res.status === 403) return { error: "NON_AUTORISE" };
+      if (res.status === 401) return { error: "NON_AUTORISE" };
       if (res.status === 429) return { error: "INDISPONIBLE" };
       if (res.status >= 500) return { error: "INCERTAIN" };
       if (!res.ok) return { error: "REFUSE" };

@@ -43,6 +43,7 @@ const en = (n: number) => ({
   vat_break_down: [{ vat_category_rate: "20.00", vat_category_taxable_amount: "10.00", vat_category_tax_amount: "2.00" }],
 });
 const count = async (o: SeededOrg) => (await owner.db.execute<{ n: number }>(sql`select count(*)::int as n from received_invoices where organization_id = ${o.orgId}`))[0]!.n;
+const files = async (o: SeededOrg) => (await owner.db.execute<{ n: number }>(sql`select count(*)::int as n from received_invoice_files where organization_id = ${o.orgId} and kind = 'ORIGINAL'`))[0]!.n;
 const conn = (o: SeededOrg) => withOrgContext(app.db, admin(o), (tx) => getConnection(tx));
 
 describe("lecture des factures reçues", () => {
@@ -57,18 +58,19 @@ describe("lecture des factures reçues", () => {
     expect((await conn(o))!.lastSyncAt).not.toBeNull();
     expect(await syncOrg(deps(fake), o.orgId)).toEqual({ invoices: 0, events: 0 });
   });
-  it("erreur au 2e fichier de la 2e page → 1re page gardée, reprise sans doublon", async () => {
+  it("fichier en panne → facture gardée sans document, lecture poursuivie ; document repris au passage suivant (Review Focus 3)", async () => {
     const { o, fake } = await connected("SyncResume");
     for (let i = 1; i <= 150; i++) fake.addIncoming(en(i));
-    // 1re page : 200 fichiers ; 2e page : 1er fichier ORIGINAL, 2e (LISIBLE) en panne.
     const file = fake.file.bind(fake);
-    let n = 0;
-    fake.file = async (t, id, kind) => (++n === 202 ? { error: "INDISPONIBLE" } : file(t, id, kind));
-    expect(await syncOrg(deps(fake), o.orgId)).toEqual({ error: "INDISPONIBLE" });
-    expect(await count(o)).toBe(100);
-    expect(await conn(o)).toMatchObject({ invoiceCursor: 100, lastSyncAt: null });
-    expect(await syncOrg(deps(fake), o.orgId)).toEqual({ invoices: 50, events: 0 });
+    let down = true;
+    fake.file = async (t, id, kind) => (down && id === 120 ? { error: "INDISPONIBLE" } : file(t, id, kind));
+    expect(await syncOrg(deps(fake), o.orgId)).toEqual({ invoices: 150, events: 0 });
     expect(await count(o)).toBe(150);
+    expect(await conn(o)).toMatchObject({ invoiceCursor: 150 });
+    expect(await files(o)).toBe(149);
+    down = false;
+    expect(await syncOrg(deps(fake), o.orgId)).toEqual({ invoices: 0, events: 0 });
+    expect(await files(o)).toBe(150);
   });
   it("factures reçues avant l'activation → historique ANCIENNE ; statuts lus appliqués", async () => {
     const { o, fake } = await connected("SyncOld", { activatedAt: new Date(Date.now() + 60_000) });
@@ -77,14 +79,48 @@ describe("lecture des factures reçues", () => {
     expect(await syncOrg(deps(fake), o.orgId)).toEqual({ invoices: 1, events: 1 });
     expect((await withOrgContext(app.db, admin(o), (tx) => listReceived(tx)))[0]!.state).toBe("PAYEE");
   });
-  it("fichier d'origine refusé (trop gros) → facture ignorée, lecture poursuivie ; lisible refusé → l'origine sert de lisible", async () => {
+  it("fichier d'origine refusé (trop gros, vide…) → facture gardée quand même ; lisible refusé → l'origine sert de lisible", async () => {
     const { o, fake } = await connected("SyncBig");
     fake.addIncoming(en(1));
     fake.addIncoming(en(2));
     const file = fake.file.bind(fake);
     fake.file = async (t, id, kind) => (id === 1 && kind === "ORIGINAL" ? { error: "REFUSE" } : id === 2 && kind === "LISIBLE" ? { error: "REFUSE" } : file(t, id, kind));
-    expect(await syncOrg(deps(fake), o.orgId)).toEqual({ invoices: 1, events: 0 });
+    expect(await syncOrg(deps(fake), o.orgId)).toEqual({ invoices: 2, events: 0 });
     expect(await conn(o)).toMatchObject({ invoiceCursor: 2 });
+    expect(await files(o)).toBe(1);
+  });
+  it("jeton d'accès qui expire pendant une longue lecture → renouvelé en route, jamais « à reconnecter »", async () => {
+    const { o, fake } = await connected("SyncLong");
+    for (let i = 1; i <= 40; i++) fake.addIncoming(en(i));
+    let clock = Date.now();
+    const file = fake.file.bind(fake);
+    // Chaque fichier prend « 1 minute » ; un jeton expiré est refusé comme chez la plateforme.
+    fake.file = async (t, id, kind) => {
+      clock += 60_000;
+      return new Date(t.accessExpiresAt).getTime() < clock ? { error: "NON_AUTORISE" } : file(t, id, kind);
+    };
+    const refresh = fake.refresh.bind(fake);
+    fake.refresh = async (t) => {
+      const n = await refresh(t);
+      return "error" in n ? n : { ...n, accessExpiresAt: new Date(clock + 30 * 60_000).toISOString() };
+    };
+    const r = await syncOrg({ ...deps(fake), now: () => new Date(clock) }, o.orgId);
+    expect(r).toEqual({ invoices: 40, events: 0 });
+    expect(await conn(o)).toMatchObject({ state: "ACTIF" });
+    expect(fake.calls.refresh).toBeGreaterThanOrEqual(2);
+  });
+  it("vieille lecture refusée après un rebranchement → le nouveau branchement n'est pas touché", async () => {
+    const { o, fake } = await connected("SyncStale");
+    const list = fake.listIncoming.bind(fake);
+    fake.listIncoming = async (t, after, limit) => {
+      // Pendant la lecture : le dirigeant débranche puis rebranche (nouveau jeton) ; l'ancien jeton est refusé.
+      const fresh = sealTokens({ accessToken: "fake-a.999999999.9", refreshToken: "fake-r.999999999.9.z", accessExpiresAt: new Date(Date.now() + 3_600_000).toISOString() }, KEY, o.orgId);
+      await owner.db.execute(sql`update einvoice_connections set token_ciphertext = ${fresh} where organization_id = ${o.orgId}`);
+      void list;
+      return { error: "NON_AUTORISE" };
+    };
+    expect(await syncOrg(deps(fake), o.orgId)).toEqual({ error: "NON_AUTORISE" });
+    expect(await conn(o)).toMatchObject({ state: "ACTIF" });
   });
   it("données étranges : facture gardée, montants à vérifier, jamais de plantage", async () => {
     const { o, fake } = await connected("SyncOdd");

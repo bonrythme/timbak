@@ -54,7 +54,8 @@ export interface EInvoicePlatform {
   registerDirectory(t: PlatformTokens, siren: string, effectiveDate: string): Promise<{ ok: true } | PlatformError>;
   listIncoming(t: PlatformTokens, afterId: number | null, limit: number): Promise<{ invoices: IncomingInvoice[]; hasAfter: boolean } | PlatformError>;
   file(t: PlatformTokens, id: number, kind: PlatformFileKind): Promise<{ bytes: Uint8Array; mediaType: "application/pdf" | "application/xml" } | PlatformError>;
-  listEvents(t: PlatformTokens, afterId: number | null, limit: number): Promise<{ events: PlatformEvent[]; hasAfter: boolean } | PlatformError>;
+  /** `lastId` : plus grand identifiant de la page, ligne illisible comprise (le curseur avance au-delà). */
+  listEvents(t: PlatformTokens, afterId: number | null, limit: number): Promise<{ events: PlatformEvent[]; hasAfter: boolean; lastId: number | null } | PlatformError>;
   sendStatus(t: PlatformTokens, p: StatusToSend): Promise<{ ok: true; eventId: number } | PlatformError>;
 }
 
@@ -255,7 +256,7 @@ export function createFakeEInvoicePlatform(opts: { demo?: boolean } = {}): FakeE
       const siren = sirenOf(t);
       if (!siren) return { error: "NON_AUTORISE" };
       const { items, hasAfter } = page(storeOf(siren).events, afterId, limit);
-      return { events: items, hasAfter };
+      return { events: items, hasAfter, lastId: items.at(-1)?.id ?? null };
     },
     async sendStatus(t, p) {
       const f = fail("sendStatus");

@@ -56,7 +56,7 @@ export async function startActivation(db: Db, ctx: OrgContext, input: StartActiv
     await tx.execute(sql`select pg_advisory_xact_lock(${lockKey(`einvoice:siren:${input.siren}`)})`);
     await tx.execute(sql`select pg_advisory_xact_lock(${lockKey(`einvoice:org:${ctx.orgId}`)})`);
     const [me] = await tx.select({ email: users.email }).from(users).where(eq(users.id, ctx.userId!));
-    const [conn] = await tx.select({ state: einvoiceConnections.state }).from(einvoiceConnections);
+    const [conn] = await tx.select({ state: einvoiceConnections.state, siren: einvoiceConnections.siren }).from(einvoiceConnections);
     const day = input.dayStart.toISOString();
     const now = input.now.toISOString();
     const [counts] = await tx.execute<{ today: number; live: boolean; global: number; taken: boolean }>(sql`
@@ -65,7 +65,8 @@ export async function startActivation(db: Db, ctx: OrgContext, input: StartActiv
         exists (select 1 from einvoice_activation_links where used_at is null and expires_at > ${now}::timestamptz) as live,
         einvoice_private.activations_since(${day}::timestamptz) as global,
         einvoice_private.siren_taken(${input.siren}, ${ctx.orgId}::uuid, ${now}::timestamptz) as taken`);
-    const decision = activationDecision({
+    const sirenChanged = !!conn && conn.siren !== input.siren;
+    const decision: { ok: true } | { ok: false; reason: ActivationRefusal } = sirenChanged ? { ok: false, reason: "SIRET_CHANGE" } : activationDecision({
       sirenOk: /^\d{9}$/.test(input.siren),
       emailConfirmed: !!me?.email,
       sirenTaken: counts!.taken,
@@ -200,6 +201,17 @@ export async function setConnectionState(tx: Tx, state: Exclude<ConnectionState,
   await tx.update(einvoiceConnections).set({ state, updatedAt: now }).where(sql`${einvoiceConnections.state} <> 'DEBRANCHE'`);
 }
 
+/**
+ * Accès refusé par la plateforme : « à reconnecter », seulement si le jeton est encore celui avec lequel la lecture a
+ * commencé (une vieille lecture ne casse jamais un branchement refait entre-temps).
+ */
+export async function markUnauthorizedIf(tx: Tx, sealedToken: Uint8Array, now: Date): Promise<void> {
+  await tx
+    .update(einvoiceConnections)
+    .set({ state: "A_RECONNECTER", updatedAt: now })
+    .where(and(sql`${einvoiceConnections.state} <> 'DEBRANCHE'`, eq(einvoiceConnections.tokenCiphertext, Buffer.from(sealedToken))));
+}
+
 /** Jetons renouvelés : écrits avant tout autre appel (le jeton de renouvellement précédent est déjà invalide). */
 export async function saveToken(tx: Tx, sealedToken: Uint8Array, now: Date): Promise<void> {
   await tx.update(einvoiceConnections).set({ tokenCiphertext: Buffer.from(sealedToken), updatedAt: now }).where(sql`${einvoiceConnections.state} <> 'DEBRANCHE'`);
@@ -249,8 +261,9 @@ export interface IncomingItem {
   platformInvoiceId: number;
   receivedAt: string;
   fields: ReceivedInvoiceFields;
-  original: IncomingFile;
-  readable: IncomingFile;
+  /** Absents quand la plateforme ne les a pas rendus : la facture est gardée, les fichiers repris plus tard. */
+  original?: IncomingFile;
+  readable?: IncomingFile;
 }
 
 /** Codes qui comptent pour l'état : statuts lus + nos envois confirmés (pas encore relus). */
@@ -310,18 +323,46 @@ export async function ingestReceived(db: Db, orgId: string, items: IncomingItem[
         .returning({ id: receivedInvoices.id });
       if (!row) continue;
       inserted++;
-      const originalHash = sha256(it.original.bytes);
-      const readableHash = sha256(it.readable.bytes);
-      await tx.insert(receivedInvoiceFiles).values([
-        { organizationId: ORG, invoiceId: row.id, kind: "ORIGINAL", content: Buffer.from(it.original.bytes), mediaType: it.original.mediaType, sha256: originalHash },
-        // PDF lisible identique au fichier d'origine : pas recopié, l'origine sert de lisible.
-        { organizationId: ORG, invoiceId: row.id, kind: "LISIBLE", content: readableHash === originalHash ? null : Buffer.from(it.readable.bytes), mediaType: it.readable.mediaType, sha256: readableHash },
-      ]);
+      if (it.original) await insertFiles(tx, row.id, it.original, it.readable ?? it.original);
       if (f.vat.length) await tx.insert(receivedInvoiceVat).values(f.vat.map((v) => ({ organizationId: ORG, invoiceId: row.id, rateBp: v.rateBp, baseCents: v.baseCents, vatCents: v.vatCents })));
     }
     await tx.update(einvoiceConnections).set({ invoiceCursor: sql`greatest(coalesce(${einvoiceConnections.invoiceCursor}, 0), ${cursor})` });
     return { inserted };
   });
+}
+
+async function insertFiles(tx: Tx, invoiceId: string, original: IncomingFile, readable: IncomingFile): Promise<void> {
+  const originalHash = sha256(original.bytes);
+  const readableHash = sha256(readable.bytes);
+  await tx
+    .insert(receivedInvoiceFiles)
+    .values([
+      { organizationId: ORG, invoiceId, kind: "ORIGINAL", content: Buffer.from(original.bytes), mediaType: original.mediaType, sha256: originalHash },
+      // PDF lisible identique au fichier d'origine : pas recopié, l'origine sert de lisible.
+      { organizationId: ORG, invoiceId, kind: "LISIBLE", content: readableHash === originalHash ? null : Buffer.from(readable.bytes), mediaType: readable.mediaType, sha256: readableHash },
+    ])
+    .onConflictDoNothing();
+}
+
+/** Factures gardées sans leur document (plateforme en panne ou refus) : reprises à chaque lecture, les plus anciennes d'abord. */
+export async function listMissingFiles(db: Db, orgId: string, since: Date, limit: number): Promise<{ id: string; platformInvoiceId: number }[]> {
+  return withOrgContext(db, systemCtx(orgId), (tx) =>
+    tx
+      .select({ id: receivedInvoices.id, platformInvoiceId: receivedInvoices.platformInvoiceId })
+      .from(receivedInvoices)
+      .where(
+        and(
+          sql`${receivedInvoices.receivedAt} >= ${since.toISOString()}::timestamptz`,
+          sql`not exists (select 1 from received_invoice_files f where f.invoice_id = ${receivedInvoices.id} and f.kind = 'ORIGINAL')`,
+        ),
+      )
+      .orderBy(receivedInvoices.platformInvoiceId)
+      .limit(limit),
+  );
+}
+
+export async function storeReceivedFiles(db: Db, orgId: string, invoiceId: string, original: IncomingFile, readable: IncomingFile): Promise<void> {
+  await withOrgContext(db, systemCtx(orgId), (tx) => insertFiles(tx, invoiceId, original, readable));
 }
 
 export interface IncomingEvent {
@@ -581,6 +622,19 @@ export async function pendingRequestOf(tx: Tx, invoiceId: string): Promise<strin
     .from(einvoiceStatusRequests)
     .where(and(eq(einvoiceStatusRequests.invoiceId, invoiceId), eq(einvoiceStatusRequests.state, "EN_ATTENTE")));
   return r?.id ?? null;
+}
+
+/**
+ * Avant l'unique essai d'envoi : la demande passe « à vérifier » (personne d'autre ne la touche plus : ni [Annuler],
+ * ni une tâche rejouée après un arrêt brutal). Faux si elle n'est plus en attente ou pas encore à l'heure.
+ */
+export async function claimStatusRequest(tx: Tx, requestId: string, now: Date): Promise<boolean> {
+  const r = await tx
+    .update(einvoiceStatusRequests)
+    .set({ state: "INCERTAINE", settledAt: now })
+    .where(and(eq(einvoiceStatusRequests.id, requestId), eq(einvoiceStatusRequests.state, "EN_ATTENTE"), sql`${einvoiceStatusRequests.executeAt} <= ${now.toISOString()}::timestamptz`))
+    .returning({ id: einvoiceStatusRequests.id });
+  return r.length === 1;
 }
 
 /** Résultat de l'unique essai d'envoi (tâche de fond). */
