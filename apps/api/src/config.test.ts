@@ -115,3 +115,31 @@ describe("configuration : lecture de document (ADR-024)", () => {
     await expect(checkDocumentsReady(loadConfig({ ...base, MISTRAL_MODE: "fake" }), models([]))).resolves.toBe(true);
   });
 });
+
+describe("factures électroniques (SUPERPDP_*)", () => {
+  const key = Buffer.alloc(32, 7).toString("base64");
+  const live = { SUPERPDP_CLIENT_ID: "id", SUPERPDP_CLIENT_SECRET: "s", SUPERPDP_REDIRECT_URI: "https://api.timbak.fr/einvoice/callback", SUPERPDP_TOKEN_KEY: key };
+  it("sans mode : désactivé ; fake : clé de développement, 20 activations par jour par défaut", () => {
+    expect(loadConfig(base).einvoice.mode).toBe("off");
+    const c = loadConfig({ ...base, SUPERPDP_MODE: "fake" });
+    expect(c.einvoice.mode).toBe("fake");
+    expect(c.einvoice.tokenKey.length).toBe(32);
+    expect(c.einvoice.dailyActivations).toBe(20);
+    expect(loadConfig({ ...base, SUPERPDP_MODE: "fake", SUPERPDP_DAILY_ACTIVATIONS: "5" }).einvoice.dailyActivations).toBe(5);
+  });
+  it("bac à sable ou production : les 4 réglages sont obligatoires, la clé fait 32 octets", () => {
+    expect(() => loadConfig({ ...base, SUPERPDP_MODE: "sandbox" })).toThrow();
+    expect(() => loadConfig({ ...base, SUPERPDP_MODE: "sandbox", ...live, SUPERPDP_TOKEN_KEY: Buffer.alloc(16).toString("base64") })).toThrow();
+    expect(() => loadConfig({ ...base, SUPERPDP_MODE: "sandbox", ...live, SUPERPDP_REDIRECT_URI: "http://api.timbak.fr/cb" })).toThrow();
+    const c = loadConfig({ ...base, SUPERPDP_MODE: "sandbox", ...live });
+    expect(c.einvoice).toMatchObject({ mode: "sandbox", clientId: "id", redirectUri: live.SUPERPDP_REDIRECT_URI });
+  });
+  it("production : le mode simulé et le bac à sable sont interdits", () => {
+    expect(() => loadConfig({ ...prod, BREVO_API_KEY: "k", SUPERPDP_MODE: "fake" })).toThrow();
+    expect(() => loadConfig({ ...prod, BREVO_API_KEY: "k", SUPERPDP_MODE: "sandbox", ...live })).toThrow();
+    expect(loadConfig({ ...prod, BREVO_API_KEY: "k", SUPERPDP_MODE: "production", ...live }).einvoice.mode).toBe("production");
+  });
+  it("mode inconnu refusé", () => {
+    expect(() => loadConfig({ ...base, SUPERPDP_MODE: "prod" })).toThrow();
+  });
+});
