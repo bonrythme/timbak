@@ -22,7 +22,7 @@ const final = (f: object) => ({ step: { kind: "final", final: f } });
 const OK = { insights: [{ title: "Vos ventes", observation: "Vous avez vendu 90,00 € ce mois-ci.", severity: "ok" }] };
 const INVENTED = { insights: [{ title: "Vos ventes", observation: "Vous avez vendu 4 900,00 € ce mois-ci.", severity: "ok" }] };
 
-async function setup(script: unknown[] = []) {
+async function setup(script: object[] = []) {
   const llm = createFakeLlm(script.map(final));
   const t = Object.assign(testServer(app.db, START, { llm }), { queue: null, platform: null }) as unknown as OutT;
   const a = await readyOrg(t, owner, { connect: false });

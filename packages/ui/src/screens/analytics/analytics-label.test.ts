@@ -56,7 +56,7 @@ describe("libellés de l'analyse d'activité", () => {
     expect(L.STALE).toBe("Vos chiffres ont changé depuis, relancez l'analyse.");
   });
   it("aucun mot interdit (seule exception : la mention « ni un bilan comptable, ni un conseil fiscal »)", () => {
-    const texts = Object.values(L).filter((v): v is string => typeof v === "string");
+    const texts = (Object.values(L) as unknown[]).filter((v): v is string => typeof v === "string");
     const extra = ["BUDGET", "INDISPONIBLE", "PAS_DE_CONSTAT", "EN_COURS", "VIDE"].map((s) => L.insightsMessage(s as never));
     const words = [...FORBIDDEN_WORDS, "bilan comptable", "marge contributive", "compte de résultat", "ratio", "EBE", "BFR", "SIG"];
     for (const t of [...texts, ...extra].map((x) => x.replace(L.DISCLAIMER, ""))) for (const w of words) expect({ t, w, hit: new RegExp(`(^|[^\\p{L}])${w}([^\\p{L}]|$)`, "iu").test(t) }).toMatchObject({ hit: false });
