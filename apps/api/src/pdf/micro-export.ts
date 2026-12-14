@@ -1,6 +1,6 @@
 import { PDFDocument, StandardFonts } from "@cantoo/pdf-lib";
 import { formatCents, formatIsoDate, type LedgerDtoOut, type PaymentMethod } from "@timbak/shared";
-import { A4, M, MUTED, Writer, footers, groupSiret, setMetadata, wrap, type Fonts } from "./pdf/layout.js";
+import { A4, M, MUTED, Writer, footers, groupSiret, setMetadata, wrap, type Fonts } from "./layout.js";
 
 /*
  * Exports du livre des recettes (T2.4, ADR-030) : tableur (CSV pour Excel ou LibreOffice, séparateur « ; ») et PDF

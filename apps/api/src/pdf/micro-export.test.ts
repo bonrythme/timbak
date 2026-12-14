@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LedgerDtoOut } from "@timbak/shared";
 import { ledgerCsv, ledgerPdf } from "./micro-export.js";
-import { pdfTexts } from "./pdf/pdf-text.test-helper.js";
+import { pdfTexts } from "./pdf-text.test-helper.js";
 
 const row = (over: Partial<LedgerDtoOut["rows"][number]>): LedgerDtoOut["rows"][number] => ({
   id: crypto.randomUUID(),
