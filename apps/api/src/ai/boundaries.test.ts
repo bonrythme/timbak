@@ -118,3 +118,18 @@ describe("envoi par la plateforme hors de portée de l'assistant", () => {
     expect(callers("depositLocked")).toEqual(["apps/api/src/einvoice/send-job.ts", "apps/api/src/einvoice/sync.ts"]);
   });
 });
+
+/** Déclarations par la plateforme (T2.4 étape 3c, ADR-034) : niveau 3, jamais un outil ni un brouillon de l'assistant. */
+describe("déclarations hors de portée de l'assistant", () => {
+  const REPORTS = /runReports|retryReport|einvoice\/reports|einvoice_reports|einvoiceReports|einvoice_report_items|einvoiceReportItems|pendingReportItems|enqueueReports|b2c_transactions|b2c_payments|postB2c|setVatRegime|vat-period/;
+  it("aucun fichier de l'assistant ne connaît les déclarations ni le rythme de TVA", () => {
+    const files = all.filter((x) => x.path.startsWith("apps/api/src/ai/") || x.path.startsWith("packages/shared/src/ai/"));
+    expect(files.length).toBeGreaterThan(3);
+    for (const f of files) expect({ file: f.path, bad: REPORTS.test(f.text) }).toEqual({ file: f.path, bad: false });
+  });
+  it("seule la tâche de nuit envoie, seule la route [Réessayer] remet un envoi refusé en attente", () => {
+    const callers = (fn: string) => all.filter((f) => f.path.startsWith("apps/api/") && new RegExp(`\\b${fn}\\(`).test(f.text)).map((f) => f.path).sort();
+    expect(callers("runReports")).toEqual(["apps/api/src/einvoice/bull-einvoice.ts", "apps/api/src/einvoice/report-job.ts"]);
+    expect(callers("retryReport")).toEqual(["apps/api/src/routes/einvoice.ts"]);
+  });
+});

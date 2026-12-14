@@ -7,6 +7,7 @@ import {
   recetteParts,
   reportScope,
   reportingFloor,
+  reportingPeriods,
   splitByNature,
   territoryOfPostalCode,
 } from "./reporting.js";
@@ -198,5 +199,32 @@ describe("heure de la nuit", () => {
     expect(isReportHour(new Date("2027-09-10T21:30:00Z"), "REUNION")).toBe(true);
     expect(isReportHour(new Date("2027-09-10T23:30:00Z"), "REUNION")).toBe(false);
     expect(isReportHour(new Date("2027-01-10T00:15:00Z"), "FR_METRO")).toBe(true);
+  });
+});
+
+describe("reportingPeriods : périodes affichées et fenêtres d'envoi", () => {
+  it("franchise : bimestres civils, fenêtre du 25 à la fin du mois suivant, du plus récent au plus ancien", () => {
+    expect(reportingPeriods("vat_exemption", "2027-09-01", "2027-12-14")).toEqual([
+      { start: "2027-11-01", end: "2027-12-31", sendWindow: { from: "2028-01-25", to: "2028-01-31" } },
+      { start: "2027-09-01", end: "2027-10-31", sendWindow: { from: "2027-11-25", to: "2027-11-30" } },
+    ]);
+    // Plancher au milieu d'un bimestre : la période commence au plancher. Février bissextile.
+    expect(reportingPeriods("vat_exemption", "2027-12-10", "2028-01-03")).toEqual([
+      { start: "2028-01-01", end: "2028-02-29", sendWindow: { from: "2028-03-25", to: "2028-03-31" } },
+      { start: "2027-12-10", end: "2027-12-31", sendWindow: { from: "2028-01-25", to: "2028-01-31" } },
+    ]);
+    expect(reportingPeriods("vat_exemption", "2028-01-01", "2028-01-01")[0]?.sendWindow).toEqual({ from: "2028-03-25", to: "2028-03-31" });
+  });
+
+  it("trimestriel et mensuel : mois, fenêtre jusqu'au 10 du mois suivant", () => {
+    expect(reportingPeriods("quarterly", "2027-09-01", "2027-10-05")).toEqual([
+      { start: "2027-10-01", end: "2027-10-31", sendWindow: { from: "2027-11-01", to: "2027-11-10" } },
+      { start: "2027-09-01", end: "2027-09-30", sendWindow: { from: "2027-10-01", to: "2027-10-10" } },
+    ]);
+    expect(reportingPeriods("monthly", "2027-12-01", "2027-12-31")).toEqual([{ start: "2027-12-01", end: "2027-12-31", sendWindow: { from: "2028-01-01", to: "2028-01-10" } }]);
+  });
+
+  it("aucune période avant le plancher", () => {
+    expect(reportingPeriods("monthly", "2027-09-01", "2027-08-31")).toEqual([]);
   });
 });

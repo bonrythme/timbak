@@ -192,3 +192,44 @@ export function isReportHour(now: Date, territory: Territory): boolean {
   const h = new Intl.DateTimeFormat("en-GB", { timeZone: TERRITORY_TIMEZONE[territory], hour: "2-digit", hourCycle: "h23" }).format(now);
   return Number(h) === 1;
 }
+
+export interface ReportingPeriod {
+  start: string;
+  end: string;
+  /** Dates entre lesquelles la plateforme transmet la période à l'administration. */
+  sendWindow: { from: string; to: string };
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const monthStart = (y: number, m: number) => `${y}-${pad(m)}-01`;
+/** Dernier jour du mois `m` (1-12) de l'année `y`. */
+const monthEnd = (y: number, m: number) => `${y}-${pad(m)}-${pad(new Date(Date.UTC(y, m, 0)).getUTCDate())}`;
+const nextMonth = (y: number, m: number): [number, number] => (m === 12 ? [y + 1, 1] : [y, m + 1]);
+
+/**
+ * Périodes affichées dans « Mes déclarations », de la plus récente à la plus ancienne, entre le plancher `from` et
+ * `to` (dates locales). Franchise : bimestres civils, transmis du 25 à la fin du mois suivant. Trimestriel et mensuel :
+ * mois, tout est transmis au plus tard le 10 du mois suivant (le mensuel envoie aussi par dizaine de jours : la
+ * plateforme s'en charge, l'écran montre le mois).
+ */
+export function reportingPeriods(regime: VatRegimeCode, from: string, to: string): ReportingPeriod[] {
+  if (from > to) return [];
+  const out: ReportingPeriod[] = [];
+  let y = Number(from.slice(0, 4));
+  let m = Number(from.slice(5, 7));
+  const span = regime === "vat_exemption" ? 2 : 1;
+  if (span === 2 && m % 2 === 0) m -= 1;
+  while (monthStart(y, m) <= to) {
+    let [ey, em] = [y, m];
+    if (span === 2) [ey, em] = nextMonth(y, m);
+    const [wy, wm] = nextMonth(ey, em);
+    const start = monthStart(y, m) < from ? from : monthStart(y, m);
+    out.push({
+      start,
+      end: monthEnd(ey, em),
+      sendWindow: span === 2 ? { from: `${wy}-${pad(wm)}-25`, to: monthEnd(wy, wm) } : { from: monthStart(wy, wm), to: `${wy}-${pad(wm)}-10` },
+    });
+    [y, m] = nextMonth(ey, em);
+  }
+  return out.reverse();
+}

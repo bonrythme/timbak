@@ -12,7 +12,9 @@ import {
   organizations,
   pendingRequestOf,
   requestStatus,
+  reportsOverview,
   requestSync,
+  retryReport,
   saveConnection,
   setConnectionState,
   startActivation,
@@ -32,6 +34,7 @@ import {
   receivedInvoiceDetailSchema,
   receivedInvoiceListSchema,
   refusalCode,
+  reportsOverviewSchema,
   statusRequestBodySchema,
   statusRequestResponseSchema,
   type EinvoiceStatusDto,
@@ -272,6 +275,24 @@ export function einvoiceRoutes(app: FastifyInstance, deps: EinvoiceRouteDeps): v
 export function receivedInvoiceRoutes(app: FastifyInstance, deps: EinvoiceRouteDeps): void {
   const run = <T>(auth: AuthContext, fn: (tx: Tx) => Promise<T>) => withOrgContext<T>(deps.db, ctxOf(auth), fn);
   const idParams = z.object({ id: z.string() });
+
+  // « Mes déclarations » (3c, ADR-034). Déclarations = niveau 3 : aucun outil ni brouillon de l'assistant.
+  app.get("/einvoice/reports", { config: ADMIN_ONLY }, async (request) => {
+    const o = await run(authOf(request), (tx) => reportsOverview(tx, deps.now()));
+    return reportsOverviewSchema.parse(o);
+  });
+
+  app.post("/einvoice/reports/:id/retry", { config: ADMIN_ONLY }, async (request, reply) => {
+    const p = z.object({ id: z.uuid() }).safeParse(request.params);
+    if (!p.success) return reply.code(404).send({ error: "INTROUVABLE" });
+    const auth = authOf(request);
+    const r = await run(auth, (tx) => retryReport(tx, p.data.id, auth.userId));
+    if (r === "INTROUVABLE") return reply.code(404).send({ error: r });
+    if (r === "PAS_REFUSE") return reply.code(409).send({ error: r });
+    // Repart tout de suite (même contenu) ; file absente ou injoignable : la nuit suivante s'en charge.
+    await deps.queue?.enqueueReports(auth.orgId).catch(() => undefined);
+    return reply.code(204).send();
+  });
 
   app.get("/received-invoices", { config: ADMIN_ONLY }, async (request) => {
     const invoices = await run(authOf(request), (tx) => listReceived(tx));

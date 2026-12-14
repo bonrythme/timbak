@@ -4,8 +4,11 @@ import {
   outgoingLabel,
   paymentShares,
   recetteParts,
+  REPORTING_START,
   reportingFloor,
+  reportingPeriods,
   reportScope,
+  vatRegimeFor,
   splitByNature,
   type InvoiceKind,
   type LineNature,
@@ -473,4 +476,88 @@ export async function oldestOpenPlatformReporting(tx: Tx): Promise<number | null
       and last_status not in ('ppf:ereporting-response-ok', 'ppf:ereporting-rejected', 'ppf:ereporting-ack-error')`,
   );
   return r[0]?.id ? Number(r[0].id) : null;
+}
+
+// ---------------------------------------------------------------- « Mes déclarations »
+
+export type ReportsState = "AVANT_DEPART" | "A_JOUR" | "BLOQUE" | "RYTHME_TVA" | "TERRITOIRE" | "NON_BRANCHE";
+export interface ReportsOverview {
+  state: ReportsState;
+  startsOn: string;
+  periods: {
+    start: string;
+    end: string;
+    salesCents: number;
+    paymentsCents: number;
+    status: "EN_COURS" | "TRANSMISE" | "REFUSEE_ADMINISTRATION";
+    sendWindow: { from: string; to: string } | null;
+    transmittedOn: string | null;
+  }[];
+  toReview: { invoiceId: string; number: string; reason: ReviewReason }[];
+  refusedReports: { id: string; failure: string }[];
+}
+
+const TRANSMITTED = new Set(["ppf:ereporting-ack", "ppf:ereporting-response-ok"]);
+const REJECTED = new Set(["ppf:ereporting-rejected", "ppf:ereporting-ack-error"]);
+/** Un envoi qui n'est pas parti au bout de ce délai bloque (bandeau et carte d'accueil). */
+const STUCK_MS = 2 * 24 * 60 * 60_000;
+const REVIEW_MAX = 100;
+
+/**
+ * « Mes déclarations » : état d'ensemble, périodes avec les montants calculés par Timbak (totaux par jour des envois)
+ * et l'état des transmissions lu chez la plateforme, factures à regarder, envois refusés à réessayer.
+ */
+export async function reportsOverview(tx: Tx, now: Date): Promise<ReportsOverview> {
+  const setup = await reportingSetup(tx);
+  const today = localDate(now, setup.territory);
+  const startsOn = reportingFloor(setup.firstActiveOn) ?? REPORTING_START;
+  const empty = (state: ReportsState): ReportsOverview => ({ state, startsOn, periods: [], toReview: [], refusedReports: [] });
+  if (setup.territory === "GUYANE" || setup.territory === "MAYOTTE") return empty("TERRITOIRE");
+  if (!setup.connected) return empty("NON_BRANCHE");
+  const regime = vatRegimeFor(setup);
+  if (!regime) return empty("RYTHME_TVA");
+  if (today < startsOn) return empty("AVANT_DEPART");
+
+  const reports = await tx
+    .select({ id: einvoiceReports.id, kind: einvoiceReports.kind, state: einvoiceReports.state, days: einvoiceReports.days, failure: einvoiceReports.failure })
+    .from(einvoiceReports)
+    .orderBy(einvoiceReports.createdAt);
+  const transmissions = await tx
+    .select({ kind: einvoicePlatformReportings.kind, start: einvoicePlatformReportings.startPeriod, end: einvoicePlatformReportings.endPeriod, status: einvoicePlatformReportings.lastStatus, at: einvoicePlatformReportings.statusAt })
+    .from(einvoicePlatformReportings);
+
+  const periods = reportingPeriods(regime, startsOn, today).map((p) => {
+    const inPeriod = (d: string) => d >= p.start && d <= p.end;
+    let sales = 0;
+    let payments = 0;
+    for (const r of reports) {
+      for (const d of r.days as { day: string; cents: number }[]) {
+        if (!inPeriod(d.day)) continue;
+        if (r.kind === "TRANSACTIONS") sales += d.cents;
+        else payments += d.cents;
+      }
+    }
+    const overlapping = transmissions.filter((t) => t.start <= p.end && t.end >= p.start);
+    const rejected = overlapping.some((t) => REJECTED.has(t.status));
+    const done = overlapping.filter((t) => TRANSMITTED.has(t.status));
+    const status = rejected ? ("REFUSEE_ADMINISTRATION" as const) : done.length > 0 && p.end < today ? ("TRANSMISE" as const) : ("EN_COURS" as const);
+    const last = done.reduce<Date | null>((m, t) => (m && m > t.at ? m : t.at), null);
+    return {
+      start: p.start,
+      end: p.end,
+      salesCents: sales,
+      paymentsCents: payments,
+      status,
+      sendWindow: status === "EN_COURS" ? p.sendWindow : null,
+      transmittedOn: status === "TRANSMISE" && last ? localDate(last, setup.territory) : null,
+    };
+  });
+
+  const refusedReports = reports.filter((r) => r.state === "REFUSE").map((r) => ({ id: r.id, failure: r.failure ?? "Refusé par la plateforme." }));
+  // Pas parti plus de 2 jours après le jour qu'il déclare (le jour part la nuit suivante) : bloqué.
+  const limit = new Date(Date.parse(`${today}T00:00:00Z`) - STUCK_MS).toISOString().slice(0, 10);
+  const stuck = reports.some((r) => (r.state === "EN_ATTENTE" || r.state === "INCERTAIN") && (r.days as { day: string }[]).some((d) => d.day < limit));
+  const blocked = refusedReports.length > 0 || stuck || transmissions.some((t) => REJECTED.has(t.status));
+  const toReview = (await pendingReportItems(tx, today)).toReview.slice(-REVIEW_MAX).map((r) => ({ invoiceId: r.invoiceId, number: r.number, reason: r.reason }));
+  return { state: blocked ? "BLOQUE" : "A_JOUR", startsOn, periods, toReview, refusedReports };
 }
