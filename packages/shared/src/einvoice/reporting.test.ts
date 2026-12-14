@@ -179,3 +179,24 @@ describe("totaux par jour", () => {
     ).toEqual([{ date: "2027-09-02", subtotals: [{ tax_percent: "10.00", amount: "312.20", currency_code: "EUR" }] }]);
   });
 });
+
+describe("régime de TVA envoyé", () => {
+  it("franchise, mensuel, trimestriel, manquant", async () => {
+    const { vatRegimeFor } = await import("./reporting.js");
+    expect(vatRegimeFor({ chargesVat: false, vatPeriod: null })).toBe("vat_exemption");
+    expect(vatRegimeFor({ chargesVat: true, vatPeriod: "MENSUELLE" })).toBe("monthly");
+    expect(vatRegimeFor({ chargesVat: true, vatPeriod: "TRIMESTRIELLE" })).toBe("quarterly");
+    expect(vatRegimeFor({ chargesVat: true, vatPeriod: null })).toBeNull();
+  });
+});
+
+describe("heure de la nuit", () => {
+  it("01:xx dans le fuseau du territoire", async () => {
+    const { isReportHour } = await import("./reporting.js");
+    expect(isReportHour(new Date("2027-09-10T23:30:00Z"), "FR_METRO")).toBe(true);
+    expect(isReportHour(new Date("2027-09-10T22:59:00Z"), "FR_METRO")).toBe(false);
+    expect(isReportHour(new Date("2027-09-10T21:30:00Z"), "REUNION")).toBe(true);
+    expect(isReportHour(new Date("2027-09-10T23:30:00Z"), "REUNION")).toBe(false);
+    expect(isReportHour(new Date("2027-01-10T00:15:00Z"), "FR_METRO")).toBe(true);
+  });
+});

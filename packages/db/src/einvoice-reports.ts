@@ -15,12 +15,12 @@ import {
   type Territory,
   type TransactionItem,
 } from "@timbak/shared";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { outgoingForInvoices } from "./einvoice-outgoing.js";
 import { getInvoiceSettings } from "./invoice-settings.js";
 import type { Tx } from "./org-context.js";
 import { orgTerritory } from "./quotes.js";
-import { auditLogs, einvoicePlatformReportings, einvoiceReportItems, einvoiceReports } from "./schema/index.js";
+import { auditLogs, einvoiceConnections, einvoicePlatformReportings, einvoiceReportItems, einvoiceReports, organizationTaxSettings } from "./schema/index.js";
 
 /*
  * Déclarations à l'administration par la plateforme (T2.4 étape 3c, ADR-034) : éléments pas encore déclarés, lus
@@ -414,4 +414,63 @@ export async function savePlatformReportings(tx: Tx, items: readonly PlatformRep
     }
   }
   return { newlyRejected };
+}
+
+// ---------------------------------------------------------------- Réglages de l'envoi
+
+export interface ReportingSetup {
+  connected: boolean;
+  territory: Territory;
+  chargesVat: boolean;
+  vatPeriod: "MENSUELLE" | "TRIMESTRIELLE" | null;
+  vatOnDebits: boolean;
+  pushedVatRegime: string | null;
+  pushedVatOnDebits: boolean | null;
+  reportsCursor: number | null;
+  firstActiveOn: string | null;
+}
+
+/** Ce que la tâche de nuit et l'écran ont besoin de savoir : branchement, rythme de TVA, dernière valeur envoyée. */
+export async function reportingSetup(tx: Tx): Promise<ReportingSetup> {
+  const territory = await orgTerritory(tx);
+  const [c] = await tx
+    .select({ state: einvoiceConnections.state, pushedVatRegime: einvoiceConnections.pushedVatRegime, pushedVatOnDebits: einvoiceConnections.pushedVatOnDebits, reportsCursor: einvoiceConnections.reportsCursor })
+    .from(einvoiceConnections)
+    .limit(1);
+  const [s] = await tx
+    .select({ chargesVat: organizationTaxSettings.chargesVat, vatPeriod: organizationTaxSettings.vatPeriod })
+    .from(organizationTaxSettings)
+    .orderBy(desc(organizationTaxSettings.confirmedAt))
+    .limit(1);
+  const settings = await getInvoiceSettings(tx);
+  return {
+    connected: c?.state === "ACTIF",
+    territory,
+    chargesVat: s?.chargesVat === "YES",
+    vatPeriod: (s?.vatPeriod as ReportingSetup["vatPeriod"]) ?? null,
+    vatOnDebits: settings.vatOnDebits,
+    pushedVatRegime: c?.pushedVatRegime ?? null,
+    pushedVatOnDebits: c?.pushedVatOnDebits ?? null,
+    reportsCursor: c?.reportsCursor ?? null,
+    firstActiveOn: await firstActiveOn(tx, territory),
+  };
+}
+
+/** Dernière valeur de régime de TVA envoyée à la plateforme. */
+export async function savePushedVatRegime(tx: Tx, vatRegime: string, vatOnDebits: boolean): Promise<void> {
+  await tx.update(einvoiceConnections).set({ pushedVatRegime: vatRegime, pushedVatOnDebits: vatOnDebits });
+}
+
+/** Dernière transmission lue chez la plateforme. */
+export async function setReportsCursor(tx: Tx, cursor: number): Promise<void> {
+  await tx.update(einvoiceConnections).set({ reportsCursor: cursor });
+}
+
+/** Plus ancienne transmission dont l'état peut encore changer (relue chaque nuit) ; null s'il n'y en a pas. */
+export async function oldestOpenPlatformReporting(tx: Tx): Promise<number | null> {
+  const r = await tx.execute<{ id: string | null }>(
+    sql`select min(platform_id)::text as id from einvoice_platform_reportings where organization_id = ${ORG}
+      and last_status not in ('ppf:ereporting-response-ok', 'ppf:ereporting-rejected', 'ppf:ereporting-ack-error')`,
+  );
+  return r[0]?.id ? Number(r[0].id) : null;
 }

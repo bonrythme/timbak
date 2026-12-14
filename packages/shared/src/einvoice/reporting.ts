@@ -1,5 +1,6 @@
 import type { InvoiceKind, LineNature } from "../invoices/constants.js";
 import type { Territory } from "../tax-rates/schemas.js";
+import { TERRITORY_TIMEZONE } from "../dates/local-date.js";
 import { bpToPercent, centsToDecimal } from "./outgoing.js";
 
 /*
@@ -174,4 +175,20 @@ export function dailyPayments(items: PaymentItem[]): B2cPaymentBody[] {
     out.push({ date, subtotals: subs.map(([bp, a]) => ({ tax_percent: bpToPercent(bp), amount: centsToDecimal(a), currency_code: "EUR" })) });
   }
   return out;
+}
+
+export type VatRegimeCode = "monthly" | "quarterly" | "vat_exemption";
+
+/** Régime de TVA à déclarer à la plateforme : franchise → exonération ; sinon le rythme choisi ; null s'il manque. */
+export function vatRegimeFor(s: { chargesVat: boolean; vatPeriod: "MENSUELLE" | "TRIMESTRIELLE" | null }): VatRegimeCode | null {
+  if (!s.chargesVat) return "vat_exemption";
+  if (s.vatPeriod === "MENSUELLE") return "monthly";
+  if (s.vatPeriod === "TRIMESTRIELLE") return "quarterly";
+  return null;
+}
+
+/** Heure des déclarations de la nuit : entre 01:00 et 01:59, heure du territoire de l'entreprise (ADR-028). */
+export function isReportHour(now: Date, territory: Territory): boolean {
+  const h = new Intl.DateTimeFormat("en-GB", { timeZone: TERRITORY_TIMEZONE[territory], hour: "2-digit", hourCycle: "h23" }).format(now);
+  return Number(h) === 1;
 }
