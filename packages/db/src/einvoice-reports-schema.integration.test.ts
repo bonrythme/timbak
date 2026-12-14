@@ -23,8 +23,14 @@ let platformSeq = 5_000 + Math.floor(Math.random() * 1_000_000);
 
 const report = (o: SeededOrg, role: Role = "ADMIN") =>
   one(o, sql`insert into einvoice_reports (organization_id, kind, state, payload, days) values (${o.orgId}, 'TRANSACTIONS', 'EN_ATTENTE', ${PAYLOAD}, ${DAYS}) returning id`, role);
-const item = (o: SeededOrg, reportId: string, sourceId: string, role: Role = "ADMIN") =>
-  one(o, sql`insert into einvoice_report_items (organization_id, report_id, source, source_id, day) values (${o.orgId}, ${reportId}, 'FACTURE', ${sourceId}, '2027-09-01') returning id`, role);
+const item = (o: SeededOrg, reportId: string, sourceId: string, role: Role = "ADMIN", kind = "TRANSACTIONS", source = "FACTURE") =>
+  one(
+    o,
+    sql`insert into einvoice_report_items (organization_id, report_id, kind, source, source_id, day) values (${o.orgId}, ${reportId}, ${kind}::einvoice_report_kind, ${source}::einvoice_report_source, ${sourceId}, '2027-09-01') returning id`,
+    role,
+  );
+const payReport = (o: SeededOrg) =>
+  one(o, sql`insert into einvoice_reports (organization_id, kind, state, payload, days) values (${o.orgId}, 'PAIEMENTS', 'EN_ATTENTE', ${PAYLOAD}, ${DAYS}) returning id`);
 const platform = (o: SeededOrg, id = platformSeq++) =>
   one(o, sql`insert into einvoice_platform_reportings (organization_id, platform_id, kind, start_period, end_period, last_status, status_at)
     values (${o.orgId}, ${id}, 'TRANSACTIONS', '2027-09-01', '2027-09-10', 'ppf:ereporting', now()) returning id`, "SYSTEM");
@@ -62,6 +68,14 @@ describe("déclarations (migration 0020)", () => {
     const src = uuid();
     const it1 = await item(A, r, src);
     await expect(item(A, await report(A), src)).rejects.toMatchObject(failMsg(/einvoice_report_items_source_uq/));
+    // Une recette sans facture part une fois comme vente et une fois comme encaissement, jamais deux fois dans la même sorte.
+    const rec = uuid();
+    await item(A, r, rec, "ADMIN", "TRANSACTIONS", "RECETTE");
+    const p = await payReport(A);
+    await item(A, p, rec, "ADMIN", "PAIEMENTS", "RECETTE");
+    await expect(item(A, await payReport(A), rec, "ADMIN", "PAIEMENTS", "RECETTE")).rejects.toMatchObject(failMsg(/einvoice_report_items_source_uq/));
+    // La sorte de l'élément est celle de son envoi.
+    await expect(item(A, r, uuid(), "ADMIN", "PAIEMENTS", "PAIEMENT")).rejects.toMatchObject(failMsg(/einvoice_report_items_report_same_org_fk/));
     await expect(owner.db.execute(sql`update einvoice_report_items set day = '2027-09-02' where id = ${it1}`)).rejects.toMatchObject(failMsg(/ajout seulement/));
     await expect(owner.db.execute(sql`delete from einvoice_report_items where id = ${it1}`)).rejects.toMatchObject(failMsg(/ajout seulement/));
   });

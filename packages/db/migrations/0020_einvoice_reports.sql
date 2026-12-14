@@ -21,6 +21,7 @@ CREATE TABLE "einvoice_report_items" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"organization_id" uuid NOT NULL,
 	"report_id" uuid NOT NULL,
+	"kind" "einvoice_report_kind" NOT NULL,
 	"source" "einvoice_report_source" NOT NULL,
 	"source_id" uuid NOT NULL,
 	"day" date NOT NULL,
@@ -47,6 +48,7 @@ CREATE TABLE "einvoice_reports" (
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX "einvoice_reports_org_id_uq" ON "einvoice_reports" USING btree ("organization_id","id");--> statement-breakpoint
+CREATE UNIQUE INDEX "einvoice_reports_org_id_kind_uq" ON "einvoice_reports" USING btree ("organization_id","id","kind");--> statement-breakpoint
 ALTER TABLE "organization_tax_settings" ADD COLUMN "vat_period" "declaration_period";--> statement-breakpoint
 ALTER TABLE "clients" ADD COLUMN "country" text DEFAULT 'FR' NOT NULL;--> statement-breakpoint
 ALTER TABLE "receipt_entries" ADD COLUMN "vat_bp" integer;--> statement-breakpoint
@@ -55,15 +57,16 @@ ALTER TABLE "einvoice_connections" ADD COLUMN "pushed_vat_on_debits" boolean;-->
 ALTER TABLE "einvoice_connections" ADD COLUMN "reports_cursor" bigint;--> statement-breakpoint
 ALTER TABLE "einvoice_platform_reportings" ADD CONSTRAINT "einvoice_platform_reportings_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "einvoice_report_items" ADD CONSTRAINT "einvoice_report_items_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "einvoice_report_items" ADD CONSTRAINT "einvoice_report_items_report_same_org_fk" FOREIGN KEY ("organization_id","report_id") REFERENCES "public"."einvoice_reports"("organization_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "einvoice_report_items" ADD CONSTRAINT "einvoice_report_items_report_same_org_fk" FOREIGN KEY ("organization_id","report_id","kind") REFERENCES "public"."einvoice_reports"("organization_id","id","kind") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "einvoice_reports" ADD CONSTRAINT "einvoice_reports_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "einvoice_platform_reportings_platform_uq" ON "einvoice_platform_reportings" USING btree ("organization_id","platform_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "einvoice_report_items_source_uq" ON "einvoice_report_items" USING btree ("organization_id","source","source_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "einvoice_report_items_source_uq" ON "einvoice_report_items" USING btree ("organization_id","kind","source","source_id");--> statement-breakpoint
 CREATE INDEX "einvoice_report_items_report_idx" ON "einvoice_report_items" USING btree ("organization_id","report_id");--> statement-breakpoint
 CREATE INDEX "einvoice_reports_state_idx" ON "einvoice_reports" USING btree ("organization_id","state");--> statement-breakpoint
 ALTER TABLE "organization_tax_settings" ADD CONSTRAINT "tax_settings_vat_period" CHECK ("organization_tax_settings"."vat_period" IS NULL OR "organization_tax_settings"."charges_vat" = 'YES');--> statement-breakpoint
 ALTER TABLE "clients" ADD CONSTRAINT "clients_country" CHECK ("clients"."country" ~ '^[A-Z]{2}$');--> statement-breakpoint
-ALTER TABLE "receipt_entries" ADD CONSTRAINT "receipt_entries_vat" CHECK ("receipt_entries"."vat_bp" IS NULL OR "receipt_entries"."vat_bp" BETWEEN 0 AND 10000);--> statement-breakpoint
+ALTER TABLE "receipt_entries" ADD CONSTRAINT "receipt_entries_vat" CHECK ("receipt_entries"."vat_bp" IS NULL OR "receipt_entries"."vat_bp" BETWEEN 0 AND 10000);
+--> statement-breakpoint
 -- T2.4 étape 3c (ADR-034). Mêmes règles qu'en 3a/3b : bonne entreprise ET (dirigeant OU tâche de fond).
 GRANT SELECT, INSERT ON einvoice_reports, einvoice_report_items, einvoice_platform_reportings TO timbak_app;--> statement-breakpoint
 GRANT UPDATE (state, attempts, platform_ids, failure, claimed_at, settled_at) ON einvoice_reports TO timbak_app;--> statement-breakpoint

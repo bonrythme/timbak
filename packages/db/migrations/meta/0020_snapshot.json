@@ -1,5 +1,5 @@
 {
-  "id": "ea65e80d-292f-4bf9-8ed0-017da140c633",
+  "id": "87f68ad3-bac1-45c9-80c7-4a7a9560c87e",
   "prevId": "180980e7-498c-492d-806a-2aa5de71be71",
   "version": "7",
   "dialect": "postgresql",
@@ -7542,6 +7542,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "kind": {
+          "name": "kind",
+          "type": "einvoice_report_kind",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
         "source": {
           "name": "source",
           "type": "einvoice_report_source",
@@ -7575,6 +7582,12 @@
           "columns": [
             {
               "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -7639,11 +7652,13 @@
           "tableTo": "einvoice_reports",
           "columnsFrom": [
             "organization_id",
-            "report_id"
+            "report_id",
+            "kind"
           ],
           "columnsTo": [
             "organization_id",
-            "id"
+            "id",
+            "kind"
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
@@ -7749,6 +7764,33 @@
             },
             {
               "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "einvoice_reports_org_id_kind_uq": {
+          "name": "einvoice_reports_org_id_kind_uq",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

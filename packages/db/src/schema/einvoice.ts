@@ -410,6 +410,7 @@ export const einvoiceReports = pgTable(
   },
   (t) => [
     uniqueIndex("einvoice_reports_org_id_uq").on(t.organizationId, t.id),
+    uniqueIndex("einvoice_reports_org_id_kind_uq").on(t.organizationId, t.id, t.kind),
     check("einvoice_reports_payload", sql`jsonb_typeof(${t.payload}) = 'array' AND jsonb_array_length(${t.payload}) BETWEEN 1 AND 1000 AND jsonb_typeof(${t.days}) = 'array'`),
     check("einvoice_reports_ids", sql`(${t.state}::text = 'ENVOYE') = (${t.platformIds} IS NOT NULL) AND (${t.platformIds} IS NULL OR jsonb_typeof(${t.platformIds}) = 'array')`),
     check("einvoice_reports_failure", sql`(${t.failure} IS NULL OR ${t.state}::text = 'REFUSE') AND (${noCtrl(t.failure, 300)})`),
@@ -427,14 +428,16 @@ export const einvoiceReportItems = pgTable(
       .notNull()
       .references(() => organizations.id),
     reportId: uuid("report_id").notNull(),
+    /** Sorte de l'envoi : une recette sans facture part une fois dans chaque sorte (vente et encaissement). */
+    kind: einvoiceReportKind("kind").notNull(),
     source: einvoiceReportSource("source").notNull(),
     sourceId: uuid("source_id").notNull(),
     day: date("day", { mode: "string" }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("einvoice_report_items_source_uq").on(t.organizationId, t.source, t.sourceId),
-    foreignKey({ name: "einvoice_report_items_report_same_org_fk", columns: [t.organizationId, t.reportId], foreignColumns: [einvoiceReports.organizationId, einvoiceReports.id] }),
+    uniqueIndex("einvoice_report_items_source_uq").on(t.organizationId, t.kind, t.source, t.sourceId),
+    foreignKey({ name: "einvoice_report_items_report_same_org_fk", columns: [t.organizationId, t.reportId, t.kind], foreignColumns: [einvoiceReports.organizationId, einvoiceReports.id, einvoiceReports.kind] }),
     index("einvoice_report_items_report_idx").on(t.organizationId, t.reportId),
   ],
 );
