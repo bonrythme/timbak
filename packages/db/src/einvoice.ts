@@ -558,6 +558,31 @@ async function settle(tx: Tx, requestId: string, outcome: StatusOutcome, now: Da
   await recomputeState(tx, r.invoiceId, now);
 }
 
+/**
+ * Filet (à chaque lecture) : une demande encore « en attente » bien après son heure a perdu son réveil, ou la tâche
+ * s'est arrêtée pendant l'envoi. Elle devient « à vérifier » : jamais renvoyée seule, tranchée par les statuts lus.
+ */
+export async function markStaleRequestsUncertain(db: Db, orgId: string, before: Date, now: Date): Promise<number> {
+  return withOrgContext(db, systemCtx(orgId), async (tx) => {
+    const r = await tx
+      .update(einvoiceStatusRequests)
+      .set({ state: "INCERTAINE", settledAt: now })
+      .where(and(eq(einvoiceStatusRequests.state, "EN_ATTENTE"), sql`${einvoiceStatusRequests.executeAt} < ${before.toISOString()}::timestamptz`))
+      .returning({ id: einvoiceStatusRequests.id });
+    return r.length;
+  });
+}
+
+/** Demande encore en attente d'une facture (pour [Annuler]). */
+export async function pendingRequestOf(tx: Tx, invoiceId: string): Promise<string | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) return null;
+  const [r] = await tx
+    .select({ id: einvoiceStatusRequests.id })
+    .from(einvoiceStatusRequests)
+    .where(and(eq(einvoiceStatusRequests.invoiceId, invoiceId), eq(einvoiceStatusRequests.state, "EN_ATTENTE")));
+  return r?.id ?? null;
+}
+
 /** Résultat de l'unique essai d'envoi (tâche de fond). */
 export async function settleStatusRequest(tx: Tx, requestId: string, outcome: StatusOutcome, now: Date): Promise<void> {
   await settle(tx, requestId, outcome, now);

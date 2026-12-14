@@ -27,7 +27,7 @@ import { onboardingRoutes } from "./routes/onboarding.js";
 import { signatureRoutes } from "./routes/signature.js";
 import { taxRateRoutes } from "./routes/tax-rates.js";
 import { teamRoutes } from "./routes/team.js";
-import { einvoiceRoutes, redactUrl } from "./routes/einvoice.js";
+import { einvoiceRoutes, receivedInvoiceRoutes, redactUrl } from "./routes/einvoice.js";
 import type { EInvoicePlatform } from "./providers/einvoice.js";
 import type { EinvoiceQueue } from "./einvoice/bull-einvoice.js";
 
@@ -97,14 +97,16 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   invoiceRoutes(app, { db: deps.db, now, buildPdf: buildInvoicePdf });
   microRoutes(app, { db: deps.db, now });
   bankRoutes(app, { db: deps.db, now, reader: deps.documentReader ?? null });
-  einvoiceRoutes(app, {
+  const einvoiceDeps = {
     db: deps.db,
     now,
     platform: deps.einvoice?.platform ?? null,
     tokenKey: deps.einvoice?.tokenKey ?? Buffer.alloc(32, 0x5a),
     dailyActivations: deps.einvoice?.dailyActivations ?? 20,
     queue: deps.einvoice?.queue ?? null,
-  });
+  };
+  einvoiceRoutes(app, einvoiceDeps);
+  receivedInvoiceRoutes(app, einvoiceDeps);
   quoteDictationRoutes(app, { db: deps.db, now, llm: deps.llm ?? null, transcriber: deps.transcriber ?? null });
 
   return app;

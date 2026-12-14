@@ -1,15 +1,22 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
+  cancelStatusRequest,
   consumeActivationLink,
   countToReview,
   disconnectConnection,
   getConnection,
+  getReceived,
+  getReceivedFile,
   getSealedToken,
+  listReceived,
   organizations,
+  pendingRequestOf,
+  requestStatus,
   requestSync,
   saveConnection,
   setConnectionState,
   startActivation,
+  unblockStatusRequest,
   users,
   withOrgContext,
   type ConnectionState,
@@ -18,7 +25,17 @@ import {
   type Role,
   type Tx,
 } from "@timbak/db";
-import { activationResponseSchema, activationSiren, einvoiceStatusSchema, type EinvoiceStatusDto } from "@timbak/shared";
+import {
+  activationResponseSchema,
+  activationSiren,
+  einvoiceStatusSchema,
+  receivedInvoiceDetailSchema,
+  receivedInvoiceListSchema,
+  refusalCode,
+  statusRequestBodySchema,
+  statusRequestResponseSchema,
+  type EinvoiceStatusDto,
+} from "@timbak/shared";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
@@ -238,6 +255,82 @@ export function einvoiceRoutes(app: FastifyInstance, deps: EinvoiceRouteDeps): v
     const tokens = sealed ? openTokens(sealed, deps.tokenKey, auth.orgId) : null;
     if (tokens && deps.platform) await deps.platform.revoke(tokens);
     return reply.code(204).send();
+  });
+}
+
+/**
+ * Factures reçues (T2.4 étape 3a, ADR-032) : liste, détail, fichier lisible, et statuts envoyés 5 secondes après le
+ * clic ([Annuler]). Dirigeant seulement ; une facture d'une autre entreprise n'existe pas (404). Aucun outil de
+ * l'assistant n'y touche (niveau 3).
+ */
+export function receivedInvoiceRoutes(app: FastifyInstance, deps: EinvoiceRouteDeps): void {
+  const run = <T>(auth: AuthContext, fn: (tx: Tx) => Promise<T>) => withOrgContext<T>(deps.db, ctxOf(auth), fn);
+  const idParams = z.object({ id: z.string() });
+
+  app.get("/received-invoices", { config: ADMIN_ONLY }, async (request) => {
+    const invoices = await run(authOf(request), (tx) => listReceived(tx));
+    return receivedInvoiceListSchema.parse({ invoices });
+  });
+
+  app.get("/received-invoices/:id", { config: ADMIN_ONLY }, async (request, reply) => {
+    const { id } = idParams.parse(request.params);
+    const d = await run(authOf(request), (tx) => getReceived(tx, id));
+    if (!d) return reply.code(404).send({ error: "INTROUVABLE" });
+    return receivedInvoiceDetailSchema.parse(d);
+  });
+
+  app.get("/received-invoices/:id/pdf", { config: ADMIN_ONLY }, async (request, reply) => {
+    const { id } = idParams.parse(request.params);
+    const f = await run(authOf(request), (tx) => getReceivedFile(tx, id, "LISIBLE"));
+    if (!f) return reply.code(404).send({ error: "INTROUVABLE" });
+    return reply
+      .header("content-type", f.mediaType)
+      .header("content-disposition", `inline; filename="facture.${f.mediaType === "application/pdf" ? "pdf" : "xml"}"`)
+      .header("cache-control", "no-store")
+      .header("x-content-type-options", "nosniff")
+      .send(Buffer.from(f.bytes));
+  });
+
+  app.post("/received-invoices/:id/status", { config: ADMIN_ONLY }, async (request, reply) => {
+    const { id } = idParams.parse(request.params);
+    const body = statusRequestBodySchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "DEMANDE_INVALIDE" });
+    if (!deps.queue) return reply.code(503).send({ error: "FILE_INDISPONIBLE" });
+    const auth = authOf(request);
+    const b = body.data;
+    const input =
+      b.kind === "REFUSEE" ? { kind: b.kind, reasonCode: refusalCode(b.reason), note: b.note ?? null } : b.kind === "PAYEE" ? { kind: b.kind, paidOn: b.paidOn } : { kind: b.kind };
+    const now = deps.now();
+    const r = await run(auth, (tx) => requestStatus(tx, id, input, now));
+    if (!r.ok) return reply.code(r.reason === "INTROUVABLE" ? 404 : 409).send({ error: r.reason });
+    try {
+      await deps.queue.scheduleStatus(auth.orgId, r.requestId, r.executeAt.getTime() - now.getTime());
+    } catch {
+      // Sans réveil, rien ne partirait : la demande est retirée tout de suite.
+      await run(auth, (tx) => cancelStatusRequest(tx, r.requestId, now));
+      return reply.code(503).send({ error: "FILE_INDISPONIBLE" });
+    }
+    return reply.code(202).send(statusRequestResponseSchema.parse({ requestId: r.requestId, executeAt: r.executeAt.toISOString() }));
+  });
+
+  app.post("/received-invoices/:id/status/cancel", { config: ADMIN_ONLY }, async (request, reply) => {
+    const { id } = idParams.parse(request.params);
+    const auth = authOf(request);
+    const r = await run(auth, async (tx) => {
+      const reqId = await pendingRequestOf(tx, id);
+      return reqId ? { reqId, result: await cancelStatusRequest(tx, reqId, deps.now()) } : null;
+    });
+    if (!r) return reply.code(409).send({ error: "TROP_TARD" });
+    if (r.result !== "OK") return reply.code(409).send({ error: r.result });
+    await deps.queue?.unscheduleStatus(r.reqId).catch(() => {});
+    return reply.code(204).send();
+  });
+
+  app.post("/received-invoices/:id/status/unblock", { config: ADMIN_ONLY }, async (request, reply) => {
+    const { id } = idParams.parse(request.params);
+    const r = await run(authOf(request), (tx) => unblockStatusRequest(tx, id, deps.now()));
+    if (r === "OK") return reply.code(204).send();
+    return reply.code(r === "INTROUVABLE" ? 404 : 409).send({ error: r });
   });
 }
 

@@ -1,4 +1,4 @@
-import { getConnection, ingestEvents, ingestReceived, markSynced, setConnectionState, withOrgContext, type ConnectionState, type IncomingItem } from "@timbak/db";
+import { getConnection, ingestEvents, ingestReceived, markStaleRequestsUncertain, markSynced, setConnectionState, withOrgContext, type ConnectionState, type IncomingItem } from "@timbak/db";
 import { readReceivedInvoice } from "@timbak/shared";
 import type { EInvoicePlatform, PlatformError, PlatformTokens } from "../providers/einvoice.js";
 import { todayInParis } from "../routes/tax-data.js";
@@ -13,6 +13,7 @@ import { freshTokens, markUnauthorized, withOrgSyncLock, type EinvoiceDeps } fro
 
 const PAGE = 100;
 const MAX_PAGES = 10;
+const STALE_MS = 2 * 60_000;
 const LIVE: ConnectionState[] = ["EN_VERIFICATION", "NON_INSCRIT", "ACTIF"];
 
 export type SyncResult = { invoices: number; events: number } | { error: PlatformError["error"] | "OCCUPE" | "AUCUNE" };
@@ -82,7 +83,10 @@ async function syncLocked(deps: EinvoiceDeps & { log?: (event: string, fields?: 
     if (!list.hasAfter) break;
   }
 
-  // Statuts.
+  // Statuts. Filet d'abord : un envoi resté « en attente » 2 minutes après son heure a perdu son réveil (ou la tâche
+  // s'est arrêtée en plein envoi) : il devient « à vérifier », et les statuts lus juste après le tranchent.
+  const now = deps.now();
+  await markStaleRequestsUncertain(deps.db, orgId, new Date(now.getTime() - STALE_MS), now);
   let events = 0;
   let evCursor = conn.eventCursor;
   let complete = false;

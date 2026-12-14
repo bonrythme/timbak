@@ -1,7 +1,8 @@
 import { listOrgsToSync, type Db } from "@timbak/db";
-import { Queue, Worker, type Job } from "bullmq";
+import { DelayedError, Queue, Worker, type Job } from "bullmq";
 import { JOB_OPTIONS, redisConnection, SCHEDULE_TIMEOUT_MS } from "../actions/bull-scheduler.js";
 import type { EInvoicePlatform } from "../providers/einvoice.js";
+import { runStatusRequest } from "./status-job.js";
 import { syncOrg } from "./sync.js";
 
 /*
@@ -97,8 +98,6 @@ export interface EinvoiceWorkerDeps {
   platform: EInvoicePlatform;
   tokenKey: Buffer;
   redisUrl: string;
-  /** Envoi d'un statut (tâche 8) ; absent = ignoré. */
-  runStatus?: (orgId: string, requestId: string) => Promise<string>;
   now?: () => Date;
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
@@ -113,7 +112,7 @@ export async function startEinvoiceWorker(deps: EinvoiceWorkerDeps): Promise<{ c
   connection.on("error", () => log("redis_error"));
   const worker = new Worker<EinvoiceJob>(
     EINVOICE_QUEUE,
-    async (job: Job<EinvoiceJob>) => {
+    async (job: Job<EinvoiceJob>, token?: string) => {
       const data = job.data;
       if (data.kind === "toutes") {
         const orgs = await listOrgsToSync(deps.db);
@@ -126,7 +125,13 @@ export async function startEinvoiceWorker(deps: EinvoiceWorkerDeps): Promise<{ c
         log("lecture", "error" in r ? { orgId: data.orgId, error: r.error } : { orgId: data.orgId, invoices: r.invoices, events: r.events });
         return;
       }
-      if (deps.runStatus) log("statut", { requestId: data.requestId, result: await deps.runStatus(data.orgId, data.requestId) });
+      const r = await runStatusRequest({ db: deps.db, platform: deps.platform, tokenKey: deps.tokenKey, now }, data.orgId, data.requestId);
+      if (typeof r === "object") {
+        // Trop tôt, ou lecture en cours pour cette entreprise : repoussé (doc BullMQ « moveToDelayed » + DelayedError).
+        await job.moveToDelayed(r.retryAt.getTime(), token);
+        throw new DelayedError();
+      }
+      log("statut", { requestId: data.requestId, result: r });
     },
     { connection, concurrency: 5 },
   );
