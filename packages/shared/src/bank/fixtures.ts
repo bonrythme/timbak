@@ -1,0 +1,64 @@
+/*
+ * Exemples de relevés construits d'après les formats publiés par les banques (aucune donnée réelle) : sert aux tests.
+ * Encodages, séparateurs, colonnes et ordre des lignes reproduisent les pièges rencontrés en pratique.
+ */
+
+/** Néobanque : UTF-8, virgule, montant signé, pas de solde, ordre du plus récent au plus ancien. */
+export const CSV_NEOBANQUE = [
+  "Date de l'opération,Contrepartie,Libellé,Montant,Devise",
+  '2026-11-14,URSSAF,PRLV URSSAF COTISATIONS,-612.00,EUR',
+  '2026-11-12,M HOAREAU,"VIR M HOAREAU FACTURE F-2026-0042",450.00,EUR',
+  '2026-11-12,M HOAREAU,"VIR M HOAREAU FACTURE F-2026-0042",450.00,EUR',
+  '2026-11-03,SARL BOIS DOUX,VIR SARL BOIS DOUX,1200.00,EUR',
+].join("\r\n");
+
+/** Banque en ligne : Windows-1252, point-virgule, virgule décimale, solde du compte sur chaque ligne. */
+export const CSV_BANQUE_EN_LIGNE = [
+  "dateOp;dateVal;label;category;categoryParent;supplierFound;amount;comment;accountNum;accountLabel;accountbalance",
+  '2026-11-14;2026-11-14;"PRLV SEPA URSSAF";Impôts;Impôts et taxes;urssaf;-612,00;;00012345678;Compte pro;4 231,18',
+  '2026-11-12;2026-11-12;"VIR M HOAREAU FACTURE F-2026-0042";Virements reçus;Revenus;;450,00;;00012345678;Compte pro;4 231,18',
+  '2026-11-03;2026-11-03;"VIR SARL BOIS DOUX éclairage";Virements reçus;Revenus;;1 200,00;;00012345678;Compte pro;4 231,18',
+].join("\n");
+
+/** Banque traditionnelle : lignes d'en-tête, dates JJ/MM/AAAA, deux colonnes débit / crédit, libellé sur 2 lignes. */
+export const CSV_BANQUE_TRADITIONNELLE = [
+  "Téléchargement du 15/11/2026;",
+  ";",
+  "Compte courant professionnel n° 12345678901;",
+  "Solde au 15/11/2026 4 231,18 €;",
+  ";",
+  "Date;Libellé;Débit euros;Crédit euros;",
+  '14/11/2026;"PRELEVEMENT URSSAF\nCOTISATIONS";612,00;;',
+  '12/11/2026;"VIREMENT EN VOTRE FAVEUR\nM HOAREAU F-2026-0042";;450,00;',
+  "03/11/2026;VIR SARL BOIS DOUX;;1 200,00;",
+].join("\r\n");
+
+/** OFX 1 (SGML, balises non fermées), montants à virgule comme certaines banques françaises. */
+export const OFX_SGML = [
+  "OFXHEADER:100",
+  "DATA:OFXSGML",
+  "VERSION:102",
+  "ENCODING:USASCII",
+  "CHARSET:1252",
+  "",
+  "<OFX>",
+  "<SIGNONMSGSRSV1><SONRS><STATUS><CODE>0<SEVERITY>INFO</STATUS><DTSERVER>20261115<LANGUAGE>FRA</SONRS></SIGNONMSGSRSV1>",
+  "<BANKMSGSRSV1><STMTTRNRS><TRNUID>1<STATUS><CODE>0<SEVERITY>INFO</STATUS>",
+  "<STMTRS><CURDEF>EUR<BANKACCTFROM><BANKID>30004<BRANCHID>00001<ACCTID>00012345678<ACCTTYPE>CHECKING</BANKACCTFROM>",
+  "<BANKTRANLIST><DTSTART>20261101<DTEND>20261115",
+  "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261114<TRNAMT>-612,00<FITID>A1B2C3<NAME>PRLV URSSAF<MEMO>COTISATIONS</STMTTRN>",
+  "<STMTTRN><TRNTYPE>CREDIT<DTPOSTED>20261112<TRNAMT>450,00<FITID>A1B2C4<NAME>VIR M HOAREAU<MEMO>FACTURE F-2026-0042</STMTTRN>",
+  "<STMTTRN><TRNTYPE>CREDIT<DTPOSTED>20261103<TRNAMT>1200,00<FITID>A1B2C5<NAME>VIR SARL BOIS DOUX &amp; FILS</STMTTRN>",
+  "</BANKTRANLIST><LEDGERBAL><BALAMT>4231,18<DTASOF>20261115</LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1>",
+  "</OFX>",
+].join("\r\n");
+
+/** OFX 2 (XML, balises fermées, point décimal, dates avec heure et fuseau). */
+export const OFX_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<?OFX OFXHEADER="200" VERSION="220" SECURITY="NONE" OLDFILEUID="NONE" NEWFILEUID="NONE"?>
+<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>EUR</CURDEF>
+<BANKACCTFROM><BANKID>16958</BANKID><ACCTID>FR7616958000019876543210123</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM>
+<BANKTRANLIST><DTSTART>20261101000000[+1:CET]</DTSTART><DTEND>20261115235959[+1:CET]</DTEND>
+<STMTTRN><TRNTYPE>CREDIT</TRNTYPE><DTPOSTED>20261112103000[+1:CET]</DTPOSTED><TRNAMT>450.00</TRNAMT><FITID>tx-0042</FITID><NAME>VIR M HOAREAU</NAME><MEMO>VIR M HOAREAU</MEMO></STMTTRN>
+<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20261114</DTPOSTED><TRNAMT>-612.00</TRNAMT><FITID>tx-0043</FITID><NAME>PRLV URSSAF</NAME></STMTTRN>
+</BANKTRANLIST><LEDGERBAL><BALAMT>4231.18</BALAMT><DTASOF>20261115120000</DTASOF></LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
