@@ -8,7 +8,7 @@ import { isValidSiret } from "../onboarding/siret.js";
 export const LINKS_PER_ORG_PER_DAY = 3;
 export const ACTIVATION_LINK_MINUTES = 10;
 
-export type ActivationRefusal = "SIRET_A_COMPLETER" | "EMAIL_A_CONFIRMER" | "DEJA_ACTIVE" | "DEJA_ACTIVE_AILLEURS" | "TROP_D_ESSAIS" | "PLAFOND_DU_JOUR";
+export type ActivationRefusal = "SIRET_A_COMPLETER" | "EMAIL_A_CONFIRMER" | "DEJA_ACTIVE" | "DEJA_ACTIVE_AILLEURS" | "ACTIVATION_EN_COURS" | "TROP_D_ESSAIS" | "PLAFOND_DU_JOUR";
 
 /**
  * SIREN à brancher. Identité lue dans l'annuaire officiel ou saisie à la main (panne de l'annuaire à l'inscription,
@@ -25,6 +25,8 @@ export interface ActivationInput {
   emailConfirmed: boolean;
   sirenTaken: boolean;
   hasLiveConnection: boolean;
+  /** Un lien de cette entreprise est encore valable : un seul parcours d'inscription à la fois (attendre 10 min au plus). */
+  ownLiveLink: boolean;
   linksToday: number;
   globalToday: number;
   globalCap: number;
@@ -35,6 +37,7 @@ export function activationDecision(i: ActivationInput): { ok: true } | { ok: fal
   if (!i.emailConfirmed) return { ok: false, reason: "EMAIL_A_CONFIRMER" };
   if (i.hasLiveConnection) return { ok: false, reason: "DEJA_ACTIVE" };
   if (i.sirenTaken) return { ok: false, reason: "DEJA_ACTIVE_AILLEURS" };
+  if (i.ownLiveLink) return { ok: false, reason: "ACTIVATION_EN_COURS" };
   if (i.linksToday >= LINKS_PER_ORG_PER_DAY) return { ok: false, reason: "TROP_D_ESSAIS" };
   if (i.globalToday >= i.globalCap) return { ok: false, reason: "PLAFOND_DU_JOUR" };
   return { ok: true };

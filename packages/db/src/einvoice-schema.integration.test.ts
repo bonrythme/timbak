@@ -19,7 +19,7 @@ const as = <T>(o: SeededOrg, fn: Parameters<typeof withOrgContext<T>>[2], role: 
 const one = async (o: SeededOrg, q: ReturnType<typeof sql>, role: Role = "ADMIN") => as(o, async (tx) => (await tx.execute<{ id: string }>(q))[0]!.id, role);
 const failMsg = (re: RegExp) => ({ cause: { message: expect.stringMatching(re) } });
 const TOKEN = sql`decode(repeat('ab', 40), 'hex')`;
-let sirenSeq = 100_000_000;
+let sirenSeq = 100_000_000 + Math.floor(Math.random() * 190_000) * 1000;
 const newSiren = () => String(++sirenSeq);
 const hash = () => crypto.randomUUID().replaceAll("-", "").padEnd(64, "0");
 

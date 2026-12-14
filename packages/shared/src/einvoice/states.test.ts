@@ -56,13 +56,14 @@ describe("activation", () => {
     expect(activationSiren({ origin: null, siret: null })).toEqual({ ok: false, reason: "SIRET_MANQUANT" });
   });
 
-  const ok = { sirenOk: true, emailConfirmed: true, sirenTaken: false, hasLiveConnection: false, linksToday: 0, globalToday: 0, globalCap: 20 };
+  const ok = { sirenOk: true, emailConfirmed: true, sirenTaken: false, hasLiveConnection: false, ownLiveLink: false, linksToday: 0, globalToday: 0, globalCap: 20 };
   it.each([
     [{}, { ok: true }],
     [{ sirenOk: false }, { ok: false, reason: "SIRET_A_COMPLETER" }],
     [{ emailConfirmed: false }, { ok: false, reason: "EMAIL_A_CONFIRMER" }],
     [{ hasLiveConnection: true }, { ok: false, reason: "DEJA_ACTIVE" }],
     [{ sirenTaken: true }, { ok: false, reason: "DEJA_ACTIVE_AILLEURS" }],
+    [{ ownLiveLink: true }, { ok: false, reason: "ACTIVATION_EN_COURS" }],
     [{ linksToday: 2 }, { ok: true }],
     [{ linksToday: 3 }, { ok: false, reason: "TROP_D_ESSAIS" }],
     [{ globalToday: 19 }, { ok: true }],
