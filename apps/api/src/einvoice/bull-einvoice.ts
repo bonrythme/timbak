@@ -2,6 +2,7 @@ import { listOrgsToSync, type Db } from "@timbak/db";
 import { DelayedError, Queue, Worker, type Job } from "bullmq";
 import { JOB_OPTIONS, redisConnection, SCHEDULE_TIMEOUT_MS } from "../actions/bull-scheduler.js";
 import type { EInvoicePlatform } from "../providers/einvoice.js";
+import { runOutgoing } from "./send-job.js";
 import { runStatusRequest } from "./status-job.js";
 import { syncOrg } from "./sync.js";
 
@@ -140,7 +141,12 @@ export async function startEinvoiceWorker(deps: EinvoiceWorkerDeps): Promise<{ c
         return;
       }
       if (data.kind === "depot") {
-        // Tâche 6 : dépôt (runOutgoing).
+        const d = await runOutgoing({ db: deps.db, platform: deps.platform, tokenKey: deps.tokenKey, now }, data.orgId, data.outgoingId);
+        if (typeof d === "object") {
+          await job.moveToDelayed(d.retryAt.getTime(), token);
+          throw new DelayedError();
+        }
+        log("depot", { outgoingId: data.outgoingId, result: d });
         return;
       }
       const r = await runStatusRequest({ db: deps.db, platform: deps.platform, tokenKey: deps.tokenKey, now }, data.orgId, data.requestId);
