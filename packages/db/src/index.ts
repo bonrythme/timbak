@@ -44,6 +44,7 @@ export {
   listClients,
   listQuotes,
   lockOrder,
+  lastQuoteEmail,
   putQuoteSettings,
   recordQuoteEmailed,
   QuoteStockError,
@@ -59,3 +60,4 @@ export {
   type SignError,
   type VatContext,
 } from "./quotes.js";
+export { getQuoteEmailDraft, prepareQuoteEmail, type QuoteEmailError } from "./quote-email.js";

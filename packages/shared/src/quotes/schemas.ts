@@ -2,6 +2,7 @@ import { z } from "zod";
 import { VAT_CATEGORIES } from "../catalog/schemas.js";
 import { STOCK_UNITS, isWholeForUnit } from "../stock/units.js";
 import { QUOTE_LIMITS } from "./limits.js";
+import { lastEmailSchema } from "./sending.js";
 import { QUOTE_DISPLAY_STATES, QUOTE_STATUSES } from "./status.js";
 
 /**
@@ -174,6 +175,8 @@ export const quoteDetailDtoSchema = z
     hasPdf: z.boolean(),
     replacedByQuoteId: z.uuid().nullable(),
     updatedAt: z.string(),
+    /** Dernier envoi réussi au client (T2.2 étape 2). */
+    lastEmail: lastEmailSchema.nullable(),
   })
   .strict();
 export type QuoteDetailDto = z.infer<typeof quoteDetailDtoSchema>;

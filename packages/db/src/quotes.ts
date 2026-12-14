@@ -38,6 +38,7 @@ import {
   leaderSignatures,
   organizationTaxSettings,
   organizations,
+  pendingActions,
   quoteCounters,
   quoteDocuments,
   quoteLines,
@@ -352,7 +353,19 @@ export async function getQuote(tx: Tx, id: string, today: string): Promise<Quote
     hasPdf: Boolean(doc),
     replacedByQuoteId: q.replacedByQuoteId,
     updatedAt: q.updatedAt.toISOString(),
+    lastEmail: q.status === "BROUILLON" ? null : await lastQuoteEmail(tx, id),
   };
+}
+
+/** Dernier envoi réussi du devis par email (T2.2 étape 2) : date de fin et destinataire figés dans l'action. */
+export async function lastQuoteEmail(tx: Tx, quoteId: string): Promise<{ to: string; at: string } | null> {
+  const [r] = await tx
+    .select({ to: sql<string>`${pendingActions.payload}->>'to'`, at: pendingActions.updatedAt })
+    .from(pendingActions)
+    .where(and(eq(pendingActions.kind, "QUOTE_EMAIL"), eq(pendingActions.status, "DONE"), sql`${pendingActions.payload}->>'quoteId' = ${quoteId}`))
+    .orderBy(desc(pendingActions.updatedAt))
+    .limit(1);
+  return r ? { to: r.to, at: r.at.toISOString() } : null;
 }
 
 /** 200 devis au plus, les plus récents d'abord. Le total d'un brouillon est calculé avec les taux du jour. */

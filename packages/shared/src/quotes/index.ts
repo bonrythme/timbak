@@ -9,3 +9,4 @@ export * from "./frozen.js";
 export * from "./format.js";
 export * from "./sending.js";
 export * from "./dictation-schemas.js";
+export * from "./email-template.js";
