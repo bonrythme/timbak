@@ -102,3 +102,36 @@ describe("lecture planifiée : nos factures", () => {
     expect((await outEvents(s.invoiceId)).map((e) => e.status_code)).toContain("fr:212");
   });
 });
+
+describe("ce que l'écran lit (fiche et liste des factures)", () => {
+  it("refus du client : étiquette, motif en mots simples et note dans la fiche et la liste ; le salarié n'y a pas accès", async () => {
+    const t = outgoingServer(app.db);
+    const s = await issued(t);
+    const detail = async () => (await req(t, "GET", `/invoices/${s.invoiceId}`, s.token)).json().einvoice;
+    const listed = async () => ((await req(t, "GET", "/invoices", s.token)).json().invoices as { id: string; einvoice: unknown }[]).find((i) => i.id === s.invoiceId)!.einvoice;
+    expect(await detail()).toEqual({ label: "EN_COURS", reason: null, note: null, canSend: false });
+    await runOutgoing(s.deps, s.orgId, s.outgoingId);
+    const pid = t.platform.deposits[0]!.id;
+    t.platform.addEvent(pid, "fr:202");
+    t.platform.addEvent(pid, "fr:210", undefined, { reasonCode: "TX_TVA_ERR", note: "10 % pas 20 %" });
+    await syncOrg(s.deps, s.orgId);
+    const refused = { label: "REFUSEE", reason: "Le client dit : le taux de TVA est faux.", note: "10 % pas 20 %", canSend: false };
+    expect(await detail()).toEqual(refused);
+    expect(await listed()).toEqual(refused);
+    const fieldCode = (await req(t, "POST", "/team/field-users", s.token, { displayName: "Léa" })).json().code as string;
+    const field = (await t.server.inject({ method: "POST", url: "/auth/pair", payload: { code: fieldCode } })).json().token as string;
+    const asField = [await req(t, "GET", `/invoices/${s.invoiceId}`, field), await req(t, "GET", "/invoices", field)];
+    for (const r of asField) {
+      expect(r.statusCode).toBe(403);
+      expect(r.body).not.toContain("einvoice");
+    }
+  });
+
+  it("facture par email (client hors annuaire) : aucun envoi affiché", async () => {
+    const t = outgoingServer(app.db);
+    const a = await readyOrg(t, owner, { clientSiren: null });
+    const d = await draftInvoice(t, a.token, a.clientId);
+    await req(t, "POST", `/invoices/${d.id}/issue`, a.token, seenOf(d));
+    expect((await req(t, "GET", `/invoices/${d.id}`, a.token)).json().einvoice).toBeNull();
+  });
+});

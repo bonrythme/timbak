@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FrozenInvoice } from "../invoices/frozen.js";
-import { bpToPercent, buildEnInvoice, centsToDecimal, einvoiceRoute, explainValidation, outgoingLabel, paymentReportDue } from "./outgoing.js";
+import { bpToPercent, buildEnInvoice, centsToDecimal, einvoiceRoute, explainValidation, outgoingInfo, outgoingLabel, paymentReportDue } from "./outgoing.js";
 
 const base: FrozenInvoice = {
   kind: "FACTURE",
@@ -221,5 +221,23 @@ describe("raisons en phrases simples", () => {
     expect(r).toEqual(["Le numéro SIREN du client n'est pas reconnu.", "Les totaux de la facture ne tombent pas juste.", "Une information obligatoire manque ou est mal écrite."]);
     expect(explainValidation([])).toEqual([]);
     expect(explainValidation(["a", "b"])).toEqual(["Une information obligatoire manque ou est mal écrite."]);
+  });
+});
+
+describe("envoi par la plateforme : ce que voit le dirigeant", () => {
+  it("refus du client : motif connu en clair, note gardée ; motif inconnu → phrase générale", () => {
+    expect(outgoingInfo({ state: "DEPOSEE", failure: null, codes: ["fr:202", "fr:210"], lastReason: { code: "fr:210", reasonCode: "TX_TVA_ERR", note: "10 % pas 20 %" } })).toEqual({
+      label: "REFUSEE",
+      reason: "Le client dit : le taux de TVA est faux.",
+      note: "10 % pas 20 %",
+      canSend: false,
+    });
+    expect(outgoingInfo({ state: "DEPOSEE", failure: null, codes: ["fr:210"], lastReason: { code: "fr:210", reasonCode: "CMD_ERR", note: null } })).toMatchObject({ reason: "Le client a refusé la facture." });
+  });
+  it("rejet de la plateforme ; pas envoyée avec sa raison et l'envoi à la main ; en cours ; jamais envoyée → null", () => {
+    expect(outgoingInfo({ state: "DEPOSEE", failure: null, codes: ["fr:213"], lastReason: { code: "fr:213", reasonCode: null, note: null } })).toEqual({ label: "REJETEE", reason: "La plateforme a rejeté la facture.", note: null, canSend: false });
+    expect(outgoingInfo({ state: "PAS_ENVOYEE", failure: "La plateforme n'a pas répondu.", codes: [], lastReason: null })).toEqual({ label: "PAS_ENVOYEE", reason: "La plateforme n'a pas répondu.", note: null, canSend: true });
+    expect(outgoingInfo({ state: "EN_ATTENTE", failure: null, codes: [], lastReason: null })).toEqual({ label: "EN_COURS", reason: null, note: null, canSend: false });
+    expect(outgoingInfo(null)).toBeNull();
   });
 });

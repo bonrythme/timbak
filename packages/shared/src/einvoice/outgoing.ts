@@ -2,6 +2,7 @@ import type { FrozenInvoice } from "../invoices/frozen.js";
 import type { InvoiceKind, LineNature } from "../invoices/constants.js";
 import type { StockUnit } from "../stock/units.js";
 import type { EinvoiceConnectionState } from "./schemas.js";
+import { REFUSAL_REASONS } from "./states.js";
 
 /*
  * Envoi de nos factures par la plateforme (T2.4 étape 3b, ADR-033) : données officielles construites par le code à
@@ -186,6 +187,35 @@ export function outgoingLabel(state: OutgoingState | null, codes: readonly strin
   if (has("fr:205")) return "APPROUVEE";
   if (["fr:202", "fr:203", "fr:204"].some(has)) return "RECUE";
   return "DEPOSEE";
+}
+
+export type OutgoingInfo = { label: OutgoingLabel; reason: string | null; note: string | null; canSend: boolean };
+
+/** Ce que l'écran montre d'une facture envoyée par la plateforme : étiquette, motif en mots simples, note du client. */
+export function outgoingInfo(
+  v: {
+    state: OutgoingState;
+    failure: string | null;
+    codes: readonly string[];
+    lastReason: { code: string; reasonCode: string | null; note: string | null } | null;
+  } | null,
+): OutgoingInfo | null {
+  if (v === null) return null;
+  const label = outgoingLabel(v.state, v.codes);
+  if (label === null) return null;
+  let reason: string | null = null;
+  let note: string | null = null;
+  if (label === "REFUSEE") {
+    const known = Object.values(REFUSAL_REASONS).find((r) => r.code === v.lastReason?.reasonCode);
+    reason = known ? `Le client dit : ${known.label.charAt(0).toLowerCase()}${known.label.slice(1)}.` : "Le client a refusé la facture.";
+    note = v.lastReason?.note ?? null;
+  } else if (label === "REJETEE") {
+    reason = "La plateforme a rejeté la facture.";
+    note = v.lastReason?.note ?? null;
+  } else if (label === "PAS_ENVOYEE") {
+    reason = v.failure;
+  }
+  return { label, reason, note, canSend: label === "PAS_ENVOYEE" };
 }
 
 /**

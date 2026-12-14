@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import {
+  outgoingInfo,
   balanceAfterDeposits,
   creditNoteTotals,
   seriesOf,
@@ -40,6 +41,7 @@ import {
   type LineNature,
   type VatCategory,
 } from "@timbak/shared";
+import { outgoingForInvoices } from "./einvoice-outgoing.js";
 import { moveMatchToPayment } from "./bank-links.js";
 import { getInvoiceSettings } from "./invoice-settings.js";
 import {
@@ -624,6 +626,7 @@ export async function getInvoice(tx: Tx, id: string, today: string): Promise<Inv
     creditNotes: creditNotes.map((c) => ({ id: c.id, number: c.number!, issuedOn: c.issuedOn!, totalTtcCents: c.totalTtcCents ?? 0 })),
     hasPdf: Boolean(doc),
     lastEmail: inv.status === "EMISE" ? await lastInvoiceEmail(tx, id) : null,
+    einvoice: inv.status === "EMISE" ? outgoingInfo((await outgoingForInvoices(tx, [id])).get(id) ?? null) : null,
     updatedAt: inv.updatedAt.toISOString(),
   };
 }
@@ -663,6 +666,8 @@ export async function listInvoices(tx: Tx, today: string): Promise<InvoiceListIt
   const creditedIds = [...new Set(rows.flatMap((r) => (r.i.creditedInvoiceId ? [r.i.creditedInvoiceId] : [])))];
   if (creditedIds.length) for (const c of await tx.select({ id: invoices.id, number: invoices.number }).from(invoices).where(inArray(invoices.id, creditedIds))) creditedNumbers.set(c.id, c.number);
 
+  const sent = await outgoingForInvoices(tx, rows.filter((r) => r.i.status === "EMISE").map((r) => r.i.id));
+
   const out: InvoiceListItemDto[] = [];
   for (const { i, clientName } of rows) {
     let total = i.totalTtcCents ?? 0;
@@ -701,6 +706,7 @@ export async function listInvoices(tx: Tx, today: string): Promise<InvoiceListIt
       creditedInvoiceNumber: i.creditedInvoiceId ? (creditedNumbers.get(i.creditedInvoiceId) ?? null) : null,
       isBalance,
       cancelledBy: state === "ANNULEE_PAR_AVOIR" ? (f?.lastCreditNote ?? null) : null,
+      einvoice: outgoingInfo(sent.get(i.id) ?? null),
       updatedAt: i.updatedAt.toISOString(),
     });
   }
