@@ -1,17 +1,19 @@
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from "@cantoo/pdf-lib";
+import { PDFDocument, StandardFonts, type PDFImage } from "@cantoo/pdf-lib";
 import {
   STAMP_FONT,
   STAMP_SIZE,
-  UNIT_LABELS,
   formatBasisPoints,
   formatCents,
   formatIsoDate,
-  formatQtyNumber,
   pdfSafeText,
   stampLayout,
+  franchiseMention,
   type FrozenQuote,
   type StampIdentity,
 } from "@timbak/shared";
+import { A4, LINE, M, MUTED, SIGN_BLOCK_H, STAMP_INK, Writer, footers, groupSiret, linesTable, paragraphs, setMetadata, totalsBlock, wrap, type Fonts, type TotalRow } from "./layout.js";
+
+if (STAMP_FONT !== "Helvetica") throw new Error("La police du tampon doit être une police standard Helvetica.");
 
 /*
  * Seul module qui fabrique un PDF (CLAUDE.md §8 : un point d'entrée par outil). Le reste du code ne connaît pas
@@ -19,88 +21,6 @@ import {
  * incorporer, rendu identique dans tout lecteur (police du tampon figée en T2.2).
  * Le PDF est reproductible : mêmes données → mêmes octets (date du document = date de signature).
  */
-
-const A4 = { w: 595.28, h: 841.89 };
-const M = 40; // marge
-const INK = rgb(0.12, 0.12, 0.14);
-const MUTED = rgb(0.38, 0.38, 0.42);
-const LINE = rgb(0.8, 0.8, 0.83);
-const STAMP_INK = rgb(0x1f / 255, 0x3a / 255, 0x8a / 255);
-const SIGN_BLOCK_H = 150;
-const FOOTER_H = 24;
-
-if (STAMP_FONT !== "Helvetica") throw new Error("La police du tampon doit être une police standard Helvetica.");
-
-const groupSiret = (s: string) => `${s.slice(0, 3)} ${s.slice(3, 6)} ${s.slice(6, 9)} ${s.slice(9)}`;
-
-interface Fonts {
-  regular: PDFFont;
-  bold: PDFFont;
-}
-
-/** Coupe un texte en lignes qui tiennent dans `width` (mots entiers ; un mot trop long est coupé). */
-function wrap(text: string, font: PDFFont, size: number, width: number): string[] {
-  const words = pdfSafeText(text).split(" ").filter(Boolean);
-  const lines: string[] = [];
-  let cur = "";
-  const fits = (s: string) => font.widthOfTextAtSize(s, size) <= width;
-  for (let w of words) {
-    while (!fits(w)) {
-      let cut = w.length - 1;
-      while (cut > 1 && !fits(w.slice(0, cut))) cut--;
-      if (cur) {
-        lines.push(cur);
-        cur = "";
-      }
-      lines.push(w.slice(0, cut));
-      w = w.slice(cut);
-    }
-    const next = cur ? `${cur} ${w}` : w;
-    if (fits(next)) cur = next;
-    else {
-      lines.push(cur);
-      cur = w;
-    }
-  }
-  if (cur) lines.push(cur);
-  return lines.length ? lines : [""];
-}
-
-class Writer {
-  pages: PDFPage[] = [];
-  page!: PDFPage;
-  /** Position courante, depuis le haut de la page. */
-  y = 0;
-  constructor(
-    private doc: PDFDocument,
-    readonly f: Fonts,
-  ) {}
-
-  newPage(): void {
-    this.page = this.doc.addPage([A4.w, A4.h]);
-    this.pages.push(this.page);
-    this.y = M;
-  }
-  /** Texte dont `y` est la ligne de base depuis le haut. */
-  text(s: string, x: number, y: number, o: { size?: number; bold?: boolean | undefined; color?: ReturnType<typeof rgb>; align?: "left" | "right" | "center" } = {}): void {
-    const size = o.size ?? 10;
-    const font = o.bold ? this.f.bold : this.f.regular;
-    const t = pdfSafeText(s);
-    const w = font.widthOfTextAtSize(t, size);
-    const dx = o.align === "right" ? -w : o.align === "center" ? -w / 2 : 0;
-    this.page.drawText(t, { x: x + dx, y: A4.h - y, size, font, color: o.color ?? INK });
-  }
-  rule(y: number, x1 = M, x2 = A4.w - M): void {
-    this.page.drawLine({ start: { x: x1, y: A4.h - y }, end: { x: x2, y: A4.h - y }, thickness: 0.6, color: LINE });
-  }
-  /** Garantit `h` points libres avant le pied de page, sinon nouvelle page. */
-  ensure(h: number, onNewPage?: () => void): void {
-    if (this.y + h > A4.h - M - FOOTER_H) {
-      this.newPage();
-      onNewPage?.();
-    }
-  }
-}
 
 function header(w: Writer, q: FrozenQuote): void {
   const c = q.company;
@@ -151,109 +71,36 @@ function header(w: Writer, q: FrozenQuote): void {
   w.y = Math.max(cy, sy) + 12;
 }
 
-interface Col {
-  key: "label" | "qty" | "unit" | "price" | "vat" | "total";
-  title: string;
-  width: number;
-  align: "left" | "right";
-}
-
-function columns(chargesVat: boolean): Col[] {
-  const fixed: Col[] = [
-    { key: "qty", title: "Qté", width: 46, align: "right" },
-    { key: "unit", title: "Unité", width: 52, align: "left" },
-    { key: "price", title: "Prix HT", width: 70, align: "right" },
-    ...(chargesVat ? [{ key: "vat", title: "TVA", width: 46, align: "right" } as Col] : []),
-    { key: "total", title: "Total HT", width: 78, align: "right" },
-  ];
-  const used = fixed.reduce((s, c) => s + c.width, 0);
-  return [{ key: "label", title: "Désignation", width: A4.w - 2 * M - used, align: "left" }, ...fixed];
-}
-
-function tableHeader(w: Writer, cols: Col[]): void {
-  let x = M;
-  const y = w.y + 12;
-  for (const c of cols) {
-    w.text(c.title, c.align === "right" ? x + c.width - 4 : x + 4, y, { size: 9, bold: true, color: MUTED, align: c.align });
-    x += c.width;
-  }
-  w.rule(w.y + 18);
-  w.y += 22;
-}
-
 function table(w: Writer, q: FrozenQuote): void {
-  const cols = columns(q.chargesVat);
-  const labelCol = cols[0]!;
-  tableHeader(w, cols);
-  for (const l of q.lines) {
-    const labelLines = wrap(l.label, w.f.regular, 9.5, labelCol.width - 8);
-    const h = labelLines.length * 12 + 6;
-    w.ensure(h, () => tableHeader(w, cols));
-    const unit = l.qtyMilli >= 2000 ? UNIT_LABELS[l.unit].plural : UNIT_LABELS[l.unit].singular;
-    const values: Record<Col["key"], string> = {
-      label: "",
-      qty: formatQtyNumber(l.qtyMilli),
-      unit,
-      price: formatCents(l.unitPriceCents),
-      vat: formatBasisPoints(l.vatBp),
-      total: formatCents(l.lineTotalCents),
-    };
-    let x = M;
-    for (const c of cols) {
-      if (c.key === "label") labelLines.forEach((t, i) => w.text(t, x + 4, w.y + 10 + i * 12, { size: 9.5 }));
-      else w.text(values[c.key], c.align === "right" ? x + c.width - 4 : x + 4, w.y + 10, { size: 9.5, align: c.align });
-      x += c.width;
-    }
-    w.y += h;
-    w.rule(w.y - 2);
-  }
-  w.y += 8;
+  linesTable(w, q.lines, q.chargesVat);
 }
+
+
 
 function totals(w: Writer, q: FrozenQuote): void {
-  const rows: { label: string; value: string; bold?: boolean }[] = [{ label: "Total HT", value: formatCents(q.totalHtCents) }];
+  const rows: TotalRow[] = [{ label: "Total HT", value: formatCents(q.totalHtCents) }];
   if (q.chargesVat) {
     for (const r of q.byRate) rows.push({ label: `TVA ${formatBasisPoints(r.vatBp)} sur ${formatCents(r.baseCents)}`, value: formatCents(r.vatCents) });
     rows.push({ label: "Total TVA", value: formatCents(q.totalVatCents) });
   }
   rows.push({ label: "Total TTC", value: formatCents(q.totalTtcCents), bold: true });
   if (q.depositBp !== null && q.depositCents !== null) rows.push({ label: `Acompte (${formatBasisPoints(q.depositBp)})`, value: formatCents(q.depositCents) });
-  w.ensure(rows.length * 15 + (q.chargesVat ? 0 : 16) + 6);
-  const xl = A4.w - M - 230;
-  const xr = A4.w - M - 4;
-  for (const r of rows) {
-    w.text(r.label, xl, w.y + 11, { size: r.bold ? 11 : 10, bold: r.bold });
-    w.text(r.value, xr, w.y + 11, { size: r.bold ? 11 : 10, bold: r.bold, align: "right" });
-    w.y += 15;
-  }
-  if (!q.chargesVat) {
-    w.text("TVA non applicable, article 293 B du CGI", xr, w.y + 11, { size: 9.5, align: "right" });
-    w.y += 16;
-  }
-  w.y += 10;
+  totalsBlock(w, rows, q.chargesVat ? null : franchiseMention(q.signedOn, q.territory));
 }
 
 function conditions(w: Writer, q: FrozenQuote): void {
   const c = q.company;
-  const paragraphs: string[] = [];
-  if (c.paymentTerms) paragraphs.push(`Conditions de paiement : ${c.paymentTerms}`);
-  paragraphs.push(c.freeQuote ? "Devis gratuit." : "Devis payant.");
+  const texts: string[] = [];
+  if (c.paymentTerms) texts.push(`Conditions de paiement : ${c.paymentTerms}`);
+  texts.push(c.freeQuote ? "Devis gratuit." : "Devis payant.");
   if (c.insurerName || c.insurancePolicy || c.insuranceArea) {
-    paragraphs.push(
+    texts.push(
       `Assurance professionnelle : ${[c.insurerName, c.insurancePolicy ? `contrat n° ${c.insurancePolicy}` : null, c.insuranceArea ? `zone couverte : ${c.insuranceArea}` : null].filter(Boolean).join(", ")}.`,
     );
   }
   // Les retours à la ligne de la note sont gardés, comme à l'écran.
-  if (q.note) paragraphs.push(...q.note.split("\n").filter((t) => t.trim()));
-  for (const p of paragraphs) {
-    for (const l of wrap(p, w.f.regular, 9.5, A4.w - 2 * M)) {
-      w.ensure(13);
-      w.text(l, M, w.y + 10, { size: 9.5 });
-      w.y += 13;
-    }
-    w.y += 3;
-  }
-  w.y += 8;
+  if (q.note) texts.push(...q.note.split("\n").filter((t) => t.trim()));
+  paragraphs(w, texts);
 }
 
 /** Tampon tracé à partir de la mise en page partagée, à l'échelle `s`, coin haut-gauche (x, top). */
@@ -303,25 +150,12 @@ function signatureBlock(w: Writer, q: FrozenQuote, signature: PDFImage): void {
   w.y = top + SIGN_BLOCK_H;
 }
 
-function footers(w: Writer, q: FrozenQuote): void {
-  const n = w.pages.length;
-  w.pages.forEach((p, i) => {
-    w.page = p;
-    w.text(`${q.company.legalName} · Devis n° ${q.number}`, M, A4.h - M + 6, { size: 8, color: MUTED });
-    w.text(`Page ${i + 1}/${n}`, A4.w - M, A4.h - M + 6, { size: 8, color: MUTED, align: "right" });
-  });
-}
 
 /** PDF du devis signé : identité, client, lignes, totaux par taux, mentions, signature et tampon du dirigeant. */
 export async function buildQuotePdf(q: FrozenQuote, signaturePng: Uint8Array): Promise<Uint8Array> {
   const doc = await PDFDocument.create({ updateMetadata: false });
   const signedAt = new Date(q.signedAtIso);
-  doc.setTitle(pdfSafeText(`Devis ${q.number}`));
-  doc.setAuthor(pdfSafeText(q.company.legalName));
-  doc.setProducer("Timbak");
-  doc.setCreator("Timbak");
-  doc.setCreationDate(signedAt);
-  doc.setModificationDate(signedAt);
+  setMetadata(doc, `Devis ${q.number}`, q.company.legalName, signedAt);
   const f: Fonts = { regular: await doc.embedFont(StandardFonts.Helvetica), bold: await doc.embedFont(StandardFonts.HelveticaBold) };
   const signature = await doc.embedPng(signaturePng);
   const w = new Writer(doc, f);
@@ -331,6 +165,6 @@ export async function buildQuotePdf(q: FrozenQuote, signaturePng: Uint8Array): P
   totals(w, q);
   conditions(w, q);
   signatureBlock(w, q, signature);
-  footers(w, q);
+  footers(w, `${q.company.legalName} · Devis n° ${q.number}`);
   return doc.save({ useObjectStreams: false });
 }

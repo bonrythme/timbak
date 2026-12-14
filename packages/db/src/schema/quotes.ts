@@ -15,7 +15,9 @@ import { users } from "./users.js";
 const VAT_CATS = sql`('NORMAL', 'INTERMEDIAIRE', 'REDUIT', 'PARTICULIER', 'DOM_1_75', 'DOM_1_05')`;
 const noCtrl = (c: unknown, max: number) => sql`${c} IS NULL OR (char_length(${c}) BETWEEN 1 AND ${sql.raw(String(max))} AND ${c} !~ '[[:cntrl:]]')`;
 
-/** Fiche client : jamais supprimée, archivée. */
+export const clientKind = pgEnum("client_kind", ["PARTICULIER", "PROFESSIONNEL"]);
+
+/** Fiche client : jamais supprimée, archivée. Type et SIREN ajoutés en T2.3 (vides pour les fiches existantes). */
 export const clients = pgTable(
   "clients",
   {
@@ -30,6 +32,8 @@ export const clients = pgTable(
     addressLine2: text("address_line2"),
     postalCode: text("postal_code"),
     city: text("city"),
+    kind: clientKind("kind"),
+    siren: text("siren"),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -42,6 +46,7 @@ export const clients = pgTable(
     check("clients_email", sql`${t.email} IS NULL OR (char_length(${t.email}) BETWEEN 3 AND 254 AND ${t.email} ~ '^[^[:space:][:cntrl:]@]+@[^[:space:][:cntrl:]@]+$')`),
     check("clients_phone", noCtrl(t.phone, 20)),
     check("clients_address", sql`(${noCtrl(t.addressLine1, 120)}) AND (${noCtrl(t.addressLine2, 120)}) AND (${noCtrl(t.postalCode, 10)}) AND (${noCtrl(t.city, 80)})`),
+    check("clients_siren", sql`${t.siren} IS NULL OR ${t.siren} ~ '^[0-9]{9}$'`),
     index("clients_org_name_idx").on(t.organizationId, sql`lower(${t.name})`),
   ],
 );
@@ -228,7 +233,7 @@ export const quoteDocuments = pgTable(
   ],
 );
 
-export const auditAction = pgEnum("audit_action", ["QUOTE_SIGNED", "QUOTE_ACCEPTED", "QUOTE_REFUSED", "QUOTE_CANCELLED", "QUOTE_REPLACED", "QUOTE_EMAILED"]);
+export const auditAction = pgEnum("audit_action", ["QUOTE_SIGNED", "QUOTE_ACCEPTED", "QUOTE_REFUSED", "QUOTE_CANCELLED", "QUOTE_REPLACED", "QUOTE_EMAILED", "INVOICE_ISSUED", "CREDIT_NOTE_ISSUED", "INVOICE_EMAILED", "INVOICE_PAYMENT_RECORDED", "INVOICE_PAYMENT_CANCELLED"]);
 
 /** Journal d'audit (CLAUDE.md §4, ADR-016) : ajout seulement, même pour le propriétaire de la base. Servira aussi à T2.3. */
 export const auditLogs = pgTable(
@@ -247,9 +252,11 @@ export const auditLogs = pgTable(
   },
   (t) => [
     foreignKey({ name: "audit_logs_user_same_org_fk", columns: [t.organizationId, t.userId], foreignColumns: [users.organizationId, users.id] }),
-    check("audit_logs_entity", sql`${t.entityType} IN ('QUOTE')`),
+    check("audit_logs_entity", sql`${t.entityType} IN ('QUOTE', 'INVOICE', 'INVOICE_PAYMENT')`),
     check("audit_logs_sha256", sql`${t.sha256} IS NULL OR ${t.sha256} ~ '^[0-9a-f]{64}$'`),
     check("audit_logs_signed_has_hash", sql`${t.action} <> 'QUOTE_SIGNED' OR (${t.sha256} IS NOT NULL AND ${t.userId} IS NOT NULL)`),
+    // Comparaison en texte : les valeurs d'énumération ajoutées par la même migration ne sont pas utilisables autrement.
+    check("audit_logs_issued_has_hash", sql`${t.action}::text NOT IN ('INVOICE_ISSUED', 'CREDIT_NOTE_ISSUED') OR (${t.sha256} IS NOT NULL AND ${t.userId} IS NOT NULL)`),
     index("audit_logs_org_entity_idx").on(t.organizationId, t.entityType, t.entityId, t.at),
   ],
 );

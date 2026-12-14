@@ -1,4 +1,4 @@
-import { formatCents, quoteAttachmentName, type ActionList, type PendingActionDto } from "@timbak/shared";
+import { formatCents, invoiceAttachmentName, quoteAttachmentName, type ActionList, type PendingActionDto } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Card } from "../../components/shadcn/card.js";
@@ -8,6 +8,8 @@ import { failedMessage } from "./failed-message.js";
 /** Libellé d'une action, tel que le dirigeant le lit (aucun terme technique). */
 export function actionLabel(a: PendingActionDto): string {
   if (a.kind === "QUOTE_EMAIL") return `Devis ${a.payload.quoteNumber} à ${a.payload.toName ?? a.payload.to} — ${formatCents(a.payload.totalTtcCents)} TTC`;
+  if (a.kind === "INVOICE_EMAIL")
+    return `${a.payload.invoiceNumber.startsWith("A-") ? "Avoir" : "Facture"} ${a.payload.invoiceNumber} à ${a.payload.toName ?? a.payload.to} — ${formatCents(a.payload.totalTtcCents)} TTC`;
   return `Email à ${a.payload.toName ?? a.payload.to} — ${a.payload.subject}`;
 }
 
@@ -51,6 +53,10 @@ export function ActionsListe(props: { api: ApiClient; refreshKey: number; onOpen
           {a.kind === "QUOTE_EMAIL" ? (
             <p className="text-base text-text-muted">
               Pièce jointe : {quoteAttachmentName(a.payload.quoteNumber)}. Pour réessayer, ouvrez le devis et choisissez « Envoyer au client ».
+            </p>
+          ) : a.kind === "INVOICE_EMAIL" ? (
+            <p className="text-base text-text-muted">
+              Pièce jointe : {invoiceAttachmentName(a.payload.invoiceNumber)}. Pour réessayer, ouvrez la facture et choisissez « Envoyer au client ».
             </p>
           ) : (
           <SecondaryButton

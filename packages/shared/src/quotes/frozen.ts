@@ -1,3 +1,4 @@
+import type { Territory } from "../tax-rates/schemas.js";
 import type { StockUnit } from "../stock/units.js";
 import type { RateTotal } from "./totals.js";
 
@@ -41,7 +42,7 @@ export interface FrozenLine {
 /** Tout ce qu'imprime le PDF d'un devis signé, figé dans la même transaction que la signature. */
 export interface FrozenQuote {
   number: string;
-  /** Date de signature à Paris (`AAAA-MM-JJ`). */
+  /** Date de signature à l'heure locale du territoire (`AAAA-MM-JJ`, ADR-028). */
   signedOn: string;
   signedAtIso: string;
   validUntil: string;
@@ -57,4 +58,6 @@ export interface FrozenQuote {
   totalTtcCents: number;
   depositBp: number | null;
   depositCents: number | null;
+  /** Territoire confirmé à la signature : choisit la mention de franchise de TVA. */
+  territory: Territory;
 }

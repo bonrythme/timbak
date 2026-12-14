@@ -89,3 +89,48 @@ describe("exécuteur QUOTE_EMAIL (T2.2 étape 2)", () => {
     expect(email.sentEmails).toHaveLength(0);
   });
 });
+
+describe("exécuteur INVOICE_EMAIL (T2.3)", () => {
+  const pdf = Buffer.from("%PDF-1.7 facture");
+  const sha = createHash("sha256").update(pdf).digest("hex");
+  const invoicePayload = {
+    invoiceId: "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    invoiceNumber: "F-2026-0042",
+    pdfSha256: sha,
+    totalTtcCents: 16_200,
+    to: "client@exemple.invalid",
+    subject: "Facture F-2026-0042",
+    text: "Bonjour",
+  };
+  const loader = (doc: { number: string; pdf: Buffer; sha256: string; status?: string } | null) => async () => (doc ? { status: "EMISE", ...doc } : null);
+
+  it("PDF émis intact → envoyé avec la pièce jointe Facture-F-….pdf", async () => {
+    const email = createFakeSender();
+    expect(await executeAction("INVOICE_EMAIL", invoicePayload, { email, loadInvoicePdf: loader({ number: "F-2026-0042", pdf, sha256: sha }) }, context)).toEqual({ ok: true });
+    expect(email.sentEmails[0]!.attachments![0]!.name).toBe("Facture-F-2026-0042.pdf");
+  });
+  it("avoir → pièce jointe Avoir-A-….pdf", async () => {
+    const email = createFakeSender();
+    const p = { ...invoicePayload, invoiceNumber: "A-2026-0001" };
+    expect(await executeAction("INVOICE_EMAIL", p, { email, loadInvoicePdf: loader({ number: "A-2026-0001", pdf, sha256: sha }) }, context)).toEqual({ ok: true });
+    expect(email.sentEmails[0]!.attachments![0]!.name).toBe("Avoir-A-2026-0001.pdf");
+  });
+  it("PDF remplacé, empreinte différente, numéro différent, pas émise, introuvable ou panne → ERREUR, rien ne part", async () => {
+    const email = createFakeSender();
+    const other = Buffer.from("%PDF-1.7 autre");
+    const cases = [
+      loader({ number: "F-2026-0042", pdf: other, sha256: sha }),
+      loader({ number: "F-2026-0042", pdf, sha256: "b".repeat(64) }),
+      loader({ number: "F-2026-0043", pdf, sha256: sha }),
+      loader({ number: "F-2026-0042", pdf, sha256: sha, status: "BROUILLON" }),
+      loader(null),
+      async () => {
+        throw new Error("base indisponible");
+      },
+    ];
+    for (const loadInvoicePdf of cases) expect(await executeAction("INVOICE_EMAIL", invoicePayload, { email, loadInvoicePdf }, context)).toEqual({ ok: false, outcome: "ERREUR" });
+    expect(await executeAction("INVOICE_EMAIL", invoicePayload, { email }, context)).toEqual({ ok: false, outcome: "ERREUR" });
+    expect(await executeAction("INVOICE_EMAIL", { ...invoicePayload, invoiceNumber: "D-2026-0001" }, { email, loadInvoicePdf: loader({ number: "D-2026-0001", pdf, sha256: sha }) }, context)).toEqual({ ok: false, outcome: "ERREUR" });
+    expect(email.sentEmails).toHaveLength(0);
+  });
+});

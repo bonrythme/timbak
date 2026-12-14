@@ -8,7 +8,7 @@ import {
   findRate,
   formatQuoteNumber,
   legalFormLabel,
-  parisDate,
+  localDate,
   quoteTotals,
   stockStatus,
   taxRateSchema,
@@ -30,11 +30,13 @@ import {
   type VatCategory,
 } from "@timbak/shared";
 import { recordStockMovement } from "./catalog.js";
+import { liveInvoiceForQuote } from "./invoices.js";
 import type { Tx } from "./org-context.js";
 import {
   auditLogs,
   catalogItems,
   clients,
+  invoices,
   leaderSignatures,
   organizationTaxSettings,
   organizations,
@@ -69,6 +71,8 @@ const toClientDto = (r: ClientRow): ClientDto => ({
   addressLine2: r.addressLine2,
   postalCode: r.postalCode,
   city: r.city,
+  kind: r.kind,
+  siren: r.siren,
   archived: r.archivedAt !== null,
 });
 
@@ -88,7 +92,10 @@ export async function getClient(tx: Tx, id: string): Promise<ClientDto | null> {
   return r ? toClientDto(r) : null;
 }
 
-export async function createClient(tx: Tx, input: ClientInput, userId: string): Promise<ClientDto> {
+/** Fiche client à écrire : type et SIREN facultatifs (fiches d'avant T2.3, appels internes). */
+export type ClientWrite = Omit<ClientInput, "kind" | "siren"> & Partial<Pick<ClientInput, "kind" | "siren">>;
+
+export async function createClient(tx: Tx, input: ClientWrite, userId: string): Promise<ClientDto> {
   const [r] = await tx
     .insert(clients)
     .values({ ...input, organizationId: ORG, createdBy: userId })
@@ -97,7 +104,7 @@ export async function createClient(tx: Tx, input: ClientInput, userId: string): 
   return toClientDto(r);
 }
 
-export async function updateClient(tx: Tx, id: string, input: ClientInput): Promise<ClientDto | null> {
+export async function updateClient(tx: Tx, id: string, input: ClientWrite): Promise<ClientDto | null> {
   const [r] = await tx
     .update(clients)
     .set({ ...input, updatedAt: sql`now()` })
@@ -147,7 +154,22 @@ export interface VatContext {
   rates: Map<VatCategory, number>;
 }
 
-/** Taux de TVA en vigueur à `today` (Paris) pour le territoire confirmé : jamais devinés (règle 5). */
+/** Territoire confirmé par le dirigeant (`FR_METRO` tant que rien n'est confirmé). */
+export async function orgTerritory(tx: Tx): Promise<Territory> {
+  const [s] = await tx
+    .select({ territory: organizationTaxSettings.territory })
+    .from(organizationTaxSettings)
+    .orderBy(desc(organizationTaxSettings.confirmedAt))
+    .limit(1);
+  return s?.territory ?? "FR_METRO";
+}
+
+/** Date du jour (`AAAA-MM-JJ`) à l'heure locale du territoire confirmé (ADR-028). */
+export async function orgToday(tx: Tx, now: Date): Promise<string> {
+  return localDate(now, await orgTerritory(tx));
+}
+
+/** Taux de TVA en vigueur à `today` (date locale du territoire) pour le territoire confirmé : jamais devinés (règle 5). */
 export async function vatContext(tx: Tx, today: string): Promise<VatContext> {
   const [s] = await tx
     .select({ territory: organizationTaxSettings.territory, chargesVat: organizationTaxSettings.chargesVat })
@@ -313,7 +335,7 @@ export async function getQuote(tx: Tx, id: string, today: string): Promise<Quote
   // Devis signé : le client tel qu'il a été figé à la signature (comme le PDF), jamais la fiche actuelle.
   const live = q.clientId ? await getClient(tx, q.clientId) : null;
   const snap = q.status === "BROUILLON" ? null : (q.clientSnapshot as ClientSnapshot | null);
-  const client = snap && live ? { ...snap, id: live.id, archived: live.archived } : live;
+  const client = snap && live ? { ...live, ...snap, id: live.id, archived: live.archived } : live;
   const byRate =
     q.status === "BROUILLON"
       ? t.totals!.byRate
@@ -352,9 +374,18 @@ export async function getQuote(tx: Tx, id: string, today: string): Promise<Quote
     signBlockers: await signBlockers(tx, q, lines, vat),
     hasPdf: Boolean(doc),
     replacedByQuoteId: q.replacedByQuoteId,
+    invoice: q.status === "ACCEPTE" ? await quoteInvoice(tx, id) : null,
     updatedAt: q.updatedAt.toISOString(),
     lastEmail: q.status === "BROUILLON" ? null : await lastQuoteEmail(tx, id),
   };
+}
+
+/** Facture en cours d'un devis accepté (T2.3) : identifiant et numéro (null tant que c'est un brouillon). */
+async function quoteInvoice(tx: Tx, quoteId: string): Promise<{ id: string; number: string | null } | null> {
+  const id = await liveInvoiceForQuote(tx, quoteId);
+  if (!id) return null;
+  const [r] = await tx.select({ number: invoices.number }).from(invoices).where(eq(invoices.id, id));
+  return { id, number: r?.number ?? null };
 }
 
 /** Dernier envoi réussi du devis par email (T2.2 étape 2) : date de fin et destinataire figés dans l'action. */
@@ -421,7 +452,8 @@ export async function signQuote(tx: Tx, id: string, deps: SignDeps): Promise<{ n
   if (!q) return { error: "INTROUVABLE" };
   if (q.status !== "BROUILLON") return { error: "PAS_UN_BROUILLON" };
   if (q.updatedAt.toISOString() !== deps.seen.updatedAt) return { error: "DEVIS_CHANGE" };
-  const today = parisDate(deps.now);
+  const territory = await orgTerritory(tx);
+  const today = localDate(deps.now, territory);
   const lines = await loadLines(tx, id);
   const vat = await vatContext(tx, today);
   const blockers = await signBlockers(tx, q, lines, vat);
@@ -498,6 +530,7 @@ export async function signQuote(tx: Tx, id: string, deps: SignDeps): Promise<{ n
     totalTtcCents: totals.totalTtcCents,
     depositBp: q.depositBp,
     depositCents: deposit,
+    territory,
   };
 
   // Lignes et totaux d'abord (le devis est encore un brouillon), puis le PDF, le journal, et enfin le statut.
@@ -630,11 +663,13 @@ export async function refuseQuote(tx: Tx, id: string): Promise<"OK" | FollowUpEr
 }
 
 /** Annule un devis accepté : rend exactement ce que l'historique du stock a réservé pour ce devis, dans l'ordre fixe. */
-export async function cancelQuote(tx: Tx, id: string): Promise<"OK" | FollowUpError> {
+export async function cancelQuote(tx: Tx, id: string): Promise<"OK" | FollowUpError | "FACTURE_EXISTE"> {
   const q = await lockQuote(tx, id);
   if (!q) return "INTROUVABLE";
   if (q.status === "ANNULE") return "OK";
   if (q.status !== "ACCEPTE") return "STATUT_INCOMPATIBLE";
+  // Facturé (brouillon ou facture pas entièrement créditée) : l'annulation passerait par un avoir d'abord (T2.3).
+  if (await liveInvoiceForQuote(tx, id)) return "FACTURE_EXISTE";
   const net = await tx
     .select({ itemId: stockMovements.itemId, reserved: sql<string>`sum(${stockMovements.reservedDeltaMilli})::text` })
     .from(stockMovements)

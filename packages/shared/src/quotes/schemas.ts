@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { VAT_CATEGORIES } from "../catalog/schemas.js";
 import { STOCK_UNITS, isWholeForUnit } from "../stock/units.js";
+import { CLIENT_KINDS } from "../invoices/constants.js";
+import { sirenValid } from "../invoices/identifiers.js";
 import { QUOTE_LIMITS } from "./limits.js";
 import { lastEmailSchema } from "./sending.js";
 import { QUOTE_DISPLAY_STATES, QUOTE_STATUSES } from "./status.js";
@@ -13,7 +15,7 @@ import { QUOTE_DISPLAY_STATES, QUOTE_STATUSES } from "./status.js";
 export const QUOTE_TEXT_FORBIDDEN_MULTILINE = /[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 // eslint-disable-next-line no-control-regex
 export const QUOTE_TEXT_FORBIDDEN_ONE_LINE = /[\u0000-\u001f\u007f-\u009f]/;
-const text = (min: number, max: number, multiline = false) =>
+export const docText = (min: number, max: number, multiline = false) =>
   z
     .string()
     .transform((v) => v.replace(/\t/g, " ").replace(/\r\n?/g, "\n"))
@@ -26,25 +28,35 @@ const text = (min: number, max: number, multiline = false) =>
         .refine((v) => !(multiline ? QUOTE_TEXT_FORBIDDEN_MULTILINE : QUOTE_TEXT_FORBIDDEN_ONE_LINE).test(v), "caractère interdit"),
     );
 /** Texte facultatif : vide → null. */
-const optText = (max: number, multiline = false) =>
-  text(0, max, multiline)
+export const docOptText = (max: number, multiline = false) =>
+  docText(0, max, multiline)
     .nullable()
     .transform((v) => (v ? v : null));
 
 export const clientInputSchema = z
   .object({
-    name: text(1, 120),
+    name: docText(1, 120),
     email: z
       .union([z.literal(""), z.email().max(254)])
       .nullable()
       .transform((v) => (v ? v : null)),
-    phone: optText(20),
-    addressLine1: optText(120),
-    addressLine2: optText(120),
-    postalCode: optText(10),
-    city: optText(80),
+    phone: docOptText(20),
+    addressLine1: docOptText(120),
+    addressLine2: docOptText(120),
+    postalCode: docOptText(10),
+    city: docOptText(80),
+    /** T2.3 : particulier ou professionnel (vide pour les fiches d'avant), SIREN du professionnel (clé vérifiée). */
+    kind: z.enum(CLIENT_KINDS).nullable().default(null),
+    siren: z
+      .string()
+      .transform((v) => v.replace(/\s/g, ""))
+      .pipe(z.union([z.literal(""), z.string().refine(sirenValid, "SIREN invalide")]))
+      .nullable()
+      .default(null)
+      .transform((v) => (v ? v : null)),
   })
-  .strict();
+  .strict()
+  .refine((c) => c.siren === null || c.kind === "PROFESSIONNEL", { message: "SIREN réservé à un client professionnel", path: ["siren"] });
 export type ClientInput = z.infer<typeof clientInputSchema>;
 
 export const clientDtoSchema = z
@@ -57,6 +69,9 @@ export const clientDtoSchema = z
     addressLine2: z.string().nullable(),
     postalCode: z.string().nullable(),
     city: z.string().nullable(),
+    /** Vide pour une fiche d'avant T2.3 : à choisir avant la première facture. */
+    kind: z.enum(CLIENT_KINDS).nullable(),
+    siren: z.string().nullable(),
     archived: z.boolean(),
   })
   .strict();
@@ -68,12 +83,12 @@ const depositBp = z.number().int().min(1).max(QUOTE_LIMITS.maxDepositBp).nullabl
 export const quoteSettingsSchema = z
   .object({
     validityDays,
-    paymentTerms: text(0, 300),
+    paymentTerms: docText(0, 300),
     depositBp,
     freeQuote: z.boolean(),
-    insurerName: optText(120),
-    insurancePolicy: optText(120),
-    insuranceArea: optText(120),
+    insurerName: docOptText(120),
+    insurancePolicy: docOptText(120),
+    insuranceArea: docOptText(120),
   })
   .strict();
 export type QuoteSettings = z.infer<typeof quoteSettingsSchema>;
@@ -90,7 +105,7 @@ export const DEFAULT_QUOTE_SETTINGS: QuoteSettings = Object.freeze({
 export const quoteLineInputSchema = z
   .object({
     catalogItemId: z.uuid().nullable(),
-    label: text(1, 200),
+    label: docText(1, 200),
     unit: z.enum(STOCK_UNITS),
     qtyMilli: z.number().int().min(QUOTE_LIMITS.minQtyMilli).max(QUOTE_LIMITS.maxQtyMilli),
     unitPriceCents: z.number().int().min(0).max(QUOTE_LIMITS.maxUnitPriceCents),
@@ -103,8 +118,8 @@ export type QuoteLineInput = z.infer<typeof quoteLineInputSchema>;
 export const quoteDraftInputSchema = z
   .object({
     clientId: z.uuid().nullable(),
-    site: optText(300, true),
-    note: optText(1_000, true),
+    site: docOptText(300, true),
+    note: docOptText(1_000, true),
     validityDays,
     depositBp,
     lines: z.array(quoteLineInputSchema).max(QUOTE_LIMITS.maxLines),
@@ -174,6 +189,8 @@ export const quoteDetailDtoSchema = z
     signBlockers: z.array(z.enum(SIGN_BLOCKERS)),
     hasPdf: z.boolean(),
     replacedByQuoteId: z.uuid().nullable(),
+    /** Facture en cours de ce devis (brouillon : numéro null), ou null s'il n'est pas facturé (T2.3). */
+    invoice: z.object({ id: z.uuid(), number: z.string().nullable() }).strict().nullable(),
     updatedAt: z.string(),
     /** Dernier envoi réussi au client (T2.2 étape 2). */
     lastEmail: lastEmailSchema.nullable(),

@@ -3,6 +3,15 @@ import type {
   ClientDto,
   ClientInput,
   DictationResponse,
+  CreditNoteRequest,
+  InvoiceDetailDto,
+  InvoiceDraftInput,
+  InvoiceEmailDraft,
+  InvoiceListItemDto,
+  InvoiceSettings,
+  InvoiceSettingsDto,
+  IssueRequest,
+  PaymentRequest,
   QuoteDetailDto,
   QuoteDraftInput,
   QuoteEmailDraft,
@@ -184,6 +193,25 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     quoteEmailDraft: (id: string) => call<QuoteEmailDraft>("GET", `/quotes/${id}/email-draft`),
     prepareQuoteEmail: (id: string, req: QuoteEmailRequest) => call<QuoteEmailResponse>("POST", `/quotes/${id}/email`, req),
     // Dictée d'un devis (T2.2 étape 2) : crée un brouillon, rien ne part.
+    // Factures et avoirs (T2.3, ADR-028) : dirigeant seulement.
+    invoiceSettings: () => call<InvoiceSettingsDto>("GET", "/invoice-settings"),
+    saveInvoiceSettings: (settings: InvoiceSettings) => call<InvoiceSettingsDto>("PUT", "/invoice-settings", settings),
+    setCounterStart: (lastNumber: number) => call<InvoiceSettingsDto>("POST", "/invoice-settings/counter-start", { lastNumber }),
+    invoices: async () => (await call<{ invoices: InvoiceListItemDto[] }>("GET", "/invoices")).invoices,
+    invoice: (id: string) => call<InvoiceDetailDto>("GET", `/invoices/${id}`),
+    createInvoice: (input: InvoiceDraftInput) => call<InvoiceDetailDto>("POST", "/invoices", input),
+    invoiceFromQuote: (quoteId: string) => call<InvoiceDetailDto>("POST", `/quotes/${quoteId}/invoice`, {}),
+    saveInvoice: (id: string, input: InvoiceDraftInput) => call<InvoiceDetailDto>("PUT", `/invoices/${id}`, input),
+    discardInvoice: (id: string) => call<void>("POST", `/invoices/${id}/discard`, {}),
+    issueInvoice: (id: string, seen: IssueRequest) => call<InvoiceDetailDto>("POST", `/invoices/${id}/issue`, seen),
+    creditNote: (id: string, req: CreditNoteRequest) => call<InvoiceDetailDto>("POST", `/invoices/${id}/credit-notes`, req),
+    correctInvoice: (id: string) => call<InvoiceDetailDto>("POST", `/invoices/${id}/correct`, {}),
+    recordPayment: (id: string, req: PaymentRequest) => call<InvoiceDetailDto>("POST", `/invoices/${id}/payments`, req),
+    cancelPayment: (id: string, paymentId: string) => call<InvoiceDetailDto>("POST", `/invoices/${id}/payments/${paymentId}/cancel`, {}),
+    invoicePdf: (id: string) => blob(`/invoices/${id}/pdf`),
+    invoiceEmailDraft: (id: string) => call<InvoiceEmailDraft>("GET", `/invoices/${id}/email-draft`),
+    prepareInvoiceEmail: (id: string, req: QuoteEmailRequest) => call<QuoteEmailResponse>("POST", `/invoices/${id}/email`, req),
+
     dictateText: (text: string) => call<DictationResponse>("POST", "/quotes/dictation", { text }),
     dictateAudio: async (audio: Blob, seconds: number): Promise<DictationResponse> => {
       const token = storage.getItem(TOKEN_KEY);
@@ -225,6 +253,7 @@ const QUOTE_MESSAGES: Record<string, string> = {
   IDENTITE_MANQUANTE: "Complétez d'abord les informations de votre entreprise.",
   PAS_ENVOYABLE: "Seul un devis signé peut être envoyé au client.",
   ENVOI_EN_COURS: "Un envoi de ce devis est déjà en cours. Attendez qu'il soit parti.",
+  FACTURE_EXISTE: "Ce devis a une facture : il ne s'annule plus. Faites plutôt un avoir sur la facture.",
   DICTEE_INCOMPRISE: "Timbak n'a pas compris. Réessayez en citant les articles de votre catalogue.",
   DICTEE_EN_PAUSE: "La dictée est en pause jusqu'au mois prochain. Vous pouvez créer votre devis à la main.",
   DICTEE_INDISPONIBLE: "La dictée n'est pas disponible pour l'instant. Vous pouvez créer votre devis à la main.",
@@ -232,9 +261,35 @@ const QUOTE_MESSAGES: Record<string, string> = {
   PAS_UN_AUDIO: "Cet enregistrement n'a pas pu être lu. Réessayez.",
 };
 
+/** Factures (T2.3) : mêmes codes que les devis pour certains, avec des mots de facture. */
+const INVOICE_MESSAGES: Record<string, string> = {
+  PAS_UN_BROUILLON: "Cette facture est déjà émise : elle ne se modifie plus. Une correction passe par un avoir.",
+  FACTURE_CHANGEE: "La facture a changé depuis cet aperçu (modification ou nouveau taux). Relisez-la : rien n'a été émis.",
+  PAS_UNE_FACTURE_EMISE: "Ce n'est possible que sur une facture émise.",
+  QUANTITE_TROP_GRANDE: "Quantité trop grande : on ne peut pas reprendre plus que ce qui reste sur la facture.",
+  RIEN_A_CREDITER: "Tout est déjà repris par des avoirs sur cette facture.",
+  DEVIS_DEJA_FACTURE: "Ce devis a déjà une facture en cours.",
+  DEVIS_PAS_ACCEPTE: "Seul un devis accepté par le client peut être facturé.",
+  NUMEROTATION_DEJA_COMMENCEE: "La numérotation de cette année a déjà commencé : le numéro de départ ne se change plus.",
+  TOTAL_TROP_GRAND: "Le total de cette facture est trop grand.",
+  ARTICLE_INTROUVABLE: "Un article de cette facture n'existe plus dans votre catalogue.",
+  PAIEMENT_INTROUVABLE: "Ce paiement est introuvable.",
+  PAIEMENT_DEJA_ANNULE: "Ce paiement est déjà annulé.",
+  STOCK_HORS_BORNES: "Quantité trop grande pour votre stock : rien n'a été émis.",
+  CLIENT_INCOMPLET: "Complétez d'abord la fiche du client (adresse, particulier ou professionnel).",
+  TVA_NUMERO_MANQUANT: "Ajoutez d'abord votre numéro de TVA dans les réglages des factures.",
+  CAPITAL_MANQUANT: "Ajoutez d'abord le capital de votre société dans les réglages des factures.",
+  TAUX_NON_CONFIRMES: "Confirmez d'abord vos taux de TVA.",
+  AUCUNE_LIGNE: "Ajoutez au moins une ligne.",
+  DATE_TRAVAUX_INVALIDE: "La date des travaux ou de la vente ne peut être ni dans le futur, ni il y a plus d'un an.",
+  PAS_ENVOYABLE: "Seule une facture ou un avoir émis peut être envoyé au client.",
+  ENVOI_EN_COURS: "Un envoi de cette facture est déjà en cours. Attendez qu'il soit parti.",
+};
+
 /** Message simple pour le dirigeant ou le salarié, sans jargon. */
-export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" = "general"): string {
+export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" = "general"): string {
   if (!(error instanceof ApiError)) return "Une erreur est survenue. Réessayez.";
+  if (context === "facture" && INVOICE_MESSAGES[error.code]) return INVOICE_MESSAGES[error.code]!;
   if (error.status === 0) return "Impossible de joindre Timbak. Vérifiez votre connexion internet.";
   if (error.status === 429 && error.code !== "DICTEE_EN_PAUSE") return "Trop d'essais. Réessayez dans un quart d'heure.";
   if (error.status === 401 && context === "connexion") return "Le code n'est pas bon ou a expiré. Demandez-en un nouveau.";

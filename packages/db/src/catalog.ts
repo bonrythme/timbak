@@ -185,13 +185,14 @@ export type RecordMovementError = MovementError | "INTROUVABLE" | "PAS_UN_ARTICL
 
 /**
  * Enregistre un mouvement. La fiche est verrouillée pendant la transaction : deux mouvements simultanés sur le même
- * article passent l'un après l'autre, et l'écart d'un recompte est calculé sur le solde à jour.
+ * article passent l'un après l'autre, et l'écart d'un recompte est calculé sur le solde à jour. Verrou « sans clé » :
+ * il ne bloque pas les lignes de devis ou de facture qui référencent l'article (pas d'interblocage, T2.3).
  */
 export async function recordStockMovement(
   tx: Tx,
   m: { itemId: string; kind: StockMovementKind; qtyMilli: number; note?: string | null; source?: StockSource },
 ): Promise<{ level: StockLevel; movementId: string } | { error: RecordMovementError }> {
-  const [item] = await tx.select({ kind: catalogItems.kind, unit: catalogItems.unit }).from(catalogItems).where(eq(catalogItems.id, m.itemId)).for("update");
+  const [item] = await tx.select({ kind: catalogItems.kind, unit: catalogItems.unit }).from(catalogItems).where(eq(catalogItems.id, m.itemId)).for("no key update");
   if (!item) return { error: "INTROUVABLE" };
   if (item.kind !== "ARTICLE") return { error: "PAS_UN_ARTICLE" };
   if (Number.isSafeInteger(m.qtyMilli) && m.qtyMilli !== 0 && !isWholeForUnit(m.qtyMilli, item.unit)) return { error: "UNITE_ENTIERE" };

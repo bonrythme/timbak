@@ -4,7 +4,9 @@ import type { Server } from "node:http";
 import Fastify, { type FastifyError, type FastifyHttpOptions, type FastifyInstance, type FastifyServerOptions } from "fastify";
 import type { ActionScheduler } from "./actions/scheduler.js";
 import { catalogRoutes } from "./routes/catalog.js";
+import { buildInvoicePdf } from "./pdf/invoice-pdf.js";
 import { buildQuotePdf } from "./pdf/quote-pdf.js";
+import { invoiceRoutes } from "./routes/invoices.js";
 import { quoteRoutes } from "./routes/quotes.js";
 import { quoteDictationRoutes } from "./routes/quote-dictation.js";
 import type { Llm } from "./providers/llm.js";
@@ -82,6 +84,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   aiBudgetRoutes(app, { db: deps.db, now });
   catalogRoutes(app, { db: deps.db, now });
   quoteRoutes(app, { db: deps.db, now, buildPdf: buildQuotePdf });
+  invoiceRoutes(app, { db: deps.db, now, buildPdf: buildInvoicePdf });
   quoteDictationRoutes(app, { db: deps.db, now, llm: deps.llm ?? null, transcriber: deps.transcriber ?? null });
 
   return app;

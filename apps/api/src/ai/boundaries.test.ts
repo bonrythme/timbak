@@ -46,8 +46,26 @@ describe("signature des devis hors de portée de l'assistant", () => {
       expect({ file: f.path, bad: /signQuote|leaderSignatures|leader_signatures|buildQuotePdf|acceptQuote|quote-pdf/.test(f.text) }).toEqual({ file: f.path, bad: false });
     }
   });
-  it("seul routes/quotes.ts appelle signQuote, et seul pdf/quote-pdf.ts importe la bibliothèque PDF", () => {
+  it("seul routes/quotes.ts appelle signQuote, et seul le module pdf/ importe la bibliothèque PDF", () => {
     expect(all.filter((f) => /\bsignQuote\(/.test(f.text) && !f.path.startsWith("packages/db/")).map((f) => f.path)).toEqual(["apps/api/src/routes/quotes.ts"]);
-    expect(all.filter((f) => /from\s+["']@cantoo\/pdf-lib["']/.test(f.text)).map((f) => f.path)).toEqual(["apps/api/src/pdf/quote-pdf.ts"]);
+    const pdfLib = all.filter((f) => /from\s+["']@cantoo\/pdf-lib["']/.test(f.text)).map((f) => f.path);
+    expect(pdfLib.length).toBeGreaterThan(0);
+    for (const p of pdfLib) expect(p.startsWith("apps/api/src/pdf/")).toBe(true);
+  });
+});
+
+/** Émission, avoir, correction et paiement : niveau 3, hors de portée de l'assistant (CLAUDE.md §6, ADR-028). */
+describe("factures hors de portée de l'assistant", () => {
+  const FORBIDDEN = /issueInvoice|issueCreditNote|correctInvoice|recordPayment|cancelPayment|prepareInvoiceEmail|INVOICE_EMAIL|buildInvoicePdf|invoice-pdf|invoice_payments|invoicePayments/;
+  it("aucun fichier de l'assistant ne connaît l'émission, les avoirs ni les paiements", () => {
+    const files = all.filter((x) => x.path.startsWith("apps/api/src/ai/") || x.path.startsWith("packages/shared/src/ai/"));
+    expect(files.length).toBeGreaterThan(3);
+    for (const f of files) expect({ file: f.path, bad: FORBIDDEN.test(f.text) }).toEqual({ file: f.path, bad: false });
+  });
+  it("seul routes/invoices.ts appelle l'émission, les avoirs, la correction et les paiements", () => {
+    for (const fn of ["issueInvoice", "issueCreditNote", "correctInvoice", "recordPayment", "cancelPayment", "prepareInvoiceEmail"]) {
+      const callers = all.filter((f) => f.path.startsWith("apps/api/") && new RegExp(`\\b${fn}\\(`).test(f.text)).map((f) => f.path);
+      expect({ fn, callers }).toEqual({ fn, callers: ["apps/api/src/routes/invoices.ts"] });
+    }
   });
 });

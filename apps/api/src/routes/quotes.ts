@@ -30,7 +30,6 @@ import {
   acceptResultDtoSchema,
   clientDtoSchema,
   clientInputSchema,
-  parisDate,
   quoteDetailDtoSchema,
   quoteDraftInputSchema,
   quoteEmailDraftSchema,
@@ -43,6 +42,7 @@ import {
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
+import { todayFor } from "./tax-data.js";
 
 /**
  * Devis et clients (T2.2, ADR-026). Dirigeant uniquement ; la base le garantit aussi (RLS entreprise + rôle).
@@ -68,6 +68,7 @@ const STATUS: Record<string, number> = {
   PAS_UN_BROUILLON: 409,
   CORRECTION: 409,
   STATUT_INCOMPATIBLE: 409,
+  FACTURE_EXISTE: 409,
   DEVIS_CHANGE: 409,
   SIGNATURE_MANQUANTE: 409,
   TAUX_A_CONFIRMER: 409,
@@ -82,7 +83,6 @@ const fail = (reply: FastifyReply, error: string) => reply.code(STATUS[error] ??
 
 export function quoteRoutes(app: FastifyInstance, deps: QuoteDeps): void {
   const run = <T>(auth: AuthContext, fn: (tx: Tx) => Promise<T>) => withOrgContext<T>(deps.db, ctxOf(auth), fn);
-  const today = () => parisDate(deps.now());
   const idOf = (params: unknown, reply: FastifyReply): string | null => {
     const p = idParams.safeParse(params);
     if (!p.success) {
@@ -144,11 +144,11 @@ export function quoteRoutes(app: FastifyInstance, deps: QuoteDeps): void {
   // ------------------------------------------------------------ Devis
 
   const detail = async (auth: AuthContext, id: string) => {
-    const q = await run(auth, (tx) => getQuote(tx, id, today()));
+    const q = await run(auth, async (tx) => getQuote(tx, id, await todayFor(tx, deps.now())));
     return q ? quoteDetailDtoSchema.parse(q) : null;
   };
 
-  app.get("/quotes", { config: ADMIN_ONLY }, async (request) => quoteListDtoSchema.parse({ quotes: await run(authOf(request), (tx) => listQuotes(tx, today())) }));
+  app.get("/quotes", { config: ADMIN_ONLY }, async (request) => quoteListDtoSchema.parse({ quotes: await run(authOf(request), async (tx) => listQuotes(tx, await todayFor(tx, deps.now()))) }));
 
   app.post("/quotes", { config: ADMIN_ONLY }, async (request, reply) => {
     const body = quoteDraftInputSchema.safeParse(request.body);
@@ -236,7 +236,7 @@ export function quoteRoutes(app: FastifyInstance, deps: QuoteDeps): void {
     const id = idOf(request.params, reply);
     if (!id) return reply;
     const auth = authOf(request);
-    const r = await run(auth, (tx) => getQuoteEmailDraft(tx, id, today(), auth.userId));
+    const r = await run(auth, async (tx) => getQuoteEmailDraft(tx, id, await todayFor(tx, deps.now()), auth.userId));
     return "error" in r ? fail(reply, r.error) : quoteEmailDraftSchema.parse(r);
   });
 

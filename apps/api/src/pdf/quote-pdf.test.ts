@@ -59,6 +59,7 @@ const base: FrozenQuote = {
   totalTtcCents: 55_661,
   depositBp: 3000,
   depositCents: 16_698,
+  territory: "REUNION",
 };
 
 describe("buildQuotePdf", () => {
@@ -77,6 +78,13 @@ describe("buildQuotePdf", () => {
     const text = pdfTexts(pdf).join("\n");
     expect(text).toContain("TVA non applicable, article 293 B du CGI");
     expect(text).not.toContain("TVA 8,50 %");
+  });
+
+  it("franchise en métropole, devis signé le 02/01/2027 : mention L. 233-3 du CIBS", async () => {
+    const pdf = await buildQuotePdf({ ...base, territory: "FR_METRO", signedOn: "2027-01-02", chargesVat: false, byRate: [], totalVatCents: 0, totalTtcCents: 51_300, lines: base.lines.map((l) => ({ ...l, vatBp: 0 })) }, PNG);
+    const text = pdfTexts(pdf).join("\n");
+    expect(text).toContain("TVA non applicable, article L. 233-3 du CIBS");
+    expect(text).not.toContain("293 B");
   });
 
   it("200 lignes : plusieurs pages, en-tête du tableau répété, pagination", async () => {

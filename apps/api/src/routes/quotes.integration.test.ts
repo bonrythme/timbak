@@ -20,7 +20,7 @@ const req = (t: T, method: Method, url: string, token: string, payload?: object)
 /** PNG valide minimal (1 × 1, transparent). */
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6300010000000500010d0a2db40000000049454e44ae426082", "hex");
 
-async function newAdmin(t: T, o: { ready?: boolean } = {}) {
+async function newAdmin(t: T, o: { ready?: boolean; territory?: "FR_METRO" | "REUNION" } = {}) {
   const email = `devis-${crypto.randomUUID().slice(0, 8)}@exemple.fr`;
   const before = t.email.sent.length;
   await t.server.inject({ method: "POST", url: "/auth/signup", payload: { organizationName: "Nom provisoire", displayName: "Paul", email } });
@@ -31,7 +31,7 @@ async function newAdmin(t: T, o: { ready?: boolean } = {}) {
   const userId = me.user.id as string;
   if (o.ready !== false) {
     await owner.db.update(organizations).set({ legalName: "PLOMBERIE DU LAGON", addressLine1: "12 RUE DES LILAS", postalCode: "97400", city: "SAINT-DENIS", legalFormCode: "5499" }).where(eq(organizations.id, orgId));
-    await owner.db.insert(organizationTaxSettings).values({ organizationId: orgId, territory: "FR_METRO", isMicro: false, microActivity: null, cfpCategory: null, vlOption: null, activityStart: null, chargesVat: "YES", confirmedRates: [], confirmedBy: userId });
+    await owner.db.insert(organizationTaxSettings).values({ organizationId: orgId, territory: o.territory ?? "FR_METRO", isMicro: false, microActivity: null, cfpCategory: null, vlOption: null, activityStart: null, chargesVat: "YES", confirmedRates: [], confirmedBy: userId });
     await owner.db.insert(leaderSignatures).values({ organizationId: orgId, userId, imagePng: PNG, source: "DRAWN", sha256: createHash("sha256").update(PNG).digest("hex") });
   }
   return { token, orgId, userId };
@@ -50,6 +50,25 @@ async function signAsSeen(t: T, id: string, token: string) {
 const pose = { catalogItemId: null, label: "Pose", unit: "HEURE", qtyMilli: 1_000, unitPriceCents: 4_500, vatCategory: "NORMAL" };
 
 describe("devis : routes du dirigeant", () => {
+  it("date de signature à l'heure locale du territoire : La Réunion passe en 2027 avant la métropole", async () => {
+    const t = testServer(app.db, new Date("2026-12-31T20:30:00Z"));
+    const draft = { site: null, note: null, validityDays: 30, depositBp: null, lines: [pose] };
+    const reunion = await newAdmin(t, { territory: "REUNION" });
+    const rClient = (await req(t, "POST", "/clients", reunion.token, client)).json().id as string;
+    const rId = (await req(t, "POST", "/quotes", reunion.token, { ...draft, clientId: rClient })).json().id as string;
+    const r = await signAsSeen(t, rId, reunion.token);
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ number: "D-2027-0001", validUntil: "2027-01-31" });
+
+    const metro = await newAdmin(t);
+    const mClient = (await req(t, "POST", "/clients", metro.token, client)).json().id as string;
+    const mId = (await req(t, "POST", "/quotes", metro.token, { ...draft, clientId: mClient })).json().id as string;
+    const m = await signAsSeen(t, mId, metro.token);
+    expect(m.statusCode).toBe(200);
+    expect(m.json().number).toMatch(/^D-2026-/);
+    expect(m.json().validUntil).toBe("2027-01-30");
+  });
+
   it("parcours : client, brouillon, signature, PDF, accord avec manque, annulation, journal", async () => {
     const t = testServer(app.db, new Date("2026-12-13T10:00:00Z"));
     const { token, orgId } = await newAdmin(t);
