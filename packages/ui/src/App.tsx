@@ -20,6 +20,7 @@ import { SaisieStock } from "./screens/catalog/SaisieStock.js";
 import { DevisApercu } from "./screens/quotes/DevisApercu.js";
 import { DevisBrouillon } from "./screens/quotes/DevisBrouillon.js";
 import { DevisSigne } from "./screens/quotes/DevisSigne.js";
+import { EnvoyerDevis, type QuoteEmailForm } from "./screens/quotes/EnvoyerDevis.js";
 import { MesDevis } from "./screens/quotes/MesDevis.js";
 import { ReglagesDevis } from "./screens/quotes/ReglagesDevis.js";
 
@@ -43,6 +44,7 @@ type View =
   | { name: "devis-brouillon"; quote: QuoteDetailDto }
   | { name: "devis-apercu"; id: string }
   | { name: "devis-signe"; quote: QuoteDetailDto; result?: AcceptResultDto | null }
+  | { name: "devis-envoi"; quote: QuoteDetailDto; initial: QuoteEmailForm | null }
   | { name: "reglages-devis" };
 
 export interface AppProps {
@@ -65,6 +67,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
   const messageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Saisies de stock (T2.1) et accords de devis (T2.2) en attente : enregistrés par l'écran à la fin des 5 s, sauf [Annuler].
   const localPending = useRef(new Map<string, () => Promise<void>>());
+  // Envois de devis validés (T2.2 étape 2) : [Annuler] les écarte et rouvre l'écran d'envoi, rempli à l'identique.
+  const quoteEmails = useRef(new Map<string, { quote: QuoteDetailDto; form: QuoteEmailForm }>());
 
   function flash(text: string, tone: "ok" | "info") {
     setMessage({ text, tone });
@@ -101,6 +105,22 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     setScheduled((list) => [...list, { id, deadline: Date.now() + 5000, label: "Accord programmé" }]);
   }
 
+  function scheduleQuoteEmail(quote: QuoteDetailDto, actionId: string, form: QuoteEmailForm) {
+    quoteEmails.current.set(actionId, { quote, form });
+    setScheduled((list) => [...list, { id: actionId, deadline: Date.now() + 5000, label: "Envoi du devis programmé" }]);
+    setView({ name: "devis-signe", quote });
+  }
+
+  /** Le worker envoie juste après le délai : on relit le devis un peu plus tard pour afficher « Envoyé le … ». */
+  function refreshQuoteLater(quoteId: string) {
+    setTimeout(() => {
+      void api.quote(quoteId).then(
+        (fresh) => setView((v) => (v.name === "devis-signe" && v.quote.id === quoteId ? { ...v, quote: fresh } : v)),
+        () => undefined,
+      );
+    }, 2500);
+  }
+
   async function newQuote() {
     const settings = await api.quoteSettings();
     const quote = await api.createQuote({ clientId: null, site: null, note: null, validityDays: settings.validityDays, depositBp: settings.depositBp, lines: [] });
@@ -133,6 +153,20 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       return;
     }
     setScheduled((list) => list.filter((s) => s.id !== id));
+    const quoteEmail = quoteEmails.current.get(id);
+    if (quoteEmail) {
+      quoteEmails.current.delete(id);
+      try {
+        await api.cancelAction(id);
+        await api.rejectAction(id);
+        flash("Envoi annulé : rien n'est parti.", "info");
+        setView({ name: "devis-envoi", quote: quoteEmail.quote, initial: quoteEmail.form });
+      } catch (e) {
+        flash(e instanceof ApiError && e.code === "TROP_TARD" ? "Trop tard, c'est déjà parti." : "Une erreur est survenue. Réessayez.", "info");
+        refreshQuoteLater(quoteEmail.quote.id);
+      }
+      return;
+    }
     try {
       await api.cancelAction(id);
       flash("Envoi annulé.", "info");
@@ -151,6 +185,11 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     }
     setScheduled((list) => list.filter((s) => s.id !== id));
     flash("Envoyé.", "ok");
+    const quoteEmail = quoteEmails.current.get(id);
+    if (quoteEmail) {
+      quoteEmails.current.delete(id);
+      refreshQuoteLater(quoteEmail.quote.id);
+    }
     setRefreshKey((n) => n + 1);
   }
 
@@ -301,6 +340,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           acceptPending={scheduled.some((s) => s.id === acceptKey(view.quote.id))}
           canDownload={canDownload}
           onAccept={scheduleAccept}
+          sendPending={scheduled.some((s) => quoteEmails.current.get(s.id)?.quote.id === view.quote.id)}
+          onSend={(quote) => setView({ name: "devis-envoi", quote, initial: null })}
           onChanged={(quote, text) => {
             flash(text, "ok");
             setView({ name: "devis-signe", quote });
@@ -310,6 +351,17 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
             setView({ name: "devis-brouillon", quote });
           }}
           onBack={() => setView({ name: "devis" })}
+        />
+      );
+    case "devis-envoi":
+      return (
+        <EnvoyerDevis
+          key={view.quote.id}
+          api={api}
+          quote={view.quote}
+          initial={view.initial}
+          onScheduled={(actionId, form) => scheduleQuoteEmail(view.quote, actionId, form)}
+          onBack={() => setView({ name: "devis-signe", quote: view.quote })}
         />
       );
     case "actions":

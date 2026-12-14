@@ -1,4 +1,4 @@
-import type { ActionList, PendingActionDto } from "@timbak/shared";
+import { formatCents, quoteAttachmentName, type ActionList, type PendingActionDto } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Card } from "../../components/shadcn/card.js";
@@ -7,6 +7,7 @@ import { failedMessage } from "./failed-message.js";
 
 /** Libellé d'une action, tel que le dirigeant le lit (aucun terme technique). */
 export function actionLabel(a: PendingActionDto): string {
+  if (a.kind === "QUOTE_EMAIL") return `Devis ${a.payload.quoteNumber} à ${a.payload.toName ?? a.payload.to} — ${formatCents(a.payload.totalTtcCents)} TTC`;
   return `Email à ${a.payload.toName ?? a.payload.to} — ${a.payload.subject}`;
 }
 
@@ -47,6 +48,11 @@ export function ActionsListe(props: { api: ApiClient; refreshKey: number; onOpen
         <Card key={a.id} className="border-[var(--border-card)]">
           <p className="text-base text-text-primary">{actionLabel(a)}</p>
           <p className="text-base text-text-body">{failedMessage(a.outcome)}</p>
+          {a.kind === "QUOTE_EMAIL" ? (
+            <p className="text-base text-text-muted">
+              Pièce jointe : {quoteAttachmentName(a.payload.quoteNumber)}. Pour réessayer, ouvrez le devis et choisissez « Envoyer au client ».
+            </p>
+          ) : (
           <SecondaryButton
             onClick={() =>
               void props.api.prepareAgain(a.id).then(
@@ -57,6 +63,7 @@ export function ActionsListe(props: { api: ApiClient; refreshKey: number; onOpen
           >
             Préparer à nouveau
           </SecondaryButton>
+          )}
         </Card>
       ))}
       <SecondaryButton onClick={props.onBack}>Retour à l'accueil</SecondaryButton>

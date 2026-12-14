@@ -4,6 +4,9 @@ import type {
   ClientInput,
   QuoteDetailDto,
   QuoteDraftInput,
+  QuoteEmailDraft,
+  QuoteEmailRequest,
+  QuoteEmailResponse,
   QuoteListItemDto,
   QuoteSettings,
   ActionList,
@@ -176,6 +179,9 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     cancelQuote: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/cancel`, {}),
     correctQuote: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/correct`, {}),
     quotePdf: (id: string) => blob(`/quotes/${id}/pdf`),
+    // Envoi au client (T2.2 étape 2) : préparé ici, parti seulement après `approveAction` puis 5 s.
+    quoteEmailDraft: (id: string) => call<QuoteEmailDraft>("GET", `/quotes/${id}/email-draft`),
+    prepareQuoteEmail: (id: string, req: QuoteEmailRequest) => call<QuoteEmailResponse>("POST", `/quotes/${id}/email`, req),
   };
 }
 
@@ -197,6 +203,8 @@ const QUOTE_MESSAGES: Record<string, string> = {
   SANS_CLIENT: "Choisissez d'abord le client.",
   SANS_LIGNE: "Ajoutez au moins une ligne.",
   IDENTITE_MANQUANTE: "Complétez d'abord les informations de votre entreprise.",
+  PAS_ENVOYABLE: "Seul un devis signé peut être envoyé au client.",
+  ENVOI_EN_COURS: "Un envoi de ce devis est déjà en cours. Attendez qu'il soit parti.",
 };
 
 /** Message simple pour le dirigeant ou le salarié, sans jargon. */

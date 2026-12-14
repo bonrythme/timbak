@@ -12,6 +12,11 @@ export function frDateParis(iso: string): string {
   return new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
 }
 
+/** Heure « 10:42 » à Paris (comme les dates des devis). */
+export function frTimeParis(iso: string): string {
+  return new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+}
+
 /** État d'un devis en mots simples ; la couleur double le texte. Aucun rouge : rien ne bloque. */
 export function quoteStateLabel(state: QuoteDisplayState, validUntil: string | null): { text: string; tone: Tone } {
   switch (state) {
