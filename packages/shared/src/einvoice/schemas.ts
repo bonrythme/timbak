@@ -74,3 +74,29 @@ export type StatusRequestBody = z.infer<typeof statusRequestBodySchema>;
 
 export const statusRequestResponseSchema = z.object({ requestId: z.string().uuid(), executeAt: z.string() });
 export type StatusRequestResponse = z.infer<typeof statusRequestResponseSchema>;
+
+/* « Mes déclarations » (T2.4 étape 3c, ADR-034) : dirigeant seulement. Montants = ceux calculés et envoyés par Timbak. */
+export const REPORTS_STATES = ["AVANT_DEPART", "A_JOUR", "BLOQUE", "RYTHME_TVA", "TERRITOIRE", "NON_BRANCHE"] as const;
+/** Ce qui bloque : un envoi refusé par la plateforme (à réessayer), un refus récent de l'administration, un retard. */
+export const REPORTS_BLOCKERS = ["REFUS_PLATEFORME", "REFUS_ADMINISTRATION", "EN_RETARD"] as const;
+export const REPORT_REVIEW_REASONS = ["ETRANGER", "PROFESSIONNEL", "TYPE_A_PRECISER", "CODE_POSTAL_A_COMPLETER", "MONTANTS_A_VERIFIER"] as const;
+export const reportsOverviewSchema = z.object({
+  state: z.enum(REPORTS_STATES),
+  blockedBy: z.enum(REPORTS_BLOCKERS).nullable(),
+  startsOn: isoDateSchema,
+  periods: z.array(
+    z.object({
+      start: isoDateSchema,
+      end: isoDateSchema,
+      salesCents: z.number().int(),
+      paymentsCents: z.number().int(),
+      status: z.enum(["EN_COURS", "TRANSMISE", "REFUSEE_ADMINISTRATION"]),
+      sendWindow: z.object({ from: isoDateSchema, to: isoDateSchema }).nullable(),
+      transmittedOn: isoDateSchema.nullable(),
+    }),
+  ),
+  toReview: z.array(z.object({ invoiceId: z.string().uuid(), number: z.string(), reason: z.enum(REPORT_REVIEW_REASONS) })),
+  /** Réponse brute de la plateforme jamais renvoyée (revue I7) : gardée en base et au journal. */
+  refusedReports: z.array(z.object({ id: z.string().uuid() })),
+});
+export type ReportsOverviewDto = z.infer<typeof reportsOverviewSchema>;

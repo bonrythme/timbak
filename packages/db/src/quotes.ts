@@ -74,6 +74,7 @@ const toClientDto = (r: ClientRow): ClientDto => ({
   city: r.city,
   kind: r.kind,
   siren: r.siren,
+  country: r.country,
   archived: r.archivedAt !== null,
 });
 
@@ -94,7 +95,7 @@ export async function getClient(tx: Tx, id: string): Promise<ClientDto | null> {
 }
 
 /** Fiche client à écrire : type et SIREN facultatifs (fiches d'avant T2.3, appels internes). */
-export type ClientWrite = Omit<ClientInput, "kind" | "siren"> & Partial<Pick<ClientInput, "kind" | "siren">>;
+export type ClientWrite = Omit<ClientInput, "kind" | "siren" | "country"> & Partial<Pick<ClientInput, "kind" | "siren" | "country">>;
 
 export async function createClient(tx: Tx, input: ClientWrite, userId: string): Promise<ClientDto> {
   const [r] = await tx

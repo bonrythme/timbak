@@ -13,6 +13,7 @@ import { getConnection, ingestEvents, ingestReceived, listMissingFiles, markStal
 import { readReceivedInvoice } from "@timbak/shared";
 import type { EInvoicePlatform, PlatformError, PlatformTokens } from "../providers/einvoice.js";
 import { todayInParis } from "../routes/tax-data.js";
+import { ensureVatRegime } from "./report-job.js";
 import { depositLocked } from "./send-job.js";
 import { freshTokens, markUnauthorized, withOrgSyncLock, type EinvoiceDeps } from "./tokens.js";
 
@@ -97,6 +98,11 @@ async function syncLocked(deps: EinvoiceDeps & { log?: (event: string, fields?: 
     for (const id of due) await depositLocked({ ...deps }, orgId, id);
     const resolved = await resolveDeposits(deps, orgId, tok, () => t);
     if (resolved) return fail(resolved);
+    // Étape 3c (ADR-034) : régime de TVA envoyé dès l'activation et après chaque changement de réglage.
+    const e = await tok();
+    if (e) return fail(e);
+    const vr = await ensureVatRegime(deps, orgId, t);
+    if (vr && vr !== "RYTHME_TVA" && vr.error === "NON_AUTORISE") return fail(vr);
   }
 
   // Documents manquants (plateforme en panne ou refus la dernière fois) : repris, 20 au plus, factures du mois.

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { leaderSignatures, organizations, organizationTaxSettings } from "@timbak/db";
+import { invoices, leaderSignatures, organizations, organizationTaxSettings } from "@timbak/db";
 import { appDb, ownerDb } from "@timbak/db/testing";
 import { invoiceDetailDtoSchema, invoiceListDtoSchema, invoiceSettingsDtoSchema } from "@timbak/shared";
 import { eq } from "drizzle-orm";
@@ -54,7 +54,7 @@ describe("factures : routes du dirigeant", () => {
     expect((await req(t, "POST", "/invoice-settings/counter-start", token, { lastNumber: 50 })).json()).toEqual({ error: "NUMEROTATION_DEJA_COMMENCEE" });
 
     const created = await req(t, "POST", "/clients", token, client);
-    expect(created.json()).toMatchObject({ kind: "PROFESSIONNEL", siren: "404833048" });
+    expect(created.json()).toMatchObject({ kind: "PROFESSIONNEL", siren: "404833048", country: "FR" });
     const clientId = created.json().id as string;
     const quote = (await req(t, "POST", "/quotes", token, { clientId, site: "Atelier", note: null, validityDays: 30, depositBp: null, lines: [{ catalogItemId: null, label: "Pose", unit: "HEURE", qtyMilli: 3_000, unitPriceCents: 4_500, vatCategory: "NORMAL" }] })).json();
     expect((await req(t, "POST", `/quotes/${quote.id}/invoice`, token)).json()).toEqual({ error: "DEVIS_PAS_ACCEPTE" });
@@ -74,6 +74,9 @@ describe("factures : routes du dirigeant", () => {
     expect(issued.statusCode).toBe(200);
     expect(invoiceDetailDtoSchema.parse(issued.json())).toMatchObject({ status: "EMISE", number: "F-2026-0042", state: "A_PAYER", dueOn: "2027-01-12", hasPdf: true });
     expect((await req(t, "GET", `/quotes/${quote.id}`, token)).json().invoice).toEqual({ id: d.id, number: "F-2026-0042" });
+    // 3c : la copie figée du client porte son pays (décision des déclarations sur la copie, pas sur la fiche).
+    const [snap] = await owner.db.select({ c: invoices.clientSnapshot }).from(invoices).where(eq(invoices.id, d.id));
+    expect(snap?.c).toMatchObject({ country: "FR" });
     expect((await req(t, "POST", `/invoices/${d.id}/issue`, token, { updatedAt: d.updatedAt, totalTtcCents: d.totalTtcCents })).json()).toEqual({ error: "PAS_UN_BROUILLON" });
     expect((await req(t, "PUT", `/invoices/${d.id}`, token, { clientId, site: null, operationDate: TODAY, purchaseOrder: null, paymentDays: 30, note: null, lines: [] })).json()).toEqual({ error: "PAS_UN_BROUILLON" });
 

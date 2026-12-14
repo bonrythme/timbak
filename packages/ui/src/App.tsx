@@ -1,4 +1,4 @@
-import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, StatusRequestBody } from "@timbak/shared";
+import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, StatusRequestBody } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient, errorMessage, type TokenStorage } from "./api/client.js";
 import { BandeauAnnuler, type Scheduled } from "./components/BandeauAnnuler.js";
@@ -47,6 +47,7 @@ import { MonDisponible } from "./screens/bank/MonDisponible.js";
 import { ActiverFactures } from "./screens/einvoice/ActiverFactures.js";
 import { FactureRecue } from "./screens/einvoice/FactureRecue.js";
 import { FacturesRecues } from "./screens/einvoice/FacturesRecues.js";
+import { MesDeclarations } from "./screens/einvoice/MesDeclarations.js";
 
 type View =
   | { name: "chargement" }
@@ -54,13 +55,14 @@ type View =
   | { name: "inscription" }
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
-  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; refused?: RefusedHome | null }
+  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; refused?: RefusedHome | null; reports?: ReportsOverviewDto | null }
   | { name: "banque-import" }
   | { name: "banque-pointer" }
   | { name: "banque-dispo" }
   | { name: "recues" }
   | { name: "recue"; id: string }
   | { name: "recues-reglage" }
+  | { name: "declarations"; back: "accueil" | "recues-reglage" }
   | { name: "recettes" }
   | { name: "recette-ajout" }
   | { name: "declarer"; periodStart: string | null }
@@ -128,7 +130,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
   const [message, setMessage] = useState<{ text: string; tone: "ok" | "info" } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   /** Profil micro-entrepreneur confirmé (T2.4) : TVA facturée, activité mixte, vente. Null sinon. */
-  const [micro, setMicro] = useState<{ chargesVat: boolean; mixed: boolean; sellsGoods: boolean } | null>(null);
+  const [micro, setMicro] = useState<{ chargesVat: boolean; mixed: boolean; sellsGoods: boolean; vatRates: number[] } | null>(null);
   const messageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Saisies de stock (T2.1) et accords de devis (T2.2) en attente : enregistrés par l'écran à la fin des 5 s, sauf [Annuler].
   const localPending = useRef(new Map<string, () => Promise<void>>());
@@ -480,7 +482,9 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       const budget = await api.aiBudget().catch(() => null);
       const visibleBudget = budget && budget.state !== "NORMAL" && !window.localStorage.getItem(budgetCardKey(budget)) ? budget : null;
       const a = onboarding.taxes?.answers;
-      const profile = a?.isMicro ? { chargesVat: a.chargesVat === "YES", mixed: a.secondMicroActivity !== null, sellsGoods: a.microActivity === "VENTE" || a.secondMicroActivity === "VENTE" } : null;
+      // Taux de TVA confirmés (recette sans facture d'une entreprise qui facture la TVA, 3c), du plus fort au plus faible.
+      const vatRates = [...new Set((onboarding.taxes?.rates ?? []).filter((r) => r.tax === "TVA").map((r) => r.rateBp))].sort((x, y) => y - x);
+      const profile = a?.isMicro ? { chargesVat: a.chargesVat === "YES", mixed: a.secondMicroActivity !== null, sellsGoods: a.microActivity === "VENTE" || a.secondMicroActivity === "VENTE", vatRates: a.chargesVat === "YES" ? vatRates : [] } : null;
       setMicro(profile);
       const microData = profile && a?.declarationPeriod ? await microHome() : null;
       const toMatch = (await api.bankAvailable().catch(() => null))?.toMatchCount ?? 0;
@@ -488,7 +492,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       // Factures rejetées ou refusées par le client, pas encore annulées par un avoir : une carte (T2.4 étape 3b).
       const bad = ((await api.invoices().catch(() => null)) ?? []).filter((i) => needsCorrection(i.einvoice) && i.state !== "ANNULEE_PAR_AVOIR");
       const refused: RefusedHome | null = bad.length > 0 ? { labels: bad.map((i) => (i.einvoice!.label === "REJETEE" ? "REJETEE" : "REFUSEE")), firstId: bad[0]!.id } : null;
-      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, refused });
+      const reports = await api.einvoiceReports().catch(() => null);
+      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, refused, reports });
     } catch {
       setView({ name: "connexion" });
     }
@@ -559,6 +564,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           onReceived={() => setView({ name: "recues" })}
           refused={view.refused ?? null}
           onRefused={(r) => (r.labels.length === 1 ? void openInvoice(r.firstId) : setView({ name: "factures" }))}
+          reports={view.reports ?? null}
+          onReports={() => setView({ name: "declarations", back: "accueil" })}
           onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
         />
       );
@@ -583,6 +590,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
         <AjouterRecette
           mixed={micro?.mixed ?? false}
           defaultNature={micro?.sellsGoods && !micro.mixed ? "BIEN" : "SERVICE"}
+          vatRates={micro?.vatRates ?? []}
           onSchedule={(input) => {
             scheduleMicro(`recette-${crypto.randomUUID()}`, "Recette programmée", "Recette ajoutée.", () => api.addReceipt(input));
             setView({ name: "recettes" });
@@ -680,7 +688,18 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           api={api}
           refreshKey={refreshKey}
           onVerifySiret={() => api.me().then((me) => setView({ name: "parcours", me, only: "IDENTITY", then: { name: "recues-reglage" } }), () => undefined)}
+          onReports={() => setView({ name: "declarations", back: "recues-reglage" })}
           onBack={() => setView({ name: "recues" })}
+        />
+      );
+    case "declarations":
+      return (
+        <MesDeclarations
+          api={api}
+          refreshKey={refreshKey}
+          onOpenInvoice={(id) => void openInvoice(id)}
+          onSettings={() => setView({ name: "recues-reglage" })}
+          onBack={() => (view.back === "accueil" ? void enter() : setView({ name: "recues-reglage" }))}
         />
       );
     case "catalogue":

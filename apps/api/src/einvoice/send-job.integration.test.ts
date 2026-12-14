@@ -118,4 +118,49 @@ describe("tâche de dépôt", () => {
     expect(await runOutgoing(s.deps, s.orgId, s.outgoingId)).toBe("PAS_ENVOYEE");
     expect((await row(s.outgoingId)).failure).toBe("Cette facture ne peut pas partir par la plateforme : envoyez-la par email.");
   });
+
+  it("facture entièrement annulée par avoir avant son dépôt → dépôt annulé sans aucun appel (décision du 14/12)", async () => {
+    const t = outgoingServer(app.db);
+    const s = await issued(t);
+    const avoir = await req(t, "POST", `/invoices/${s.invoiceId}/credit-notes`, s.token, { mode: "TOUT", reason: "Erreur" });
+    expect(avoir.statusCode).toBe(201);
+    expect(await runOutgoing(s.deps, s.orgId, s.outgoingId)).toBe("ANNULE");
+    expect(await row(s.outgoingId)).toMatchObject({ state: "ANNULE" });
+    expect(t.platform.calls.convert ?? 0).toBe(0);
+  });
+
+  it("[Envoyer] refusé sur une facture entièrement annulée par avoir", async () => {
+    const t = outgoingServer(app.db);
+    const s = await issued(t);
+    t.platform.failNext("convert", "REFUSE");
+    expect(await runOutgoing(s.deps, s.orgId, s.outgoingId)).toBe("PAS_ENVOYEE");
+    expect((await req(t, "POST", `/invoices/${s.invoiceId}/credit-notes`, s.token, { mode: "TOUT", reason: "Erreur" })).statusCode).toBe(201);
+    const r = await req(t, "POST", `/invoices/${s.invoiceId}/einvoice/send`, s.token);
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toMatchObject({ error: "FACTURE_ANNULEE" });
+  });
+
+  it("branchement « à reconnecter » : le dépôt attend, puis part tout seul à la reconnexion", async () => {
+    const t = outgoingServer(app.db);
+    const s = await issued(t);
+    await owner.db.execute(sql`update einvoice_connections set state = 'A_RECONNECTER' where organization_id = ${s.orgId}`);
+    expect(await runOutgoing(s.deps, s.orgId, s.outgoingId)).toBe("SKIPPED");
+    expect(await row(s.outgoingId)).toMatchObject({ state: "EN_ATTENTE" });
+    expect(t.platform.calls.convert ?? 0).toBe(0);
+    await owner.db.execute(sql`update einvoice_connections set state = 'ACTIF' where organization_id = ${s.orgId}`);
+    expect(await runOutgoing(s.deps, s.orgId, s.outgoingId)).toBe("DEPOSEE");
+  });
+
+  it("avoir d'une facture rejetée par la plateforme (même après dépôt) : jamais déposé (décision du 14/12)", async () => {
+    const t = outgoingServer(app.db);
+    const s = await issued(t);
+    expect(await runOutgoing(s.deps, s.orgId, s.outgoingId)).toBe("DEPOSEE");
+    await owner.db.execute(
+      sql`insert into einvoice_outgoing_events (organization_id, invoice_id, platform_event_id, status_code, occurred_at) values (${s.orgId}, ${s.invoiceId}, 990001, 'fr:213', now())`,
+    );
+    const before = t.queue.deposits.length;
+    expect((await req(t, "POST", `/invoices/${s.invoiceId}/credit-notes`, s.token, { mode: "TOUT", reason: "Erreur" })).statusCode).toBe(201);
+    expect(t.queue.deposits.length).toBe(before);
+  });
 });
+

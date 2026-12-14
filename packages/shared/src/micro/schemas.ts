@@ -24,6 +24,8 @@ export const receiptInputSchema = z
     clientLabel: docOptText(120),
     invoiceId: z.uuid().nullable(),
     reference: docOptText(60),
+    /** T2.4 3c : taux de TVA d'une recette sans facture, obligatoire quand l'entreprise facture la TVA, interdit sinon. */
+    vatBp: z.number().int().min(0).max(10_000).nullable().default(null),
   })
   .strict();
 export type ReceiptInputDto = z.infer<typeof receiptInputSchema>;

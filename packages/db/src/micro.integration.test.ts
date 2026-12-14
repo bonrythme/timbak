@@ -28,7 +28,7 @@ const fakePdf = async (f: FrozenInvoice) => new TextEncoder().encode(`%PDF-1.7 $
 
 let tick = 1;
 /** Nouvelle confirmation des taux (ajout seulement : la plus récente fait foi). */
-async function confirm(o: SeededOrg, v: { micro?: boolean; chargesVat?: "YES" | "NO"; second?: "VENTE" | "SERVICES_BIC" | null; rhythm?: "MENSUELLE" | "TRIMESTRIELLE" | null; vl?: boolean; at?: string } = {}) {
+async function confirm(o: SeededOrg, v: { micro?: boolean; chargesVat?: "YES" | "NO"; second?: "VENTE" | "SERVICES_BIC" | null; rhythm?: "MENSUELLE" | "TRIMESTRIELLE" | null; vl?: boolean; at?: string; vatRates?: number[] } = {}) {
   const micro = v.micro ?? true;
   await owner.db.insert(organizationTaxSettings).values({
     organizationId: o.orgId,
@@ -39,7 +39,7 @@ async function confirm(o: SeededOrg, v: { micro?: boolean; chargesVat?: "YES" | 
     vlOption: micro ? (v.vl ?? false) : null,
     activityStart: micro ? "2020-01-01" : null,
     chargesVat: v.chargesVat ?? "NO",
-    confirmedRates: [],
+    confirmedRates: (v.vatRates ?? []).map((rateBp) => ({ tax: "TVA", activityType: rateBp === 2_000 ? "NORMAL" : "INTERMEDIAIRE", period: "ALL", rateBp, effectiveFrom: "2014-01-01", verifiedOn: "2026-12-13", label: "TVA", sourceUrl: "https://www.impots.gouv.fr" })),
     confirmedBy: o.adminId,
     declarationPeriod: micro ? (v.rhythm === undefined ? "TRIMESTRIELLE" : v.rhythm) : null,
     secondMicroActivity: micro ? (v.second === undefined ? "VENTE" : v.second) : null,
@@ -136,9 +136,33 @@ describe("livre des recettes", () => {
     expect(await as(O, (tx) => cancelReceipt(tx, l.rows[1]!.id, O.adminId))).toBe("INTROUVABLE");
   });
 
-  it("recette sans facture refusée quand l'entreprise facture la TVA ; règles de date et de facture", async () => {
-    const O = await microOrg("LivreTva", { chargesVat: "YES" });
-    expect(await add(O, recette())).toEqual({ error: "TVA_FACTUREE" });
+  it("recette sans facture avec TVA (3c) : taux obligatoire et confirmé ; livre et URSSAF en HT", async () => {
+    const O = await microOrg("LivreTva", { chargesVat: "YES", vatRates: [2_000, 1_000] });
+    expect(await add(O, recette({ amountCents: 12_000 }))).toEqual({ error: "TAUX_REQUIS" });
+    expect(await add(O, recette({ amountCents: 12_000, vatBp: 550 }))).toEqual({ error: "TAUX_NON_CONFIRME" });
+    const r = await add(O, recette({ amountCents: 12_000, vatBp: 2_000, receivedOn: "2026-10-20" }));
+    if ("error" in r) throw new Error(r.error);
+    expect(await as(O, (tx) => cancelReceipt(tx, r.id, O.adminId))).toBe("OK");
+    await add(O, recette({ amountCents: 12_000, vatBp: 2_000, receivedOn: "2026-10-21" }));
+    const l = await ledger(O);
+    expect(l.rows.map((x) => [x.amountCents, x.baseCents, x.byNature.BIEN])).toEqual([
+      [12_000, 10_000, 10_000],
+      [-12_000, -10_000, -10_000],
+      [12_000, 10_000, 10_000],
+    ]);
+    const d = await as(O, (tx) => getDeclaration(tx, null, TODAY));
+    if ("error" in d || "error" in d.figures) throw new Error("déclaration attendue");
+    expect(d.figures.caByActivity.find((a) => a.activity === "VENTE")?.exactCents).toBe(10_000);
+    // Remboursement : la facture décide, aucun taux à donner. Franchise : aucun taux.
+    expect(await add(O, recette({ kind: "REMBOURSEMENT", invoiceId: crypto.randomUUID(), vatBp: 2_000 }))).toEqual({ error: "TAUX_INTERDIT" });
+    const F0 = await microOrg("LivreFranchiseTaux");
+    expect(await add(F0, recette({ vatBp: 2_000 }))).toEqual({ error: "TAUX_INTERDIT" });
+  });
+
+  it("recette en franchise : montant inchangé ; règles de date et de facture", async () => {
+    const O = await microOrg("LivreFranchise");
+    await add(O, recette({ amountCents: 12_000 }));
+    expect((await ledger(O)).rows.map((x) => x.baseCents)).toEqual([12_000]);
     const F = await microOrg("LivreRegles");
     expect(await add(F, recette({ receivedOn: "2026-12-14" }))).toEqual({ error: "DATE_FUTURE" });
     expect(await add(F, recette({ kind: "REMBOURSEMENT" }))).toEqual({ error: "FACTURE_ATTENDUE" });

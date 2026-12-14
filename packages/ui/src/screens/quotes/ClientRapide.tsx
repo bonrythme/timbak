@@ -6,6 +6,24 @@ import { Input } from "../../components/shadcn/input.js";
 import { Label } from "../../components/shadcn/label.js";
 import { Message } from "../onboarding/common.js";
 
+/** Pays proposés (codes à deux lettres) ; « Autre pays » = ZZ. La France comprend les DOM. */
+const COUNTRIES: [string, string][] = [
+  ["FR", "France (DOM compris)"],
+  ["BE", "Belgique"],
+  ["CH", "Suisse"],
+  ["LU", "Luxembourg"],
+  ["MC", "Monaco"],
+  ["DE", "Allemagne"],
+  ["ES", "Espagne"],
+  ["IT", "Italie"],
+  ["PT", "Portugal"],
+  ["GB", "Royaume-Uni"],
+  ["CA", "Canada"],
+  ["MU", "Maurice"],
+  ["MG", "Madagascar"],
+  ["ZZ", "Autre pays"],
+];
+
 const selectClass = "min-h-12 w-full rounded-[16px] border border-[var(--border-card)] bg-chrome-surface px-4 text-base text-text-primary";
 
 /**
@@ -23,6 +41,7 @@ export function ClientRapide(props: { api: ApiClient; client?: ClientDto; onCrea
     city: c0?.city ?? "",
     kind: (c0?.kind ?? "") as ClientKind | "",
     siren: c0?.siren ?? "",
+    country: c0?.country ?? "FR",
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +62,7 @@ export function ClientRapide(props: { api: ApiClient; client?: ClientDto; onCrea
       city: f.city.trim() || null,
       kind: f.kind || null,
       siren: siren || null,
+      country: f.country,
     };
     setBusy(true);
     setError(null);
@@ -100,6 +120,17 @@ export function ClientRapide(props: { api: ApiClient; client?: ClientDto; onCrea
               <Input value={f.city} maxLength={80} onChange={set("city")} />
             </Label>
           </div>
+          <Label className="flex flex-col gap-2">
+            Pays
+            <select aria-label="Pays" className={selectClass} value={f.country} onChange={(e) => setF({ ...f, country: e.target.value })}>
+              {COUNTRIES.some(([c]) => c === f.country) ? null : <option value={f.country}>{f.country}</option>}
+              {COUNTRIES.map(([code, label]) => (
+                <option key={code} value={code}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Label>
         </fieldset>
         <Button type="submit" variant="secondary" disabled={busy}>
           {c0 ? "Enregistrer la fiche" : "Ajouter ce client"}

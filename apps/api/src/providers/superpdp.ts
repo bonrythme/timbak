@@ -1,5 +1,7 @@
 import { z } from "zod";
+import type { B2cPaymentBody, B2cTransactionBody } from "@timbak/shared";
 import {
+  decimalToCents,
   electronicAddress,
   MAX_EXTERNAL_ID,
   MAX_RECEIVED_FILE_BYTES,
@@ -7,6 +9,9 @@ import {
   type EInvoicePlatform,
   type PlatformError,
   type PlatformTokens,
+  type ReportedPayment,
+  type ReportedTransaction,
+  type ReportFailure,
 } from "./einvoice.js";
 
 /**
@@ -26,6 +31,12 @@ import {
  * aucun filtre external_id en lecture (dépôt incertain tranché en relisant direction=out) ; GET /french_directory/entries
  * ?number=SIREN (is_active, identifiant 0225:…) ; fr:212 avec details[].reported_data (montant MEN, date ; partiel
  * permis depuis le 26/01/2026, forme exacte à confirmer sur le bac à sable). Bac à sable : adresses 315143296_….
+ * Étape 3c (ADR-034), relue le 2026-12-14 (OpenAPI 1.42.0.beta inchangée, article « E-reporting ») : POST
+ * /b2c_transactions et /b2c_payments, corps { data: [...] }, montants en texte décimal, réponse { data: [{ id, … }] } ;
+ * aucun external_id (envoi incertain tranché en relisant les derniers envois, order=desc) ; montants négatifs non
+ * décrits (à confirmer sur le bac à sable) ; PATCH /companies { vat_regime, has_vat_on_debits } ; GET /ereportings
+ * (order, starting_after_id, limit, role_code ; has_more ; events[].status_code ppf:ereporting…). Données agrégées et
+ * transmises par la plateforme au rythme du régime de TVA ; au moins une ligne par jour.
  * Les secrets ne vont jamais dans une adresse ; aucun corps de réponse n'est repris dans une erreur (seuls les
  * messages de validation, faits pour être lus, remontent et sont traduits par le code partagé).
  */
@@ -55,6 +66,31 @@ const reportSchema = z.object({
   data: z.array(z.object({ is_valid: z.boolean(), error: z.string().nullish(), subreports: z.array(z.object({ failures: z.array(z.object({ message: z.string() })).nullish() })).nullish() })).min(1),
 });
 const eventSchema = z.object({ id: z.number().int() });
+const idsSchema = z.object({ data: z.array(z.object({ id: z.number().int().positive() })) });
+const listSchema = z.object({ data: z.array(z.unknown()) });
+const dec = z.string().transform((v, ctx) => {
+  const c = decimalToCents(v);
+  if (c === null) ctx.addIssue({ code: "custom", message: "décimal" });
+  return c ?? 0;
+});
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const txRow = z.object({
+  id: z.number().int().positive(),
+  date: day,
+  category_code: z.string(),
+  tax_exclusive_amount: dec,
+  tax_total: dec,
+  tax_subtotals: z.array(z.object({ tax_percent: dec, taxable_amount: dec, tax_total: dec })),
+});
+const payRow = z.object({ id: z.number().int().positive(), date: day, subtotals: z.array(z.object({ tax_percent: dec, amount: dec })) });
+const ereportingRow = z.object({
+  id: z.number().int().positive(),
+  kind: z.enum(["transaction", "payment"]),
+  start_period: day,
+  end_period: day,
+  events: z.array(z.object({ id: z.number().int(), status_code: z.string(), created_at: z.string() })).min(1),
+});
+const ereportingPage = z.object({ has_more: z.boolean(), data: z.array(z.unknown()) });
 
 type Reply = { ok: true; res: Response } | PlatformError;
 
@@ -144,6 +180,32 @@ export function createSuperPdpPlatform(o: {
     if (res.status >= 500) return { error: "INCERTAIN" };
     if (!res.ok) return { error: "REFUSE" };
     return { ok: true, res };
+  }
+  /** Envoi de déclarations : 400 → refus avec le message de la plateforme ; 2xx illisible → INCERTAIN. */
+  async function postReport(path: string, t: PlatformTokens, body: B2cTransactionBody[] | B2cPaymentBody[]): Promise<{ ids: number[] } | ReportFailure> {
+    if (body.length === 0) return { ids: [] };
+    let res: Response;
+    try {
+      res = await fetchFn(`${BASE}${path}`, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: { accept: "application/json", authorization: `Bearer ${t.accessToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ data: body }),
+      });
+    } catch {
+      return { error: "INCERTAIN" };
+    }
+    if (res.status === 401) return { error: "NON_AUTORISE" };
+    if (res.status === 429) return { error: "INDISPONIBLE" };
+    if (res.status >= 500) return { error: "INCERTAIN" };
+    if (!res.ok) {
+      const ko = await res.json().then((b: unknown) => koSchema.safeParse(b), () => null);
+      const message = ko?.success ? ko.data.message.replace(/[\p{Cc}]/gu, " ").trim().slice(0, 300) : "";
+      return message ? { error: "REFUSE", message } : { error: "REFUSE" };
+    }
+    const ids = await readJson({ ok: true, res }, idsSchema);
+    return "error" in ids ? { error: "INCERTAIN" } : { ids: ids.data.map((x) => x.id) };
   }
   async function postEvent(t: PlatformTokens, body: unknown): Promise<{ ok: true; eventId: number } | PlatformError> {
     const r = await writeUncertain("/v1.beta/invoice_events", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, t);
@@ -335,6 +397,57 @@ export function createSuperPdpPlatform(o: {
         if (row.success) invoices.push({ id: row.data.id, externalId: row.data.external_id ?? null, createdAt: row.data.created_at });
       }
       return { hasAfter: l.has_after, invoices, lastId };
+    },
+    async setVatRegime(t, p) {
+      const r = await call("/v1.beta/companies", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ vat_regime: p.vatRegime, has_vat_on_debits: p.hasVatOnDebits }) }, t);
+      return "ok" in r ? { ok: true } : r;
+    },
+    postB2cTransactions: (t, body) => postReport("/v1.beta/b2c_transactions", t, body),
+    postB2cPayments: (t, body) => postReport("/v1.beta/b2c_payments", t, body),
+    async listB2cTransactions(t, limit) {
+      const l = await getJson(`/v1.beta/b2c_transactions?${new URLSearchParams({ order: "desc", limit: String(limit) })}`, listSchema, t);
+      if ("error" in l) return l;
+      const out: ReportedTransaction[] = [];
+      for (const raw of l.data) {
+        const r = txRow.safeParse(raw);
+        if (!r.success) continue;
+        const x = r.data;
+        out.push({
+          id: x.id,
+          date: x.date,
+          category: x.category_code,
+          htCents: x.tax_exclusive_amount,
+          vatCents: x.tax_total,
+          subtotals: x.tax_subtotals.map((s) => ({ vatBp: s.tax_percent, htCents: s.taxable_amount, vatCents: s.tax_total })),
+        });
+      }
+      return out;
+    },
+    async listB2cPayments(t, limit) {
+      const l = await getJson(`/v1.beta/b2c_payments?${new URLSearchParams({ order: "desc", role_code: "SE", limit: String(limit) })}`, listSchema, t);
+      if ("error" in l) return l;
+      const out: ReportedPayment[] = [];
+      for (const raw of l.data) {
+        const r = payRow.safeParse(raw);
+        if (r.success) out.push({ id: r.data.id, date: r.data.date, subtotals: r.data.subtotals.map((s) => ({ vatBp: s.tax_percent, amountCents: s.amount })) });
+      }
+      return out;
+    },
+    async listEreportings(t, afterId, limit) {
+      const q = new URLSearchParams({ order: "asc", role_code: "SE", ...page(afterId, limit) });
+      const l = await getJson(`/v1.beta/ereportings?${q}`, ereportingPage, t);
+      if ("error" in l) return l;
+      const items = [];
+      let lastId: number | null = null;
+      for (const raw of l.data) {
+        const id = idOnly.safeParse(raw);
+        if (id.success) lastId = Math.max(lastId ?? 0, id.data.id);
+        const r = ereportingRow.safeParse(raw);
+        if (!r.success) continue;
+        const last = [...r.data.events].sort((a, b) => b.id - a.id)[0]!;
+        items.push({ id: r.data.id, kind: r.data.kind, start: r.data.start_period, end: r.data.end_period, status: last.status_code, at: last.created_at });
+      }
+      return { items, hasMore: l.has_more, lastId };
     },
     reportPayment(t, platformInvoiceId, p) {
       const amount = `${Math.trunc(p.amountCents / 100)}.${String(Math.abs(p.amountCents) % 100).padStart(2, "0")}`;

@@ -1,7 +1,9 @@
-import { listOrgsToSync, type Db } from "@timbak/db";
+import { listOrgsToSync, orgTerritory, withOrgContext, type Db } from "@timbak/db";
+import { isReportHour } from "@timbak/shared";
 import { DelayedError, Queue, Worker, type Job } from "bullmq";
 import { JOB_OPTIONS, redisConnection, SCHEDULE_TIMEOUT_MS } from "../actions/bull-scheduler.js";
 import type { EInvoicePlatform } from "../providers/einvoice.js";
+import { runReports } from "./report-job.js";
 import { runOutgoing } from "./send-job.js";
 import { runStatusRequest } from "./status-job.js";
 import { syncOrg } from "./sync.js";
@@ -20,7 +22,8 @@ export type EinvoiceJob =
   | { kind: "toutes" }
   | { kind: "lire"; orgId: string }
   | { kind: "statut"; orgId: string; requestId: string }
-  | { kind: "depot"; orgId: string; outgoingId: string };
+  | { kind: "depot"; orgId: string; outgoingId: string }
+  | { kind: "declarer"; orgId: string };
 
 export interface EinvoiceQueue {
   /** Lecture d'une entreprise (identifiant de tâche fixe par entreprise) ; rejette vite si la file est injoignable. */
@@ -30,12 +33,15 @@ export interface EinvoiceQueue {
   unscheduleStatus(requestId: string): Promise<void>;
   /** Dépôt d'une de nos factures, tout de suite (identifiant = essai de dépôt). Étape 3b. */
   scheduleDeposit(orgId: string, outgoingId: string): Promise<void>;
+  /** Déclarations de la nuit d'une entreprise (identifiant fixe : jamais deux en file). Étape 3c. */
+  enqueueReports(orgId: string): Promise<void>;
   close(): Promise<void>;
 }
 
 const syncJobId = (orgId: string) => `lire-${orgId}`;
 const statusJobId = (requestId: string) => `statut-${requestId}`;
 const depositJobId = (outgoingId: string) => `depot-${outgoingId}`;
+const reportsJobId = (orgId: string) => `declarer-${orgId}`;
 
 function withTimeout<T>(p: Promise<T>, ms = SCHEDULE_TIMEOUT_MS): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -63,6 +69,7 @@ export function createBullEinvoiceQueue(redisUrl: string): EinvoiceQueue & { que
       await withTimeout(queue.remove(statusJobId(requestId)));
     },
     scheduleDeposit: (orgId, outgoingId) => add({ kind: "depot", orgId, outgoingId }, depositJobId(outgoingId)),
+    enqueueReports: (orgId) => add({ kind: "declarer", orgId }, reportsJobId(orgId)),
     async close() {
       await withTimeout(queue.close()).catch(() => {});
       connection.disconnect();
@@ -71,8 +78,15 @@ export function createBullEinvoiceQueue(redisUrl: string): EinvoiceQueue & { que
 }
 
 /** Tests : file en mémoire. */
-export function createMemoryEinvoiceQueue(): EinvoiceQueue & { syncs: string[]; statuses: Map<string, { orgId: string; delayMs: number }>; deposits: { orgId: string; outgoingId: string }[]; failNext(): void } {
+export function createMemoryEinvoiceQueue(): EinvoiceQueue & {
+  syncs: string[];
+  statuses: Map<string, { orgId: string; delayMs: number }>;
+  deposits: { orgId: string; outgoingId: string }[];
+  reports: string[];
+  failNext(): void;
+} {
   const syncs: string[] = [];
+  const reports: string[] = [];
   const deposits: { orgId: string; outgoingId: string }[] = [];
   const statuses = new Map<string, { orgId: string; delayMs: number }>();
   let fail = false;
@@ -86,6 +100,7 @@ export function createMemoryEinvoiceQueue(): EinvoiceQueue & { syncs: string[]; 
     syncs,
     statuses,
     deposits,
+    reports,
     failNext: () => {
       fail = true;
     },
@@ -103,6 +118,10 @@ export function createMemoryEinvoiceQueue(): EinvoiceQueue & { syncs: string[]; 
     async scheduleDeposit(orgId, outgoingId) {
       check();
       deposits.push({ orgId, outgoingId });
+    },
+    async enqueueReports(orgId) {
+      check();
+      if (!reports.includes(orgId)) reports.push(orgId);
     },
     async close() {},
   };
@@ -133,11 +152,27 @@ export async function startEinvoiceWorker(deps: EinvoiceWorkerDeps): Promise<{ c
         const orgs = await listOrgsToSync(deps.db);
         for (const orgId of orgs) await q.enqueueSync(orgId).catch(() => log("lecture_non_planifiee", { orgId }));
         log("lectures_planifiees", { count: orgs.length });
+        // Étape 3c : déclarations entre 01:00 et 01:59, heure du territoire (une passe de 15 minutes au moins tombe
+        // dans l'heure ; la tâche ne refait rien de ce qui est déjà parti).
+        for (const orgId of orgs) {
+          const territory = await withOrgContext(deps.db, { orgId, role: "SYSTEM" }, (tx) => orgTerritory(tx));
+          if (isReportHour(now(), territory)) await q.enqueueReports(orgId).catch(() => log("declarations_non_planifiees", { orgId }));
+        }
         return;
       }
       if (data.kind === "lire") {
         const r = await syncOrg({ db: deps.db, platform: deps.platform, tokenKey: deps.tokenKey, now, log }, data.orgId);
         log("lecture", "error" in r ? { orgId: data.orgId, error: r.error } : { orgId: data.orgId, invoices: r.invoices, events: r.events });
+        return;
+      }
+      if (data.kind === "declarer") {
+        const r = await runReports({ db: deps.db, platform: deps.platform, tokenKey: deps.tokenKey, now, log }, data.orgId);
+        if ("retryAt" in r) {
+          // Lecture en cours pour cette entreprise : repoussée, jamais abandonnée (revue C1).
+          await job.moveToDelayed(r.retryAt.getTime(), token);
+          throw new DelayedError();
+        }
+        log("declarations", { orgId: data.orgId, result: "error" in r ? r.error : "skipped" in r ? r.skipped : `envoyes:${r.sent},refuses:${r.refused}` });
         return;
       }
       if (data.kind === "depot") {

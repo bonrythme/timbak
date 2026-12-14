@@ -11,7 +11,7 @@ const TONE_CLASS = { ok: "text-status-success", pending: "text-status-pending", 
  * Réglages › Factures électroniques (T2.4 étape 3a, ADR-032). Le seul bouton qui ouvre l'inscription à la plateforme
  * officielle (contrôle d'identité payé par Timbak) : le lien est fabriqué par le serveur, sous ses verrous.
  */
-export function ActiverFactures(props: { api: ApiClient; refreshKey: number; onVerifySiret: () => void; onBack: () => void }) {
+export function ActiverFactures(props: { api: ApiClient; refreshKey: number; onVerifySiret: () => void; onReports?: () => void; onBack: () => void }) {
   const [s, setS] = useState<EinvoiceStatusDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -78,6 +78,11 @@ export function ActiverFactures(props: { api: ApiClient; refreshKey: number; onV
           )}
           {s.state === "ACTIF" && s.lastSyncAt && <p className="text-base text-text-muted">Dernière lecture : {new Date(s.lastSyncAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</p>}
           {blocked && <Message tone="pending">{blocked}</Message>}
+          {s.state === "ACTIF" && props.onReports && (
+            <Button variant="secondary" className="self-start" onClick={props.onReports}>
+              Mes déclarations
+            </Button>
+          )}
           {s.blockedReason === "SIRET_A_COMPLETER" && (
             <Button variant="secondary" className="self-start" onClick={props.onVerifySiret}>
               Vérifier mon SIRET

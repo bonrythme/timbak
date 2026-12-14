@@ -29,6 +29,8 @@ export const organizationTaxSettings = pgTable(
     declarationPeriod: declarationPeriod("declaration_period"),
     /** T2.4 : activité mixte = vente + une activité de services ou libérale. Vide = une seule activité. */
     secondMicroActivity: taxActivityType("second_micro_activity"),
+    /** T2.4 étape 3c : rythme de la TVA (chaque mois / trimestre) ; vide en franchise et avant d'être demandé. */
+    vatPeriod: declarationPeriod("vat_period"),
     activityStart: date("activity_start", { mode: "string" }),
     chargesVat: chargesVat("charges_vat").notNull(),
     confirmedRates: jsonb("confirmed_rates").notNull(),
@@ -49,6 +51,7 @@ export const organizationTaxSettings = pgTable(
             OR (${t.microActivity} = 'VENTE' AND ${t.secondMicroActivity} IN ('SERVICES_BIC', 'LIBERAL_BNC', 'LIBERAL_CIPAV'))
             OR (${t.secondMicroActivity} = 'VENTE' AND ${t.microActivity} IN ('SERVICES_BIC', 'LIBERAL_BNC', 'LIBERAL_CIPAV'))))`,
     ),
+    check("tax_settings_vat_period", sql`${t.vatPeriod} IS NULL OR ${t.chargesVat} = 'YES'`),
     check("tax_settings_rates_array", sql`jsonb_typeof(${t.confirmedRates}) = 'array'`),
     index("tax_settings_org_latest_idx").on(t.organizationId, t.confirmedAt.desc()),
   ],

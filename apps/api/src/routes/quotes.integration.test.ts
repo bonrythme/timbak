@@ -180,6 +180,13 @@ describe("devis : routes du dirigeant", () => {
     const a = await newAdmin(t);
     const b = await newAdmin(t);
     expect((await req(t, "POST", "/clients", a.token, { ...client, name: "" })).statusCode).toBe(400);
+    // 3c : pays du client, code de deux lettres majuscules, France par défaut.
+    expect((await req(t, "POST", "/clients", a.token, { ...client, country: "be" })).statusCode).toBe(400);
+    expect((await req(t, "POST", "/clients", a.token, { ...client, country: "BEL" })).statusCode).toBe(400);
+    expect((await req(t, "POST", "/clients", a.token, client)).json()).toMatchObject({ country: "FR" });
+    const be = (await req(t, "POST", "/clients", a.token, { ...client, country: "BE" })).json();
+    expect(be).toMatchObject({ country: "BE" });
+    expect((await req(t, "PUT", `/clients/${be.id}`, a.token, { ...client, country: "DE" })).json()).toMatchObject({ country: "DE" });
     expect((await req(t, "POST", "/quotes", a.token, { clientId: null, site: null, note: null, validityDays: 0, depositBp: null, lines: [] })).statusCode).toBe(400);
     const id = (await req(t, "POST", "/quotes", a.token, { clientId: null, site: null, note: null, validityDays: 30, depositBp: null, lines: [] })).json().id as string;
     const calls: [Method, string, object?][] = [

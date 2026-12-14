@@ -1,9 +1,10 @@
-import { formatIsoDate, type AiBudgetDto, type DeclarationDtoOut, type Me, type OnboardingState, type ThresholdsDtoOut } from "@timbak/shared";
+import { formatIsoDate, type AiBudgetDto, type DeclarationDtoOut, type Me, type OnboardingState, type ReportsOverviewDto, type ThresholdsDtoOut } from "@timbak/shared";
 import type { ReactNode } from "react";
 import { BudgetCard } from "../components/BudgetCard.js";
 import { Card } from "../components/shadcn/card.js";
 import { PrimaryButton, Screen, SecondaryButton } from "../components/ui.js";
 import { refusedCardTitle } from "./einvoice/outgoing-label.js";
+import { homeReportCard } from "./einvoice/report-label.js";
 import { daysUntil, dueLabel, euros } from "./micro/micro-label.js";
 import type { MicroTab } from "./micro/MicroNav.js";
 import type { BankTab } from "./bank/BankNav.js";
@@ -21,7 +22,7 @@ export interface RefusedHome {
   firstId: string;
 }
 
-export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; onLogout: () => void }) {
+export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onLogout: () => void }) {
   const o = props.onboarding;
   // Une seule carte calme (ambre) quand les taux restent à confirmer ou ont changé depuis la confirmation.
   const taxesToCheck = o !== null && (o.taxes === null || o.taxesStale || o.taxesIncomplete);
@@ -66,6 +67,16 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
         <p className="text-base font-semibold text-status-warning">{refusedCardTitle(refused.labels)}</p>
         <p className="text-base text-text-body">Corrigez-la par un avoir et une nouvelle facture.</p>
         <SecondaryButton onClick={() => props.onRefused?.(refused)}>Voir</SecondaryButton>
+      </Card>,
+    );
+  // Déclarations (3c) : seulement quand une déclaration n'est pas partie, ou quand le rythme de TVA manque.
+  const rep = homeReportCard(props.reports ?? null);
+  if (rep && props.onReports)
+    cards.push(
+      <Card key="declarations" className={props.reports?.state === "BLOQUE" ? "border-status-warning/40" : "border-status-pending/40"}>
+        <p className={`text-base font-semibold ${props.reports?.state === "BLOQUE" ? "text-status-warning" : "text-status-pending"}`}>{rep.title}</p>
+        <p className="text-base text-text-body">{rep.text}</p>
+        <SecondaryButton onClick={() => props.onReports?.()}>{rep.button}</SecondaryButton>
       </Card>,
     );
   if ((props.toReview ?? 0) > 0 && props.onReceived)
@@ -133,7 +144,7 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
   return (
     <Screen title={`Bonjour ${props.me.user.displayName}`}>
       <p className="text-base text-text-muted">{props.me.organization.name}</p>
-      {/* 3 cartes au maximum, par priorité : TVA obligatoire, actions à valider, factures refusées ou rejetées, factures fournisseurs à regarder, virements à pointer, taux, déclaration URSSAF, seuil de TVA, budget de l'assistant, signature. */}
+      {/* 3 cartes au maximum, par priorité : TVA obligatoire, actions à valider, factures refusées ou rejetées, déclaration pas partie ou rythme de TVA, factures fournisseurs à regarder, virements à pointer, taux, déclaration URSSAF, seuil de TVA, budget de l'assistant, signature. */}
       {cards.slice(0, 3)}
       {props.me.role === "ADMIN" && (
         <PrimaryButton type="button" onClick={props.onTeam}>

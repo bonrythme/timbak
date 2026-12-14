@@ -535,3 +535,130 @@ describe("faux fournisseur : envoi (étape 3b)", () => {
     expect(await p.reportPayment(tok, 1, { amountCents: 1, paidOn: "2026-12-13" })).toEqual({ error: "INDISPONIBLE" });
   });
 });
+
+describe("SuperPDP : déclarations des ventes aux particuliers (étape 3c)", () => {
+  const TX = [
+    {
+      date: "2027-09-01",
+      category_code: "TPS1" as const,
+      currency: "EUR" as const,
+      role_code: "SE" as const,
+      tax_exclusive_amount: "500.00",
+      tax_total: "50.00",
+      tax_subtotals: [{ tax_percent: "10.00", taxable_amount: "500.00", tax_total: "50.00" }],
+    },
+  ];
+  const PAY = [{ date: "2027-09-02", subtotals: [{ tax_percent: "10.00", amount: "302.20", currency_code: "EUR" as const }] }];
+
+  it("régime de TVA : PATCH /companies avec vat_regime et has_vat_on_debits", async () => {
+    const { fn, calls } = fakeFetch(json(200, { vat_regime: "monthly", has_vat_on_debits: false }));
+    expect(await platform(fn).setVatRegime(TOKENS, { vatRegime: "monthly", hasVatOnDebits: false })).toEqual({ ok: true });
+    expect(calls[0]!.init.method).toBe("PATCH");
+    expect(calls[0]!.url.pathname).toBe("/v1.beta/companies");
+    expect(JSON.parse(bodyOf(calls[0]!))).toEqual({ vat_regime: "monthly", has_vat_on_debits: false });
+    expect(header(calls[0]!, "authorization")).toBe("Bearer acc-1");
+    expect(header(calls[0]!, "x-impersonate-company")).toBeNull();
+    expect(await platform(fakeFetch(json(401, {})).fn).setVatRegime(TOKENS, { vatRegime: "vat_exemption", hasVatOnDebits: false })).toEqual({ error: "NON_AUTORISE" });
+    expect(await platform(fakeFetch(json(429, {})).fn).setVatRegime(TOKENS, { vatRegime: "quarterly", hasVatOnDebits: true })).toEqual({ error: "INDISPONIBLE" });
+  });
+
+  it("totaux par jour : corps { data: [...] } exact, identifiants rendus", async () => {
+    const { fn, calls } = fakeFetch(json(200, { data: [{ id: 71, ...TX[0] }] }));
+    expect(await platform(fn).postB2cTransactions(TOKENS, TX)).toEqual({ ids: [71] });
+    expect(calls[0]!.init.method).toBe("POST");
+    expect(calls[0]!.url.pathname).toBe("/v1.beta/b2c_transactions");
+    expect(JSON.parse(bodyOf(calls[0]!))).toEqual({ data: TX });
+    expect(header(calls[0]!, "content-type")).toBe("application/json");
+  });
+
+  it("encaissements : corps { data: [...] } exact, identifiants rendus", async () => {
+    const { fn, calls } = fakeFetch(json(200, { has_more: false, data: [{ id: 81, ...PAY[0] }] }));
+    expect(await platform(fn).postB2cPayments(TOKENS, PAY)).toEqual({ ids: [81] });
+    expect(calls[0]!.url.pathname).toBe("/v1.beta/b2c_payments");
+    expect(JSON.parse(bodyOf(calls[0]!))).toEqual({ data: PAY });
+  });
+
+  it("envoi : réseau, 5xx ou réponse illisible → INCERTAIN ; 429 → INDISPONIBLE ; 400 → REFUSE avec message ; 401 → NON_AUTORISE", async () => {
+    const post = (r: Response | Error) => platform(fakeFetch(r).fn).postB2cTransactions(TOKENS, TX);
+    expect(await post(new TypeError("fetch failed"))).toEqual({ error: "INCERTAIN" });
+    expect(await post(json(502, {}))).toEqual({ error: "INCERTAIN" });
+    expect(await post(json(200, { nope: 1 }))).toEqual({ error: "INCERTAIN" });
+    expect(await post(json(429, {}))).toEqual({ error: "INDISPONIBLE" });
+    expect(await post(json(400, { message: "tax_percent is invalid" }))).toEqual({ error: "REFUSE", message: "tax_percent is invalid" });
+    expect(await post(json(400, {}))).toEqual({ error: "REFUSE" });
+    expect(await post(json(401, {}))).toEqual({ error: "NON_AUTORISE" });
+    expect(await platform(fakeFetch().fn).postB2cTransactions(TOKENS, [])).toEqual({ ids: [] });
+  });
+
+  it("derniers envois relus (ordre décroissant) : montants en centimes, lignes étranges sautées", async () => {
+    const { fn, calls } = fakeFetch(
+      json(200, {
+        has_more: false,
+        data: [
+          { id: 72, date: "2027-09-01", category_code: "TPS1", currency: "EUR", role_code: "SE", tax_exclusive_amount: "-500.0", tax_total: "-50", tax_subtotals: [{ tax_percent: "10.0", taxable_amount: "-500.0", tax_total: "-50" }] },
+          { id: 73, date: "x" },
+        ],
+      }),
+    );
+    expect(await platform(fn).listB2cTransactions(TOKENS, 100)).toEqual([
+      { id: 72, date: "2027-09-01", category: "TPS1", htCents: -50_000, vatCents: -5_000, subtotals: [{ vatBp: 1000, htCents: -50_000, vatCents: -5_000 }] },
+    ]);
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ order: "desc", limit: "100" });
+    const p = fakeFetch(json(200, { has_more: false, data: [{ id: 82, date: "2027-09-02", subtotals: [{ tax_percent: "10.00", amount: "302.20", currency_code: "EUR" }] }] }));
+    expect(await platform(p.fn).listB2cPayments(TOKENS, 100)).toEqual([{ id: 82, date: "2027-09-02", subtotals: [{ vatBp: 1000, amountCents: 30_220 }] }]);
+    expect(Object.fromEntries(p.calls[0]!.url.searchParams)).toEqual({ order: "desc", role_code: "SE", limit: "100" });
+  });
+
+  it("transmissions : ordre croissant, curseur, dernier statut, has_more", async () => {
+    const { fn, calls } = fakeFetch(
+      json(200, {
+        has_more: true,
+        data: [
+          {
+            id: 5,
+            company_id: 1,
+            kind: "transaction",
+            role_code: "SE",
+            start_period: "2027-09-01",
+            end_period: "2027-09-10",
+            events: [
+              { id: 2, status_code: "ppf:ereporting-ack", created_at: "2027-09-12T08:00:00Z" },
+              { id: 1, status_code: "ppf:ereporting", created_at: "2027-09-11T08:00:00Z" },
+            ],
+          },
+          { id: 6, kind: "payment" },
+        ],
+      }),
+    );
+    expect(await platform(fn).listEreportings(TOKENS, 4, 50)).toEqual({
+      hasMore: true,
+      lastId: 6,
+      items: [{ id: 5, kind: "transaction", start: "2027-09-01", end: "2027-09-10", status: "ppf:ereporting-ack", at: "2027-09-12T08:00:00Z" }],
+    });
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ order: "asc", role_code: "SE", starting_after_id: "4", limit: "50" });
+  });
+});
+
+describe("faux fournisseur : déclarations", () => {
+  const t = { accessToken: "fake-a.732829320.1", refreshToken: "r", accessExpiresAt: "2099-01-01T00:00:00Z" };
+  it("garde ce qu'il reçoit, rend des identifiants, simule panne, refus et réponse perdue ; transmission rejetée sur demande", async () => {
+    const p = createFakeEInvoicePlatform();
+    expect(await p.setVatRegime(t, { vatRegime: "vat_exemption", hasVatOnDebits: false })).toEqual({ ok: true });
+    expect(p.vatRegimes.get("732829320")).toEqual({ vatRegime: "vat_exemption", hasVatOnDebits: false });
+    const body = [{ date: "2027-09-01", category_code: "TPS1" as const, currency: "EUR" as const, role_code: "SE" as const, tax_exclusive_amount: "1.00", tax_total: "0.00", tax_subtotals: [{ tax_percent: "0.00", taxable_amount: "1.00", tax_total: "0.00" }] }];
+    const r = await p.postB2cTransactions(t, body);
+    expect("ids" in r ? r.ids.length : r).toBe(1);
+    expect(p.b2cTransactions.map((x) => x.body)).toEqual(body);
+    p.failNext("postB2cTransactions", "INCERTAIN", { applied: true });
+    expect(await p.postB2cTransactions(t, body)).toEqual({ error: "INCERTAIN" });
+    expect(p.b2cTransactions).toHaveLength(2);
+    expect(await p.listB2cTransactions(t, 10)).toHaveLength(2);
+    p.failNext("postB2cPayments", "REFUSE");
+    expect(await p.postB2cPayments(t, [{ date: "2027-09-01", subtotals: [{ tax_percent: "0.00", amount: "1.00", currency_code: "EUR" }] }])).toEqual({ error: "REFUSE" });
+    expect(p.b2cPayments).toHaveLength(0);
+    const id = p.addEreporting("732829320", { kind: "transaction", start: "2027-09-01", end: "2027-09-10", status: "ppf:ereporting-rejected" });
+    const l = await p.listEreportings(t, null, 10);
+    expect("error" in l ? l : l.items).toEqual([{ id, kind: "transaction", start: "2027-09-01", end: "2027-09-10", status: "ppf:ereporting-rejected", at: expect.any(String) }]);
+    expect(await p.listEreportings({ ...t, accessToken: "fake-a.111111111.1" }, null, 10)).toMatchObject({ items: [] });
+  });
+});

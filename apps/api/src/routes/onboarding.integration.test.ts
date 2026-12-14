@@ -215,3 +215,38 @@ describe("rythme de déclaration et 2e activité (T2.4)", () => {
     expect(s.taxes?.answers.declarationPeriod).toBeNull();
   });
 });
+
+describe("rythme de TVA (T2.4 étape 3c)", () => {
+  it("demandé quand l'entreprise facture la TVA, enregistré, gardé à la reconfirmation ; refusé en franchise ; salarié 403", async () => {
+    const t = testServer(app.db, new Date("2026-12-13T08:00:00Z"));
+    const admin = await newAdmin(t);
+    await req(t, "PUT", "/company/identity", admin, identity);
+    expect((await req(t, "PUT", "/settings/vat-period", admin, { vatPeriod: "MENSUELLE" })).json()).toEqual({ error: "TAUX_A_CONFIRMER" });
+    const p = await preview(t, admin);
+    if (p.status !== "OK") throw new Error("aperçu attendu");
+    await req(t, "POST", "/company/tax-settings", admin, { answers, rates: p.rates });
+    expect(await state(t, admin)).toMatchObject({ vatPeriod: null, vatPeriodMissing: true });
+
+    expect((await req(t, "PUT", "/settings/vat-period", admin, { vatPeriod: "CHAQUE_JOUR" })).statusCode).toBe(400);
+    expect((await req(t, "PUT", "/settings/vat-period", admin, { vatPeriod: "MENSUELLE", extra: 1 })).statusCode).toBe(400);
+    const field = await newField(t, admin);
+    expect((await req(t, "PUT", "/settings/vat-period", field, { vatPeriod: "MENSUELLE" })).statusCode).toBe(403);
+    expect((await req(t, "PUT", "/settings/vat-period", admin, { vatPeriod: "MENSUELLE" })).statusCode).toBe(204);
+    const s = await state(t, admin);
+    expect(s).toMatchObject({ vatPeriod: "MENSUELLE", vatPeriodMissing: false });
+    expect(s.taxes?.answers).toEqual(answers);
+
+    // Une nouvelle confirmation des taux garde le rythme de TVA déjà donné.
+    await req(t, "POST", "/company/tax-settings", admin, { answers, rates: p.rates });
+    expect(await state(t, admin)).toMatchObject({ vatPeriod: "MENSUELLE", vatPeriodMissing: false });
+
+    // Passage en franchise : plus de rythme, et le réglage est refusé.
+    const franchise: TaxAnswers = { ...answers, chargesVat: "NO" };
+    const pf = await preview(t, admin, franchise);
+    if (pf.status !== "OK") throw new Error("aperçu attendu");
+    await req(t, "POST", "/company/tax-settings", admin, { answers: franchise, rates: pf.rates });
+    expect(await state(t, admin)).toMatchObject({ vatPeriod: null, vatPeriodMissing: false });
+    const refused = await req(t, "PUT", "/settings/vat-period", admin, { vatPeriod: "TRIMESTRIELLE" });
+    expect([refused.statusCode, refused.json()]).toEqual([409, { error: "FRANCHISE_TVA" }]);
+  });
+});

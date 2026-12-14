@@ -141,6 +141,13 @@
       "when": 1797255205598,
       "tag": "0019_einvoice_payment_reports_retry",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797258261822,
+      "tag": "0020_einvoice_reports",
+      "breakpoints": true
     }
   ]
 }

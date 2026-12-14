@@ -14,7 +14,7 @@ export const OUTGOING_TONE_CLASS: Record<OutgoingTone, string> = {
 };
 
 /** Mots interdits à l'écran (CLAUDE.md § 7), vérifiés par les tests. */
-export const FORBIDDEN_WORDS = ["Factur-X", "PDP", "PPF", "Peppol", "XML", "OAuth", "KYC", "OCR", "API"];
+export const FORBIDDEN_WORDS = ["Factur-X", "PDP", "PPF", "Peppol", "XML", "OAuth", "KYC", "OCR", "API", "e-reporting", "B2C", "flux"];
 
 const STATUS: Record<EinvoiceInfoDto["label"], { text: string; tone: OutgoingTone }> = {
   EN_COURS: { text: "Envoi en cours", tone: "pending" },

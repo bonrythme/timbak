@@ -136,11 +136,8 @@ export function MesRecettes(props: {
         </div>
       )}
       <BottomActions>
-        {props.chargesVat ? (
-          <p className="text-base text-text-muted">Vous facturez la TVA : chaque recette passe par une facture.</p>
-        ) : (
-          <Button onClick={props.onAdd}>Ajouter une recette sans facture</Button>
-        )}
+        {/* T2.4 3c : avec la TVA, le taux est demandé à la saisie (le livre retient le montant hors taxe). */}
+        <Button onClick={props.onAdd}>Ajouter une recette sans facture</Button>
         <Button variant="secondary" onClick={props.onBack}>
           Retour à l'accueil
         </Button>

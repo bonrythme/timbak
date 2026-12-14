@@ -39,6 +39,11 @@ export const einvoiceConnections = pgTable(
     eventCursor: bigint("event_cursor", { mode: "number" }),
     /** Nos factures envoyées déjà lues (3b) ; les événements restent un seul flux (`event_cursor`). */
     outInvoiceCursor: bigint("out_invoice_cursor", { mode: "number" }),
+    /** 3c : dernier régime de TVA envoyé à la plateforme (`monthly`, `quarterly`, `vat_exemption`) et option débits. */
+    pushedVatRegime: text("pushed_vat_regime"),
+    pushedVatOnDebits: boolean("pushed_vat_on_debits"),
+    /** 3c : dernière transmission à l'administration lue chez la plateforme. */
+    reportsCursor: bigint("reports_cursor", { mode: "number" }),
     /** Première activation : les factures reçues avant arrivent « déjà traitées avant Timbak ». */
     activatedAt: timestamp("activated_at", { withTimezone: true }).notNull(),
     lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
@@ -369,5 +374,93 @@ export const einvoiceInvoiceData = pgTable(
     uniqueIndex("einvoice_invoice_data_invoice_uq").on(t.invoiceId),
     foreignKey({ name: "einvoice_invoice_data_invoice_same_org_fk", columns: [t.organizationId, t.invoiceId], foreignColumns: [invoices.organizationId, invoices.id] }),
     check("einvoice_invoice_data_size", sql`octet_length(${t.frozen}::text) BETWEEN 2 AND 1048576`),
+  ],
+);
+
+/*
+ * T2.4 étape 3c (ADR-034) : déclarations à l'administration par la plateforme (ventes aux particuliers et leurs
+ * encaissements, totaux par jour). Migration 0020. Chaque élément (facture, recette, paiement…) n'est rattaché qu'à
+ * un seul envoi ; un envoi garde le corps exact parti ; rien n'est jamais réécrit (corrections en négatif).
+ */
+export const einvoiceReportKind = pgEnum("einvoice_report_kind", ["TRANSACTIONS", "PAIEMENTS"]);
+export const einvoiceReportState = pgEnum("einvoice_report_state", ["EN_ATTENTE", "INCERTAIN", "ENVOYE", "REFUSE"]);
+export const einvoiceReportSource = pgEnum("einvoice_report_source", ["FACTURE", "RECETTE", "PAIEMENT", "ANNULATION_PAIEMENT", "REMBOURSEMENT"]);
+
+/** Un envoi de totaux par jour à la plateforme. */
+export const einvoiceReports = pgTable(
+  "einvoice_reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    kind: einvoiceReportKind("kind").notNull(),
+    state: einvoiceReportState("state").notNull(),
+    /** Corps exact envoyé (liste des totaux du jour), figé. */
+    payload: jsonb("payload").notNull(),
+    /** Totaux par jour pour l'écran (centimes), figés. */
+    days: jsonb("days").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    /** Identifiants rendus par la plateforme. */
+    platformIds: jsonb("platform_ids"),
+    failure: text("failure"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("einvoice_reports_org_id_uq").on(t.organizationId, t.id),
+    uniqueIndex("einvoice_reports_org_id_kind_uq").on(t.organizationId, t.id, t.kind),
+    check("einvoice_reports_payload", sql`jsonb_typeof(${t.payload}) = 'array' AND jsonb_array_length(${t.payload}) BETWEEN 1 AND 1000 AND jsonb_typeof(${t.days}) = 'array'`),
+    check("einvoice_reports_ids", sql`(${t.state}::text = 'ENVOYE') = (${t.platformIds} IS NOT NULL) AND (${t.platformIds} IS NULL OR jsonb_typeof(${t.platformIds}) = 'array')`),
+    check("einvoice_reports_failure", sql`(${t.failure} IS NULL OR ${t.state}::text = 'REFUSE') AND (${noCtrl(t.failure, 300)})`),
+    check("einvoice_reports_attempts", sql`${t.attempts} BETWEEN 0 AND 100`),
+    index("einvoice_reports_state_idx").on(t.organizationId, t.state),
+  ],
+);
+
+/** Élément déclaré : rattaché à un seul envoi, pour toujours (jamais déclaré deux fois). Ajout seulement. */
+export const einvoiceReportItems = pgTable(
+  "einvoice_report_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    reportId: uuid("report_id").notNull(),
+    /** Sorte de l'envoi : une recette sans facture part une fois dans chaque sorte (vente et encaissement). */
+    kind: einvoiceReportKind("kind").notNull(),
+    source: einvoiceReportSource("source").notNull(),
+    sourceId: uuid("source_id").notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("einvoice_report_items_source_uq").on(t.organizationId, t.kind, t.source, t.sourceId),
+    foreignKey({ name: "einvoice_report_items_report_same_org_fk", columns: [t.organizationId, t.reportId, t.kind], foreignColumns: [einvoiceReports.organizationId, einvoiceReports.id, einvoiceReports.kind] }),
+    index("einvoice_report_items_report_idx").on(t.organizationId, t.reportId),
+  ],
+);
+
+/** Transmissions à l'administration lues chez la plateforme (état et dates seulement). */
+export const einvoicePlatformReportings = pgTable(
+  "einvoice_platform_reportings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    platformId: bigint("platform_id", { mode: "number" }).notNull(),
+    kind: einvoiceReportKind("kind").notNull(),
+    startPeriod: date("start_period", { mode: "string" }).notNull(),
+    endPeriod: date("end_period", { mode: "string" }).notNull(),
+    lastStatus: text("last_status").notNull(),
+    statusAt: timestamp("status_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("einvoice_platform_reportings_platform_uq").on(t.organizationId, t.platformId),
+    check("einvoice_platform_reportings_status", sql`${t.lastStatus} ~ '^[a-z]{2,4}:[a-z0-9_-]{1,60}$'`),
+    check("einvoice_platform_reportings_period", sql`${t.startPeriod} <= ${t.endPeriod}`),
   ],
 );

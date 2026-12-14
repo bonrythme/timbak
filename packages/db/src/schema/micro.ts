@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, date, foreignKey, index, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, check, date, integer, foreignKey, index, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { invoices, lineNature, paymentMethod } from "./invoices.js";
 import { organizations } from "./organizations.js";
 import { territory } from "./tax-rates.js";
@@ -37,6 +37,8 @@ export const receiptEntries = pgTable(
     invoiceId: uuid("invoice_id"),
     reference: text("reference"),
     cancelsEntryId: uuid("cancels_entry_id"),
+    /** T2.4 étape 3c (ADR-034) : taux de TVA d'une recette sans facture d'une entreprise qui facture la TVA. */
+    vatBp: integer("vat_bp"),
     createdBy: uuid("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -46,6 +48,7 @@ export const receiptEntries = pgTable(
     foreignKey({ name: "receipt_entries_invoice_same_org_fk", columns: [t.organizationId, t.invoiceId], foreignColumns: [invoices.organizationId, invoices.id] }),
     foreignKey({ name: "receipt_entries_cancels_same_org_fk", columns: [t.organizationId, t.cancelsEntryId], foreignColumns: [t.organizationId, t.id] }),
     foreignKey({ name: "receipt_entries_creator_same_org_fk", columns: [t.organizationId, t.createdBy], foreignColumns: [users.organizationId, users.id] }),
+    check("receipt_entries_vat", sql`${t.vatBp} IS NULL OR ${t.vatBp} BETWEEN 0 AND 10000`),
     check("receipt_entries_amount", sql`${t.amountCents} BETWEEN 1 AND 10000000000`),
     check("receipt_entries_texts", sql`(${noCtrl(t.clientLabel, 120)}) AND (${noCtrl(t.reference, 60)})`),
     // Un remboursement renvoie toujours à une facture ; une recette sans facture n'en a pas.
