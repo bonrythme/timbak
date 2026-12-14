@@ -69,6 +69,9 @@ export const clientDtoSchema = z
     addressLine2: z.string().nullable(),
     postalCode: z.string().nullable(),
     city: z.string().nullable(),
+    /** Vide pour une fiche d'avant T2.3 : à choisir avant la première facture. */
+    kind: z.enum(CLIENT_KINDS).nullable(),
+    siren: z.string().nullable(),
     archived: z.boolean(),
   })
   .strict();

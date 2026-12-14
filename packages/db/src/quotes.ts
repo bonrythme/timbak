@@ -69,6 +69,8 @@ const toClientDto = (r: ClientRow): ClientDto => ({
   addressLine2: r.addressLine2,
   postalCode: r.postalCode,
   city: r.city,
+  kind: r.kind,
+  siren: r.siren,
   archived: r.archivedAt !== null,
 });
 
@@ -331,7 +333,7 @@ export async function getQuote(tx: Tx, id: string, today: string): Promise<Quote
   // Devis signé : le client tel qu'il a été figé à la signature (comme le PDF), jamais la fiche actuelle.
   const live = q.clientId ? await getClient(tx, q.clientId) : null;
   const snap = q.status === "BROUILLON" ? null : (q.clientSnapshot as ClientSnapshot | null);
-  const client = snap && live ? { ...snap, id: live.id, archived: live.archived } : live;
+  const client = snap && live ? { ...live, ...snap, id: live.id, archived: live.archived } : live;
   const byRate =
     q.status === "BROUILLON"
       ? t.totals!.byRate
