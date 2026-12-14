@@ -34,7 +34,7 @@ export function invoiceLabel(i: Pick<InvoiceListItemDto, "kind" | "status" | "st
 }
 
 /** Ce qui empêche d'émettre, et où aller pour le régler. */
-export type BlockerFix = "CLIENT" | "SETTINGS" | "TAXES" | "EDIT";
+export type BlockerFix = "CLIENT" | "SETTINGS" | "TAXES" | "EDIT" | "IDENTITY";
 export const ISSUE_BLOCKER_TEXT: Record<IssueBlocker, { text: string; fix: BlockerFix | null; action?: string }> = {
   CLIENT_INCOMPLET: { text: "La fiche du client est incomplète : adresse, et particulier ou professionnel.", fix: "CLIENT", action: "Compléter la fiche du client" },
   TVA_NUMERO_MANQUANT: { text: "Votre numéro de TVA doit figurer sur la facture.", fix: "SETTINGS", action: "Ajouter mon numéro de TVA" },
@@ -42,7 +42,7 @@ export const ISSUE_BLOCKER_TEXT: Record<IssueBlocker, { text: string; fix: Block
   TAUX_NON_CONFIRMES: { text: "Confirmez d'abord vos taux de TVA.", fix: "TAXES", action: "Confirmer mes taux" },
   AUCUNE_LIGNE: { text: "Ajoutez au moins une ligne.", fix: "EDIT", action: "Modifier la facture" },
   DATE_TRAVAUX_INVALIDE: { text: "La date des travaux ou de la vente ne peut être ni dans le futur, ni il y a plus d'un an.", fix: "EDIT", action: "Modifier la facture" },
-  IDENTITE_MANQUANTE: { text: "Complétez d'abord les informations de votre entreprise.", fix: null },
+  IDENTITE_MANQUANTE: { text: "Complétez d'abord les informations de votre entreprise (nom, adresse, numéro SIRET).", fix: "IDENTITY", action: "Compléter mon entreprise" },
 };
 
 /** Rappels en ambre, non bloquants. */

@@ -285,11 +285,14 @@ export async function issueBlockers(tx: Tx, inv: Pick<InvoiceRow, "clientId" | "
   if (!vat.settings || (vat.settings.chargesVat && lines.some((l) => !vat.rates.has(l.vatCategory as VatCategory)))) out.push("TAUX_NON_CONFIRMES");
   const settings = await getInvoiceSettings(tx);
   if (vat.settings?.chargesVat && !settings.vatNumberConfirmed) out.push("TVA_NUMERO_MANQUANT");
-  const [org] = await tx.select({ legalName: organizations.legalName, a: organizations.addressLine1, p: organizations.postalCode, c: organizations.city, form: organizations.legalFormCode }).from(organizations);
+  const [org] = await tx
+    .select({ legalName: organizations.legalName, a: organizations.addressLine1, p: organizations.postalCode, c: organizations.city, form: organizations.legalFormCode, siret: organizations.siret })
+    .from(organizations);
   if (org?.form?.startsWith("5") && !settings.shareCapitalCents) out.push("CAPITAL_MANQUANT");
   if (lines.length === 0) out.push("AUCUNE_LIGNE");
   if (!inv.operationDate || !operationDateValid(inv.operationDate, today)) out.push("DATE_TRAVAUX_INVALIDE");
-  if (!org?.legalName || !org.a || !org.p || !org.c) out.push("IDENTITE_MANQUANTE");
+  // Le SIREN du vendeur est une mention obligatoire : une facture émise ne se corrige plus, il doit y être.
+  if (!org?.legalName || !org.a || !org.p || !org.c || !org.siret) out.push("IDENTITE_MANQUANTE");
   return out;
 }
 

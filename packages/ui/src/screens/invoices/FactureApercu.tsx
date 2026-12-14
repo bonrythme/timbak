@@ -70,7 +70,7 @@ export function InvoiceBody({ i, children }: { i: InvoiceDetailDto; children?: R
  * Aperçu avant émission (T2.3). Un seul bouton principal : « Émettre la facture ». Rien n'est enregistré avant la fin
  * du bandeau de 5 s ; c'est le serveur qui numérote, fige taux et totaux, fabrique le PDF et sort le stock.
  */
-export function FactureApercu(props: { api: ApiClient; id: string; pending: boolean; onIssue: (i: InvoiceDetailDto) => void; onEdit: (i: InvoiceDetailDto) => void; onSettings: () => void; onTaxes: () => void; onBack: () => void }) {
+export function FactureApercu(props: { api: ApiClient; id: string; pending: boolean; onIssue: (i: InvoiceDetailDto) => void; onEdit: (i: InvoiceDetailDto) => void; onSettings: () => void; onTaxes: () => void; onIdentity: () => void; onBack: () => void }) {
   const [inv, setInv] = useState<InvoiceDetailDto | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -97,7 +97,7 @@ export function FactureApercu(props: { api: ApiClient; id: string; pending: bool
               <div key={b} className="flex flex-col gap-1">
                 <p className="text-base text-status-pending">{t.text}</p>
                 {t.fix && inv && (
-                  <Button variant="secondary" onClick={() => (t.fix === "SETTINGS" ? props.onSettings() : t.fix === "TAXES" ? props.onTaxes() : props.onEdit(inv))}>
+                  <Button variant="secondary" onClick={() => (t.fix === "SETTINGS" ? props.onSettings() : t.fix === "TAXES" ? props.onTaxes() : t.fix === "IDENTITY" ? props.onIdentity() : props.onEdit(inv))}>
                     {t.action}
                   </Button>
                 )}

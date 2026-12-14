@@ -12,9 +12,9 @@ import { BottomActions, Message, StepScreen } from "./common.js";
 
 /**
  * Parcours d'inscription du dirigeant (T1.1). L'état vient du serveur : il reprend à la bonne étape,
- * sur ordinateur comme sur mobile. `only` rouvre seulement l'écran des taux ou de la signature (depuis l'accueil).
+ * sur ordinateur comme sur mobile. `only` rouvre seulement l'écran des taux, de la signature (depuis l'accueil) ou de l'entreprise (depuis une facture).
  */
-export function Parcours(props: { api: ApiClient; only?: "TAXES" | "SIGNATURE"; onDone: () => void }) {
+export function Parcours(props: { api: ApiClient; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; onDone: () => void }) {
   const [state, setState] = useState<OnboardingState | null>(null);
   const [activityStart, setActivityStart] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,6 +53,7 @@ export function Parcours(props: { api: ApiClient; only?: "TAXES" | "SIGNATURE"; 
     isCorsica: postalCode ? isCorsica(postalCode) : false,
   };
 
+  if (props.only === "IDENTITY") return <EtapeEntreprise api={props.api} onDone={() => props.onDone()} />;
   if (props.only === "SIGNATURE") return <EtapeSignature api={props.api} step={null} onDone={props.onDone} />;
   if (props.only === "TAXES") {
     return <EtapeTaux api={props.api} step={null} defaults={taxDefaults} previous={state.taxes?.answers ?? null} onDone={props.onDone} />;

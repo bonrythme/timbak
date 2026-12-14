@@ -38,7 +38,7 @@ type View =
   | { name: "connexion"; email?: string; codeSent?: boolean }
   | { name: "inscription" }
   | { name: "code-acces" }
-  | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" }
+  | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
   | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null }
   | { name: "actions" }
   | { name: "verifier"; id: string }
@@ -95,6 +95,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
   const [view, setView] = useState<View>({ name: "chargement" });
   // Envois validés en délai d'annulation (bandeau), et message bref après coup.
   const [scheduled, setScheduled] = useState<Scheduled[]>([]);
+  /** Étapes dont le bandeau est fini mais dont la réponse du serveur n'est pas encore arrivée. */
+  const [inFlight, setInFlight] = useState<string[]>([]);
   const [message, setMessage] = useState<{ text: string; tone: "ok" | "info" } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const messageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -238,7 +240,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
   }
 
   function invoicePending(invoiceId: string): string | null {
-    for (const step of ["emission", "avoir", "correction", "paiement"] as const) if (scheduled.some((x) => x.id === invoiceKey(step, invoiceId))) return INVOICE_PENDING_TEXT[step];
+    for (const step of ["emission", "avoir", "correction", "paiement"] as const) if (isPending(invoiceKey(step, invoiceId))) return INVOICE_PENDING_TEXT[step];
     if (scheduled.some((x) => invoiceEmails.current.get(x.id)?.invoice.id === invoiceId)) return "Envoi au client en cours…";
     return null;
   }
@@ -273,12 +275,20 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     }
   }
 
+  function isPending(id: string): boolean {
+    return scheduled.some((x) => x.id === id) || inFlight.includes(id);
+  }
+
   async function runLocal(id: string, run: () => Promise<void>) {
+    // L'étape reste « en cours » jusqu'à la réponse du serveur : les boutons ne reviennent pas avant.
+    setInFlight((list) => [...list, id]);
     setScheduled((list) => list.filter((s) => s.id !== id));
     try {
       await run();
     } catch (e) {
       flash(errorMessage(e), "info");
+    } finally {
+      setInFlight((list) => list.filter((x) => x !== id));
     }
     setRefreshKey((n) => n + 1);
   }
@@ -405,7 +415,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     case "code-acces":
       return <CodeAcces api={api} onConnected={() => void enter()} onBack={() => setView({ name: "connexion" })} />;
     case "parcours":
-      return <Parcours api={api} {...(view.only ? { only: view.only } : {})} onDone={() => void enter()} />;
+      return <Parcours api={api} {...(view.only ? { only: view.only } : {})} onDone={() => (view.then ? setView(view.then) : void enter())} />;
     case "accueil":
       return (
         <Accueil
@@ -509,7 +519,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           api={api}
           quote={view.quote}
           result={view.result ?? null}
-          acceptPending={scheduled.some((s) => s.id === acceptKey(view.quote.id))}
+          acceptPending={isPending(acceptKey(view.quote.id))}
           canDownload={canDownload}
           onAccept={scheduleAccept}
           sendPending={scheduled.some((s) => quoteEmails.current.get(s.id)?.quote.id === view.quote.id)}
@@ -562,11 +572,12 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           key={`${view.id}-${refreshKey}`}
           api={api}
           id={view.id}
-          pending={scheduled.some((x) => x.id === invoiceKey("emission", view.id))}
+          pending={isPending(invoiceKey("emission", view.id))}
           onIssue={scheduleIssue}
           onEdit={(invoice) => setView({ name: "facture-brouillon", invoice })}
           onSettings={() => setView({ name: "reglages-factures", back: { name: "facture-apercu", id: view.id } })}
-          onTaxes={() => api.me().then((me) => setView({ name: "parcours", me, only: "TAXES" }), () => undefined)}
+          onTaxes={() => api.me().then((me) => setView({ name: "parcours", me, only: "TAXES", then: { name: "facture-apercu", id: view.id } }), () => undefined)}
+          onIdentity={() => api.me().then((me) => setView({ name: "parcours", me, only: "IDENTITY", then: { name: "facture-apercu", id: view.id } }), () => undefined)}
           onBack={() => setView({ name: "factures" })}
         />
       );

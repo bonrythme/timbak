@@ -15,6 +15,9 @@ test("facture sur mobile sans devis : entreprise sans TVA, émission et paiement
   const answers = { territory: "FR_METRO", isMicro: true, microActivity: "SERVICES_BIC", cfpCategory: "ARTISAN", vlOption: false, activityStart: "2025-03-01", chargesVat: "NO" };
   const preview = await (await request.post(`${API}/company/tax-settings/preview`, { headers: h, data: answers })).json();
   expect((await request.post(`${API}/company/tax-settings`, { headers: h, data: { answers, rates: preview.rates } })).ok()).toBe(true);
+  // Une facture exige le numéro SIRET du vendeur.
+  const identity = { siret: "73282932000074", legalName: "Menuiserie Paul", addressLine1: "1 rue du Bois", addressLine2: null, postalCode: "69001", city: "Lyon", legalFormCode: "1000", nafCode: null, nafNomenclature: null, source: "MANUAL" };
+  expect((await request.put(`${API}/company/identity`, { headers: h, data: identity })).ok()).toBe(true);
   await page.reload();
 
   await page.getByRole("button", { name: "Mes factures" }).click();
@@ -63,9 +66,21 @@ test("facture sur mobile sans devis : entreprise sans TVA, émission et paiement
   await expect(page.getByText("Annulé : rien n'a été enregistré.")).toBeVisible();
   await page.waitForTimeout(5500);
   await expect(page.getByText(/^À payer avant le/)).toBeVisible();
+  // Réponse du serveur lente : l'état « en cours » reste jusqu'à la réponse (pas de double paiement possible).
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/invoices/*/payments", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
   await page.getByRole("button", { name: "Le client a payé" }).click();
   await page.getByLabel("Moyen de paiement").selectOption("ESPECES");
   await page.getByRole("button", { name: "Enregistrer le paiement" }).click();
+  await page.waitForRequest((r) => r.url().includes("/payments") && r.method() === "POST", { timeout: 10_000 });
+  await page.waitForTimeout(500);
+  await expect(page.getByText("Paiement en cours d'enregistrement…")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Le client a payé" })).toHaveCount(0);
+  release();
   await expect(page.getByText(/^Payée le \d{2}\/\d{2}$/)).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText(/Espèces · 85,00 €/)).toBeVisible();
   expect(await page.locator("body").innerText()).not.toMatch(FORBIDDEN_WORDS);

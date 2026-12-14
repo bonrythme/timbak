@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, photoPng, signupViaApi, watchErrors } from "./support.js";
+import { API, checkReadable, FAKE_SIRETS, finishOnboardingViaApi, FORBIDDEN_WORDS, photoPng, signupViaApi, watchErrors } from "./support.js";
 
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T2.3";
 mkdirSync(CAPTURES, { recursive: true });
@@ -65,6 +65,20 @@ test("facturer un devis accepté : émettre, payé, avoir partiel avec retour en
   await shot(page, "02-reglages");
   await page.getByRole("button", { name: "Enregistrer" }).click();
   await expect(page.getByRole("heading", { name: "Vérifier avant d'émettre" })).toBeVisible();
+  // Entreprise sans numéro SIRET → « Compléter mon entreprise » → retour à l'aperçu.
+  await expect(page.getByText("Complétez d'abord les informations de votre entreprise (nom, adresse, numéro SIRET).")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Émettre la facture" })).toBeDisabled();
+  await page.getByRole("button", { name: "Compléter mon entreprise" }).click();
+  await page.getByLabel("Numéro SIRET (14 chiffres)").fill(FAKE_SIRETS.boutiqueMetropole);
+  await page.getByRole("button", { name: "Rechercher" }).click();
+  await page.getByRole("button", { name: "C'est bien mon entreprise" }).click();
+  await expect(page.getByRole("heading", { name: "Vérifier avant d'émettre" })).toBeVisible();
+  // La boutique de l'annuaire est une société : son capital doit aussi figurer.
+  await page.getByRole("button", { name: "Ajouter mon capital" }).click();
+  await page.getByLabel("Capital (sociétés seulement, en euros)").fill("1 000");
+  await page.getByRole("button", { name: "Enregistrer" }).click();
+  await expect(page.getByRole("heading", { name: "Vérifier avant d'émettre" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Émettre la facture" })).toBeEnabled();
   await expect(page.getByText("453,60 €").first()).toBeVisible();
   expect(await page.locator("main").innerText()).not.toMatch(FORBIDDEN_WORDS);
   await shot(page, "03-apercu");

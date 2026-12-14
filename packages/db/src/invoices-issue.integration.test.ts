@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FrozenInvoice, InvoiceDraftInput } from "@timbak/shared";
 import { createCatalogItem, recordStockMovement } from "./catalog.js";
 import { putInvoiceSettings, setCounterStart } from "./invoice-settings.js";
-import { createInvoiceDraft, draftFromQuote, getInvoice, issueInvoice, saveInvoiceDraft, type IssueDeps } from "./invoices.js";
+import { createInvoiceDraft, draftFromQuote, getInvoice, InvoiceStockError, issueInvoice, saveInvoiceDraft, type IssueDeps } from "./invoices.js";
 import { withOrgContext, type OrgContext } from "./org-context.js";
 import { acceptQuote, cancelQuote, createClient, createDraft, getQuote, signQuote } from "./quotes.js";
 import { auditLogs, invoiceDocuments, invoiceLines, invoices, organizationTaxSettings, organizations, stockLevels, stockMovements } from "./schema/index.js";
@@ -124,6 +124,53 @@ describe("émission d'une facture", () => {
     expect((await as(o, (tx) => getInvoice(tx, id, TODAY)))!.status).toBe("BROUILLON");
     const r = await issue(o, id);
     expect("number" in r && r.number).toBe("F-2026-0001");
+  });
+
+  it("le stock lève après l'attribution du numéro : rien n'est enregistré, le numéro suivant est le même", async () => {
+    const o = await readyOrg("EmitStk");
+    const itemId = await newArticle(o, 5_000);
+    // Ligne en kilos sur un article compté à la pièce : le mouvement de stock est refusé pendant l'émission.
+    const id = await newDraft(o, [{ ...pose, catalogItemId: itemId, label: "Radiateur", unit: "KG", qtyMilli: 1_500, nature: "BIEN" }]);
+    await expect(issue(o, id)).rejects.toBeInstanceOf(InvoiceStockError);
+    expect(await countAs(owner, "invoice_counters", `organization_id = '${o.orgId}'`)).toBe(0);
+    expect(await countAs(owner, "invoice_documents", `organization_id = '${o.orgId}'`)).toBe(0);
+    expect(await level(itemId)).toEqual({ physical: 5_000, reserved: 0 });
+    const ok = await newDraft(o);
+    const r = await issue(o, ok);
+    expect("number" in r && r.number).toBe("F-2026-0001");
+  });
+
+  it("entreprise sans SIRET : IDENTITE_MANQUANTE, rien n'est émis", async () => {
+    const o = await readyOrg("EmitSiret");
+    await owner.db.update(organizations).set({ siret: null }).where(eq(organizations.id, o.orgId));
+    const id = await newDraft(o);
+    expect(await issue(o, id)).toEqual({ error: "IDENTITE_MANQUANTE" });
+  });
+
+  it("mouvement de stock pendant qu'une ligne de facture référence l'article : pas d'attente (verrou sans clé)", async () => {
+    const o = await readyOrg("EmitLock");
+    const itemId = await newArticle(o, 5_000);
+    // Une autre transaction tient le verrou posé par une clé étrangère (insertion d'une ligne qui référence l'article).
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const holder = as(o, async (tx) => {
+      await tx.execute(sql`select id from catalog_items where id = ${itemId} for key share`);
+      locked();
+      await held;
+    });
+    await isLocked;
+    try {
+      const r = await as(o, async (tx) => {
+        await tx.execute(sql`set local lock_timeout = '1s'`);
+        return recordStockMovement(tx, { itemId, kind: "RECEPTION", qtyMilli: 1_000 });
+      });
+      expect("level" in r && r.level.physicalMilli).toBe(6_000);
+    } finally {
+      release();
+      await holder;
+    }
   });
 
   it("double clic : la 2e émission reçoit PAS_UN_BROUILLON ; brouillon modifié depuis l'aperçu : FACTURE_CHANGEE", async () => {
