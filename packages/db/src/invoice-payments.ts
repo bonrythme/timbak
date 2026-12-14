@@ -3,6 +3,7 @@ import type { PaymentRequest } from "@timbak/shared";
 import { liveMatchOfPayment } from "./bank-links.js";
 import { cancelPaymentReport, queuePaymentReport } from "./einvoice-outgoing.js";
 import { lockInvoice } from "./invoices.js";
+import { withdrawStaleReminders } from "./reminders.js";
 import { netCashed } from "./micro.js";
 import type { Tx } from "./org-context.js";
 import { auditLogs, invoicePayments } from "./schema/index.js";
@@ -29,6 +30,8 @@ export async function recordPayment(tx: Tx, invoiceId: string, req: PaymentReque
   await tx.insert(auditLogs).values({ organizationId: ORG, userId: USER, action: "INVOICE_PAYMENT_RECORDED", entityType: "INVOICE_PAYMENT", entityId: p!.id });
   // T2.4 étape 3b (ADR-033) : « Encaissée » envoyé à la lecture suivante si la facture est déposée et que la règle le demande.
   await queuePaymentReport(tx, p!.id);
+  // T2.5 (ADR-035) : le reste à payer a changé, la relance à valider n'est plus juste.
+  await withdrawStaleReminders(tx, invoiceId);
   return { id: p!.id };
 }
 
@@ -55,6 +58,7 @@ export async function cancelPayment(tx: Tx, invoiceId: string, paymentId: string
   await tx.insert(auditLogs).values({ organizationId: ORG, userId: USER, action: "INVOICE_PAYMENT_CANCELLED", entityType: "INVOICE_PAYMENT", entityId: paymentId });
   // Étape 3b : « Encaissée » pas encore parti → annulé ; déjà parti → reste (annulation déjà au journal).
   await cancelPaymentReport(tx, paymentId, new Date());
+  await withdrawStaleReminders(tx, invoiceId);
   void c;
   return "OK";
 }

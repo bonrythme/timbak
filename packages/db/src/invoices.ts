@@ -42,6 +42,7 @@ import {
   type VatCategory,
 } from "@timbak/shared";
 import { outgoingForInvoices } from "./einvoice-outgoing.js";
+import { withdrawStaleReminders } from "./reminders.js";
 import { moveMatchToPayment } from "./bank-links.js";
 import { getInvoiceSettings } from "./invoice-settings.js";
 import {
@@ -1143,6 +1144,8 @@ export async function issueCreditNote(tx: Tx, invoiceId: string, req: Omit<Credi
       for (const itemId of lockOrder(back.keys())) await move(tx, { itemId, kind: "RETOUR_CLIENT", qtyMilli: back.get(itemId)!, source: { kind: "FACTURE", id: avoir.id } });
     },
   });
+  // T2.5 (ADR-035) : reste à payer changé ou facture annulée, la relance à valider n'est plus juste.
+  await withdrawStaleReminders(tx, invoiceId);
   return { id: avoir.id, ...r };
 }
 

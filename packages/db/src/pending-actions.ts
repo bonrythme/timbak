@@ -102,6 +102,18 @@ export async function rejectPendingAction(tx: Tx, input: { id: string; userId: s
   return { ok: true };
 }
 
+/**
+ * Mise à l'écart par Timbak (relances, ADR-035) : comme « Ignorer », mais sans utilisateur (`user_id` nul dans
+ * l'historique) ; l'étape n'est donc pas consommée. Permise en contexte ADMIN comme SYSTEM (déclencheur 0006).
+ */
+export async function withdrawPendingAction(tx: Tx, id: string): Promise<boolean> {
+  const row = await lockAction(tx, id);
+  if (!row || row.status !== "PENDING_APPROVAL") return false;
+  await tx.update(pendingActions).set({ status: "REJECTED", updatedAt: sql`now()` }).where(and(eq(pendingActions.id, row.id), eq(pendingActions.status, "PENDING_APPROVAL")));
+  await logEvent(tx, row, "REJECTED", null);
+  return true;
+}
+
 /** Ajuster (email, relance d'impayé — ADR-035) : objet et texte seulement ; destinataire, montant et pièce ne changent pas. */
 export async function adjustPendingAction(
   tx: Tx,
