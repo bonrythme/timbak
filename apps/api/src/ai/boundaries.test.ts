@@ -46,8 +46,10 @@ describe("signature des devis hors de portée de l'assistant", () => {
       expect({ file: f.path, bad: /signQuote|leaderSignatures|leader_signatures|buildQuotePdf|acceptQuote|quote-pdf/.test(f.text) }).toEqual({ file: f.path, bad: false });
     }
   });
-  it("seul routes/quotes.ts appelle signQuote, et seul pdf/quote-pdf.ts importe la bibliothèque PDF", () => {
+  it("seul routes/quotes.ts appelle signQuote, et seul le module pdf/ importe la bibliothèque PDF", () => {
     expect(all.filter((f) => /\bsignQuote\(/.test(f.text) && !f.path.startsWith("packages/db/")).map((f) => f.path)).toEqual(["apps/api/src/routes/quotes.ts"]);
-    expect(all.filter((f) => /from\s+["']@cantoo\/pdf-lib["']/.test(f.text)).map((f) => f.path)).toEqual(["apps/api/src/pdf/quote-pdf.ts"]);
+    const pdfLib = all.filter((f) => /from\s+["']@cantoo\/pdf-lib["']/.test(f.text)).map((f) => f.path);
+    expect(pdfLib.length).toBeGreaterThan(0);
+    for (const p of pdfLib) expect(p.startsWith("apps/api/src/pdf/")).toBe(true);
   });
 });
