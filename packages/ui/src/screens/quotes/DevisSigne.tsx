@@ -1,4 +1,4 @@
-import { formatQuantity, type AcceptResultDto, type QuoteDetailDto } from "@timbak/shared";
+import { formatCents, formatQuantity, percentLabel, type AcceptResultDto, type QuoteDetailDto } from "@timbak/shared";
 import { useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
@@ -6,6 +6,7 @@ import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { frDate, frDateParis, frTimeParis, quoteStateLabel } from "./quote-label.js";
 import { QuoteBody } from "./QuoteBody.js";
+import { depositStateLabel } from "../invoices/invoice-label.js";
 
 type Confirm = "accept-expired" | "refuse" | "correct" | "cancel" | null;
 
@@ -31,6 +32,8 @@ export function DevisSigne(props: {
   onCorrected: (draft: QuoteDetailDto) => void;
   /** Devis accepté : préparer la facture (T2.3). */
   onInvoice?: (q: QuoteDetailDto) => Promise<void>;
+  /** Devis accepté : demander un acompte (T2.3 étape 2). */
+  onDeposit?: (q: QuoteDetailDto) => Promise<void>;
   onOpenInvoice?: (invoiceId: string) => void;
   onBack: () => void;
 }) {
@@ -43,13 +46,19 @@ export function DevisSigne(props: {
   const sendable = q.status === "SIGNE" || q.status === "ACCEPTE";
   // Devis accepté pas encore facturé : « Facturer ce devis » devient l'action principale (T2.3).
   const toInvoice = q.status === "ACCEPTE" && q.invoice === null && props.onInvoice !== undefined;
+  // Acomptes (T2.3 étape 2) : émis et pas annulés. Avec un acompte émis, l'action principale devient « Facturer le
+  // solde » ; sans acompte émis, « Demander l'acompte de 30 % » l'est si le devis en prévoit un (conception §5).
+  const liveDeposits = q.deposits.filter((d) => d.state !== "BROUILLON" && d.state !== "ANNULEE_PAR_AVOIR");
+  const canDeposit = toInvoice && props.onDeposit !== undefined;
+  const depositFirst = canDeposit && liveDeposits.length === 0 && q.depositBp !== null;
 
-  async function invoice() {
-    if (!props.onInvoice) return;
+  async function invoice(kind: "invoice" | "deposit" = "invoice") {
+    const run = kind === "deposit" ? props.onDeposit : props.onInvoice;
+    if (!run) return;
     setBusy(true);
     setError(null);
     try {
-      await props.onInvoice(q);
+      await run(q);
     } catch (e) {
       setError(errorMessage(e, "facture"));
       setBusy(false);
@@ -116,6 +125,19 @@ export function DevisSigne(props: {
           {q.invoice.number ? `Facturé : ${q.invoice.number}` : "Facture en brouillon : la reprendre"}
         </Button>
       )}
+      {q.deposits.length > 0 && (
+        <section aria-label="Acomptes" className="flex flex-col gap-1">
+          {q.deposits.map((d) => {
+            const s = depositStateLabel(d.state);
+            return (
+              <Button key={d.id} variant="link" className="amount w-auto justify-start" onClick={() => props.onOpenInvoice?.(d.id)}>
+                {d.number ? `Acompte ${d.number} · ${formatCents(d.totalTtcCents ?? 0)} · ` : "Acompte en brouillon : le reprendre"}
+                {d.number && <span className={TONE_CLASS[s.tone]}>{s.text}</span>}
+              </Button>
+            );
+          })}
+        </section>
+      )}
       {error && <Message tone="warning">{error}</Message>}
       {r && !r.alreadyAccepted && (
         <section aria-label="Stock" className="flex flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-4">
@@ -142,9 +164,19 @@ export function DevisSigne(props: {
         </section>
       )}
       <BottomActions>
+        {depositFirst && (
+          <Button disabled={busy} onClick={() => void invoice("deposit")}>
+            Demander l'acompte de {percentLabel(q.depositBp!)}
+          </Button>
+        )}
         {toInvoice && (
-          <Button disabled={busy} onClick={() => void invoice()}>
-            Facturer ce devis
+          <Button variant={depositFirst ? "link" : "primary"} disabled={busy} onClick={() => void invoice()}>
+            {liveDeposits.length > 0 ? "Facturer le solde" : "Facturer ce devis"}
+          </Button>
+        )}
+        {canDeposit && !depositFirst && (
+          <Button variant="link" disabled={busy} onClick={() => void invoice("deposit")}>
+            {liveDeposits.length > 0 ? "Demander un autre acompte" : "Demander un acompte"}
           </Button>
         )}
         {sendable && !props.sendPending && (
@@ -170,7 +202,7 @@ export function DevisSigne(props: {
             </Button>
           </>
         )}
-        {q.status === "ACCEPTE" && !q.invoice && (
+        {q.status === "ACCEPTE" && !q.invoice && liveDeposits.length === 0 && (
           <Button variant="link" disabled={busy} onClick={() => setConfirm("cancel")}>
             Annuler ce devis
           </Button>

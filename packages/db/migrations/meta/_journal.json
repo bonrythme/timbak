@@ -92,6 +92,13 @@
       "when": 1797217603795,
       "tag": "0012_invoices",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797227161810,
+      "tag": "0013_invoice_deposits",
+      "breakpoints": true
     }
   ]
 }

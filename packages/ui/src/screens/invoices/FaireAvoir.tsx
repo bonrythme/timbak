@@ -46,7 +46,8 @@ export function FaireAvoir(props: { invoice: InvoiceDetailDto; onSchedule: (req:
       <form id="faire-avoir" onSubmit={submit} className="flex flex-col gap-4">
         <fieldset className="flex flex-col gap-2 border-0 p-0">
           <legend className="pb-2 text-base font-semibold text-text-primary">Que voulez-vous reprendre ?</legend>
-          {(["TOUT", "LIGNES"] as const).map((m) => (
+          {/* Une facture d'acompte s'annule en entier (ADR-029). */}
+          {(props.invoice.kind === "ACOMPTE" ? (["TOUT"] as const) : (["TOUT", "LIGNES"] as const)).map((m) => (
             <label key={m} className="flex min-h-12 items-center gap-3 rounded-[16px] border border-[var(--border-card)] bg-chrome-surface px-4 text-base text-text-primary">
               <input type="radio" name="mode" value={m} checked={mode === m} onChange={() => setMode(m)} className="size-5" />
               {m === "TOUT" ? "Toute la facture (ce qui reste)" : "Certaines lignes"}

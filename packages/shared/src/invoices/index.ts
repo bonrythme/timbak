@@ -3,6 +3,7 @@ export * from "./number.js";
 export * from "./dates.js";
 export * from "./nature.js";
 export * from "./credit.js";
+export * from "./deposit.js";
 export * from "./balance.js";
 export * from "./identifiers.js";
 export * from "./mentions.js";

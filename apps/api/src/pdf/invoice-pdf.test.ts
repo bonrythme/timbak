@@ -133,6 +133,69 @@ describe("buildInvoicePdf", () => {
     expect(t).not.toContain("Net à payer");
   });
 
+  it("facture d'acompte : titre, devis, une ligne par taux, net à payer", async () => {
+    const t = await text({
+      ...pro,
+      kind: "ACOMPTE",
+      number: "F-2026-0002",
+      lines: [{ label: "Acompte de 30 % sur le devis D-2026-0003", unit: "FORFAIT", qtyMilli: 1000, unitPriceCents: 15_390, vatBp: 850, lineTotalCents: 15_390, nature: "SERVICE" }],
+      byRate: [{ vatBp: 850, baseCents: 15_390, vatCents: 1308 }],
+      totalHtCents: 15_390,
+      totalVatCents: 1308,
+      totalTtcCents: 16_698,
+    });
+    for (const s of ["FACTURE D'ACOMPTE", "Facture d'acompte n° F-2026-0002", "Devis : D-2026-0003", "Acompte de 30 % sur le devis D-2026-0003", "166,98 €", "Net à payer", "À payer avant le : 13/01/2027"]) expect(t).toContain(s);
+  });
+
+  const solde: FrozenInvoice = {
+    ...pro,
+    deductions: [{ number: "F-2026-0002", issuedOn: "2026-12-01", totalHtCents: 15_390, totalVatCents: 1308, totalTtcCents: 16_698 }],
+    works: { byRate: pro.byRate, totalHtCents: 51_300, totalVatCents: 4361, totalTtcCents: 55_661 },
+    byRate: [{ vatBp: 850, baseCents: 35_910, vatCents: 3053 }],
+    totalHtCents: 35_910,
+    totalVatCents: 3053,
+    totalTtcCents: 38_963,
+  };
+
+  it("facture de solde : travaux, tableau des acomptes déduits, reste à payer", async () => {
+    const t = await text(solde);
+    for (const s of [
+      "FACTURE DE SOLDE",
+      "Facture de solde n° F-2026-0001",
+      "Total TTC des travaux",
+      "556,61 €",
+      "Acomptes déduits",
+      "F-2026-0002",
+      "01/12/2026",
+      "153,90 €",
+      "13,08 €",
+      "-166,98 €",
+      "Reste à payer HT",
+      "359,10 €",
+      "TVA 8,50 % sur 359,10 €",
+      "30,53 €",
+      "Reste à payer TTC",
+      "389,63 €",
+    ])
+      expect(t).toContain(s);
+    expect(t).not.toContain("Net à payer");
+    expect(Buffer.from(await buildInvoicePdf(solde)).equals(Buffer.from(await buildInvoicePdf(solde)))).toBe(true);
+  });
+
+  it("avoir d'une facture de solde : montants nets, part déjà réglée par les acomptes rappelée", async () => {
+    const { deductions: _d, works: _w, ...net } = solde;
+    const t = await text({
+      ...net,
+      kind: "AVOIR",
+      number: "A-2026-0002",
+      credited: { number: "F-2026-0001", issuedOn: "2026-12-14" },
+      coveredByDeposits: { totalHtCents: 15_390, totalVatCents: 1308, totalTtcCents: 16_698 },
+    });
+    expect(t).toContain("Se rapporte à la facture F-2026-0001 du 14/12/2026");
+    expect(t).toContain("-389,63 €");
+    expect(t).toContain("Part déjà réglée par les acomptes, non remboursée par cet avoir : 166,98 € TTC");
+  });
+
   it("120 lignes : plusieurs pages numérotées, en-tête du tableau répété", async () => {
     const many = { ...pro, lines: Array.from({ length: 120 }, (_, i) => ({ ...pro.lines[0]!, label: `Ligne ${i + 1}` })) };
     const pdf = await buildInvoicePdf(many);

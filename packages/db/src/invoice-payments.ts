@@ -18,7 +18,7 @@ export type PaymentError = "INTROUVABLE" | "PAS_UNE_FACTURE_EMISE";
 export async function recordPayment(tx: Tx, invoiceId: string, req: PaymentRequest, userId: string): Promise<{ id: string } | { error: PaymentError }> {
   const inv = await lockInvoice(tx, invoiceId);
   if (!inv) return { error: "INTROUVABLE" };
-  if (inv.kind !== "FACTURE" || inv.status !== "EMISE") return { error: "PAS_UNE_FACTURE_EMISE" };
+  if (inv.kind === "AVOIR" || inv.status !== "EMISE") return { error: "PAS_UNE_FACTURE_EMISE" };
   const [p] = await tx
     .insert(invoicePayments)
     .values({ organizationId: ORG, invoiceId, paidOn: req.paidOn, method: req.method, amountCents: req.amountCents, createdBy: userId })
@@ -31,7 +31,7 @@ export async function recordPayment(tx: Tx, invoiceId: string, req: PaymentReque
 export async function cancelPayment(tx: Tx, invoiceId: string, paymentId: string, userId: string): Promise<"OK" | PaymentError | "PAIEMENT_INTROUVABLE" | "PAIEMENT_DEJA_ANNULE"> {
   const inv = await lockInvoice(tx, invoiceId);
   if (!inv) return "INTROUVABLE";
-  if (inv.kind !== "FACTURE" || inv.status !== "EMISE") return "PAS_UNE_FACTURE_EMISE";
+  if (inv.kind === "AVOIR" || inv.status !== "EMISE") return "PAS_UNE_FACTURE_EMISE";
   const [p] = await tx
     .select()
     .from(invoicePayments)

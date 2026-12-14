@@ -4,6 +4,7 @@ import {
   correctInvoice,
   createInvoiceDraft,
   deleteInvoiceDraft,
+  draftDepositFromQuote,
   draftFromQuote,
   getInvoice,
   getInvoiceEmailDraft,
@@ -15,6 +16,7 @@ import {
   prepareInvoiceEmail,
   putInvoiceSettings,
   recordPayment,
+  saveDepositDraft,
   saveInvoiceDraft,
   setCounterStart,
   withOrgContext,
@@ -27,6 +29,7 @@ import {
 import {
   counterStartSchema,
   creditNoteRequestSchema,
+  depositDraftInputSchema,
   invoiceDetailDtoSchema,
   invoiceEmailDraftSchema,
   invoiceDraftInputSchema,
@@ -147,6 +150,16 @@ export function invoiceRoutes(app: FastifyInstance, deps: InvoiceDeps): void {
     return reply.code(201).send(await detail(auth, r.id));
   });
 
+  /** « Demander un acompte » : brouillon de facture d'acompte sur un devis accepté (plusieurs possibles). */
+  app.post("/quotes/:id/deposit-invoice", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const auth = authOf(request);
+    const r = await run(auth, async (tx) => draftDepositFromQuote(tx, id, auth.userId, await todayFor(tx, deps.now())));
+    if ("error" in r) return fail(reply, r.error);
+    return reply.code(201).send(await detail(auth, r.id));
+  });
+
   app.get("/invoices/:id", { config: ADMIN_ONLY }, async (request, reply) => {
     const id = idOf(request.params, reply);
     if (!id) return reply;
@@ -156,9 +169,17 @@ export function invoiceRoutes(app: FastifyInstance, deps: InvoiceDeps): void {
   app.put("/invoices/:id", { config: ADMIN_ONLY }, async (request, reply) => {
     const id = idOf(request.params, reply);
     if (!id) return reply;
+    const auth = authOf(request);
+    // Facture d'acompte : on enregistre son mode (devis, pourcentage ou montant), jamais des lignes.
+    const isDeposit = typeof request.body === "object" && request.body !== null && "mode" in request.body;
+    if (isDeposit) {
+      const dep = depositDraftInputSchema.safeParse(request.body);
+      if (!dep.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
+      const r = await run(auth, (tx) => saveDepositDraft(tx, id, dep.data));
+      return r === "OK" ? await detail(auth, id) : fail(reply, r);
+    }
     const body = invoiceDraftInputSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
-    const auth = authOf(request);
     const r = await run(auth, (tx) => saveInvoiceDraft(tx, id, body.data));
     return r === "OK" ? await detail(auth, id) : fail(reply, r);
   });

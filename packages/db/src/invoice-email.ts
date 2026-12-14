@@ -22,6 +22,7 @@ export async function getInvoiceEmailDraft(tx: Tx, id: string, today: string, us
   const companyName = org?.legalName ?? org?.name ?? "";
   const m = defaultInvoiceEmail({
     kind: i.kind,
+    balance: i.deductions.length > 0,
     number: i.number,
     companyName,
     senderName: me?.displayName ?? null,

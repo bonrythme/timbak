@@ -1,10 +1,13 @@
 /** Factures et avoirs (T2.3, ADR-028) : valeurs alignées sur les énumérations de la migration 0012. */
-export const INVOICE_KINDS = ["FACTURE", "AVOIR"] as const;
+/** `ACOMPTE` : facture d'acompte (T2.3 étape 2, ADR-029), numérotée dans la série F comme les factures. */
+export const INVOICE_KINDS = ["FACTURE", "AVOIR", "ACOMPTE"] as const;
 export type InvoiceKind = (typeof INVOICE_KINDS)[number];
 export const INVOICE_STATUSES = ["BROUILLON", "EMISE"] as const;
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 export const INVOICE_SERIES = ["F", "A"] as const;
 export type InvoiceSeries = (typeof INVOICE_SERIES)[number];
+/** Série d'un type de document : A pour les avoirs, F pour les factures et les factures d'acompte. */
+export const seriesOf = (kind: InvoiceKind): InvoiceSeries => (kind === "AVOIR" ? "A" : "F");
 export const LINE_NATURES = ["BIEN", "SERVICE"] as const;
 export type LineNature = (typeof LINE_NATURES)[number];
 export const OPERATION_NATURES = ["BIENS", "SERVICES", "BIENS_ET_SERVICES"] as const;

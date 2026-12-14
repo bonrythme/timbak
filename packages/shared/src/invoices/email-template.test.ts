@@ -15,6 +15,14 @@ describe("email d'une facture ou d'un avoir", () => {
       text: "Bonjour,\n\nVeuillez trouver ci-joint notre avoir n° A-2026-0001 d'un montant de 54,00 € TTC, qui se rapporte à la facture n° F-2026-0012.\n\nCordialement,\nPLOMBERIE DU LAGON",
     });
   });
+  it("facture d'acompte et facture de solde : le mot juste dans l'objet et le texte", () => {
+    const a = defaultInvoiceEmail({ kind: "ACOMPTE", number: "F-2026-0013", companyName: "PLOMBERIE DU LAGON", senderName: null, totalTtcCents: 13_608, dueOn: "2027-01-12" });
+    expect(a.subject).toBe("Facture d'acompte F-2026-0013 — PLOMBERIE DU LAGON");
+    expect(a.text).toContain("notre facture d'acompte n° F-2026-0013 d'un montant de 136,08 € TTC, à régler avant le 12/01/2027.");
+    const s = defaultInvoiceEmail({ kind: "FACTURE", balance: true, number: "F-2026-0014", companyName: "PLOMBERIE DU LAGON", senderName: null, totalTtcCents: 31_752, dueOn: "2027-01-12" });
+    expect(s.subject).toBe("Facture de solde F-2026-0014 — PLOMBERIE DU LAGON");
+    expect(s.text).toContain("notre facture de solde n° F-2026-0014 d'un montant de 317,52 € TTC (acomptes déduits)");
+  });
   it("nom de la pièce jointe", () => {
     expect(invoiceAttachmentName("F-2026-0012")).toBe("Facture-F-2026-0012.pdf");
     expect(invoiceAttachmentName("A-2026-0001")).toBe("Avoir-A-2026-0001.pdf");

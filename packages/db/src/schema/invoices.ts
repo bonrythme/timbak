@@ -18,7 +18,9 @@ const noCtrl = (c: unknown, max: number) => sql`${c} IS NULL OR (char_length(${c
 const noCtrlMultiline = (c: unknown, max: number) =>
   sql`${c} IS NULL OR (char_length(${c}) BETWEEN 1 AND ${sql.raw(String(max))} AND ${c} !~ '[\\x01-\\x09\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f]')`;
 
-export const invoiceKind = pgEnum("invoice_kind", ["FACTURE", "AVOIR"]);
+export const invoiceKind = pgEnum("invoice_kind", ["FACTURE", "AVOIR", "ACOMPTE"]);
+/** Facture d'acompte : acompte prévu au devis, pourcentage du devis (points de base) ou montant TTC (centimes). */
+export const depositMode = pgEnum("deposit_mode", ["DEVIS", "POURCENTAGE", "MONTANT"]);
 export const invoiceStatus = pgEnum("invoice_status", ["BROUILLON", "EMISE"]);
 export const invoiceSeries = pgEnum("invoice_series", ["F", "A"]);
 export const lineNature = pgEnum("line_nature", ["BIEN", "SERVICE"]);
@@ -67,6 +69,9 @@ export const invoices = pgTable(
     creditedInvoiceId: uuid("credited_invoice_id"),
     /** Copie faite par « Corriger cette facture » : la facture corrigée. */
     correctsInvoiceId: uuid("corrects_invoice_id"),
+    /** Facture d'acompte seulement : comment le montant est choisi, et sa valeur (nulle pour `DEVIS`). */
+    depositMode: depositMode("deposit_mode"),
+    depositValue: bigint("deposit_value", { mode: "number" }),
     site: text("site"),
     operationDate: date("operation_date", { mode: "string" }),
     purchaseOrder: text("purchase_order"),
@@ -106,7 +111,23 @@ export const invoices = pgTable(
     check("invoices_note", noCtrlMultiline(t.note, 1000)),
     check("invoices_purchase_order", noCtrl(t.purchaseOrder, 60)),
     // Un avoir crédite toujours une facture ; une facture n'en crédite aucune.
-    check("invoices_kind_links", sql`(${t.kind} = 'AVOIR') = (${t.creditedInvoiceId} IS NOT NULL) AND (${t.kind} = 'FACTURE' OR (${t.quoteId} IS NULL AND ${t.correctsInvoiceId} IS NULL))`),
+    // Comparaisons en texte : la valeur `ACOMPTE` est ajoutée dans la même migration (0013).
+    check(
+      "invoices_kind_links",
+      sql`(${t.kind}::text = 'AVOIR') = (${t.creditedInvoiceId} IS NOT NULL) AND (${t.kind}::text <> 'AVOIR' OR (${t.quoteId} IS NULL AND ${t.correctsInvoiceId} IS NULL))
+          AND (${t.kind}::text <> 'ACOMPTE' OR ${t.quoteId} IS NOT NULL)`,
+    ),
+    // Une facture d'acompte porte son mode ; aucune autre n'en porte.
+    check(
+      "invoices_deposit",
+      sql`(${t.kind}::text = 'ACOMPTE') = (${t.depositMode} IS NOT NULL)
+          AND CASE ${t.depositMode}::text
+                WHEN 'DEVIS' THEN ${t.depositValue} IS NULL
+                WHEN 'POURCENTAGE' THEN ${t.depositValue} BETWEEN 1 AND 10000
+                WHEN 'MONTANT' THEN ${t.depositValue} BETWEEN 1 AND 10000000000
+                ELSE ${t.depositValue} IS NULL
+              END`,
+    ),
     // Une facture émise porte tout ce qui a été figé ; un brouillon n'en porte rien.
     check(
       "invoices_issued_fields",
@@ -114,7 +135,7 @@ export const invoices = pgTable(
             ${t.series} IS NULL AND ${t.year} IS NULL AND ${t.seq} IS NULL AND ${t.number} IS NULL AND ${t.issuedOn} IS NULL AND ${t.dueOn} IS NULL
             AND ${t.totalTtcCents} IS NULL AND ${t.companySnapshot} IS NULL AND ${t.issuedBy} IS NULL AND ${t.issuedAt} IS NULL
           ELSE
-            ${t.series} IS NOT NULL AND ${t.series}::text = CASE ${t.kind} WHEN 'FACTURE' THEN 'F' ELSE 'A' END
+            ${t.series} IS NOT NULL AND ${t.series}::text = CASE ${t.kind}::text WHEN 'AVOIR' THEN 'A' ELSE 'F' END
             AND ${t.year} BETWEEN 2000 AND 2999 AND ${t.seq} >= 1
             AND ${t.number} = ${t.series}::text || '-' || ${t.year}::text || '-' || lpad(${t.seq}::text, greatest(4, char_length(${t.seq}::text)), '0')
             AND ${t.issuedOn} IS NOT NULL AND extract(year FROM ${t.issuedOn}) = ${t.year} AND ${t.dueOn} >= ${t.issuedOn}
@@ -259,5 +280,37 @@ export const invoicePayments = pgTable(
     check("invoice_payments_amount", sql`${t.amountCents} BETWEEN 1 AND 10000000000`),
     check("invoice_payments_note", noCtrl(t.note, 200)),
     index("invoice_payments_org_invoice_idx").on(t.organizationId, t.invoiceId),
+  ],
+);
+
+/**
+ * Acomptes déduits par une facture de solde (T2.3 étape 2, ADR-029) : une ligne par acompte et par taux, écrite à
+ * l'émission du solde puis figée (numéro et date de l'acompte recopiés). Sans TVA : un seul taux 0.
+ */
+export const invoiceDepositDeductions = pgTable(
+  "invoice_deposit_deductions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    /** La facture de solde. */
+    invoiceId: uuid("invoice_id").notNull(),
+    /** La facture d'acompte déduite. */
+    depositInvoiceId: uuid("deposit_invoice_id").notNull(),
+    depositNumber: text("deposit_number").notNull(),
+    depositIssuedOn: date("deposit_issued_on", { mode: "string" }).notNull(),
+    vatBp: integer("vat_bp").notNull(),
+    baseCents: bigint("base_cents", { mode: "number" }).notNull(),
+    vatCents: bigint("vat_cents", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("invoice_deposit_deductions_org_id_uq").on(t.organizationId, t.id),
+    uniqueIndex("invoice_deposit_deductions_line_uq").on(t.invoiceId, t.depositInvoiceId, t.vatBp),
+    foreignKey({ name: "invoice_deposit_deductions_invoice_same_org_fk", columns: [t.organizationId, t.invoiceId], foreignColumns: [invoices.organizationId, invoices.id] }),
+    foreignKey({ name: "invoice_deposit_deductions_deposit_same_org_fk", columns: [t.organizationId, t.depositInvoiceId], foreignColumns: [invoices.organizationId, invoices.id] }),
+    check("invoice_deposit_deductions_values", sql`${t.vatBp} BETWEEN 0 AND 10000 AND ${t.baseCents} >= 0 AND ${t.vatCents} >= 0 AND ${t.baseCents} + ${t.vatCents} > 0`),
+    check("invoice_deposit_deductions_number", sql`${t.depositNumber} ~ '^F-[0-9]{4}-[0-9]{4,}$'`),
+    index("invoice_deposit_deductions_org_deposit_idx").on(t.organizationId, t.depositInvoiceId),
   ],
 );
