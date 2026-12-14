@@ -135,6 +135,7 @@ describe("identifiants", () => {
 describe("mentions choisies par le code", () => {
   const ctx: MentionContext = {
     issuedOn: "2026-12-14",
+    territory: "FR_METRO",
     chargesVat: true,
     company: { isIndividual: false, isCommercialCompany: true, shareCapitalCents: 100_000, registration: "RCS Saint-Denis 812 345 678" },
     clientKind: "PROFESSIONNEL",
@@ -143,8 +144,12 @@ describe("mentions choisies par le code", () => {
     insurance: { insurerName: null, insurancePolicy: null, insuranceArea: null },
   };
   it("franchise selon la date d'émission", () => {
-    expect(franchiseMention("2026-12-31")).toBe("TVA non applicable, article 293 B du CGI");
-    expect(franchiseMention("2027-01-01")).toBe("TVA non applicable, article L. 233-3 du CIBS");
+    expect(franchiseMention("2026-12-31", "FR_METRO")).toBe("TVA non applicable, article 293 B du CGI");
+    expect(franchiseMention("2027-01-01", "FR_METRO")).toBe("TVA non applicable, article L. 233-3 du CIBS");
+  });
+  it("hors métropole : on garde 293 B (toléré jusqu'au 30/06/2028), L. 233-3 ne vise que la métropole", () => {
+    expect(franchiseMention("2027-01-02", "REUNION")).toBe("TVA non applicable, article 293 B du CGI");
+    expect(franchiseMention("2027-01-02", "MARTINIQUE")).toBe("TVA non applicable, article 293 B du CGI");
   });
   it("client professionnel : indemnité de 40 €, pas de garantie de conformité", () => {
     const m = invoiceMentions(ctx);

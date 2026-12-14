@@ -1,15 +1,23 @@
+import type { Territory } from "../tax-rates/schemas.js";
 import type { ClientKind } from "./constants.js";
 
 /** Date à partir de laquelle la franchise de TVA cite le CIBS (ordonnance n° 2026-671 ; 293 B toléré jusqu'au 30/06/2028). */
 export const FRANCHISE_CIBS_FROM = "2027-01-01";
 
-/** Mention de franchise de TVA selon la date du document (facture ou devis). */
-export function franchiseMention(documentDate: string): string {
-  return documentDate < FRANCHISE_CIBS_FROM ? "TVA non applicable, article 293 B du CGI" : "TVA non applicable, article L. 233-3 du CIBS";
+/**
+ * Mention de franchise de TVA selon la date et le territoire du document (facture ou devis).
+ * L'article L. 233-3 du CIBS (Légifrance, en vigueur le 01/01/2027) vise l'entreprise rattachée à la métropole :
+ * hors métropole, on garde la référence 293 B, tolérée jusqu'au 30/06/2028, en attendant de vérifier l'article dédié.
+ */
+export function franchiseMention(documentDate: string, territory: Territory): string {
+  return territory === "FR_METRO" && documentDate >= FRANCHISE_CIBS_FROM
+    ? "TVA non applicable, article L. 233-3 du CIBS"
+    : "TVA non applicable, article 293 B du CGI";
 }
 
 export interface MentionContext {
   issuedOn: string;
+  territory: Territory;
   chargesVat: boolean;
   company: { isIndividual: boolean; isCommercialCompany: boolean; shareCapitalCents: number | null; registration: string | null };
   clientKind: ClientKind;
@@ -46,7 +54,7 @@ export function invoiceMentions(c: MentionContext): Mentions {
     individualTag: c.company.isIndividual ? "EI" : null,
     capital: c.company.isCommercialCompany && c.company.shareCapitalCents ? `Capital : ${euros(c.company.shareCapitalCents)}` : null,
     registration: c.company.registration,
-    franchise: c.chargesVat ? null : franchiseMention(c.issuedOn),
+    franchise: c.chargesVat ? null : franchiseMention(c.issuedOn, c.territory),
     latePenalty: c.settings.latePenaltyText,
     lateIndemnity: c.clientKind === "PROFESSIONNEL" ? "Indemnité forfaitaire pour frais de recouvrement en cas de retard de paiement : 40 €" : null,
     discount: `Escompte pour paiement anticipé : ${c.settings.discountText}`,

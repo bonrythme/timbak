@@ -41,6 +41,8 @@ export {
   getQuote,
   getQuotePdf,
   getQuoteSettings,
+  orgTerritory,
+  orgToday,
   listClients,
   listQuotes,
   lockOrder,

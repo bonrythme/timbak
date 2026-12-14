@@ -9,6 +9,7 @@ import {
   formatQtyNumber,
   pdfSafeText,
   stampLayout,
+  franchiseMention,
   type FrozenQuote,
   type StampIdentity,
 } from "@timbak/shared";
@@ -227,7 +228,7 @@ function totals(w: Writer, q: FrozenQuote): void {
     w.y += 15;
   }
   if (!q.chargesVat) {
-    w.text("TVA non applicable, article 293 B du CGI", xr, w.y + 11, { size: 9.5, align: "right" });
+    w.text(franchiseMention(q.signedOn, q.territory), xr, w.y + 11, { size: 9.5, align: "right" });
     w.y += 16;
   }
   w.y += 10;

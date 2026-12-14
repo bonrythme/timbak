@@ -8,7 +8,7 @@ import {
   findRate,
   formatQuoteNumber,
   legalFormLabel,
-  parisDate,
+  localDate,
   quoteTotals,
   stockStatus,
   taxRateSchema,
@@ -150,7 +150,22 @@ export interface VatContext {
   rates: Map<VatCategory, number>;
 }
 
-/** Taux de TVA en vigueur à `today` (Paris) pour le territoire confirmé : jamais devinés (règle 5). */
+/** Territoire confirmé par le dirigeant (`FR_METRO` tant que rien n'est confirmé). */
+export async function orgTerritory(tx: Tx): Promise<Territory> {
+  const [s] = await tx
+    .select({ territory: organizationTaxSettings.territory })
+    .from(organizationTaxSettings)
+    .orderBy(desc(organizationTaxSettings.confirmedAt))
+    .limit(1);
+  return s?.territory ?? "FR_METRO";
+}
+
+/** Date du jour (`AAAA-MM-JJ`) à l'heure locale du territoire confirmé (ADR-028). */
+export async function orgToday(tx: Tx, now: Date): Promise<string> {
+  return localDate(now, await orgTerritory(tx));
+}
+
+/** Taux de TVA en vigueur à `today` (date locale du territoire) pour le territoire confirmé : jamais devinés (règle 5). */
 export async function vatContext(tx: Tx, today: string): Promise<VatContext> {
   const [s] = await tx
     .select({ territory: organizationTaxSettings.territory, chargesVat: organizationTaxSettings.chargesVat })
@@ -424,7 +439,8 @@ export async function signQuote(tx: Tx, id: string, deps: SignDeps): Promise<{ n
   if (!q) return { error: "INTROUVABLE" };
   if (q.status !== "BROUILLON") return { error: "PAS_UN_BROUILLON" };
   if (q.updatedAt.toISOString() !== deps.seen.updatedAt) return { error: "DEVIS_CHANGE" };
-  const today = parisDate(deps.now);
+  const territory = await orgTerritory(tx);
+  const today = localDate(deps.now, territory);
   const lines = await loadLines(tx, id);
   const vat = await vatContext(tx, today);
   const blockers = await signBlockers(tx, q, lines, vat);
@@ -501,6 +517,7 @@ export async function signQuote(tx: Tx, id: string, deps: SignDeps): Promise<{ n
     totalTtcCents: totals.totalTtcCents,
     depositBp: q.depositBp,
     depositCents: deposit,
+    territory,
   };
 
   // Lignes et totaux d'abord (le devis est encore un brouillon), puis le PDF, le journal, et enfin le statut.
