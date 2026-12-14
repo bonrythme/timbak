@@ -1,0 +1,73 @@
+import { z } from "zod";
+import { isoDateSchema } from "../tax-rates/schemas.js";
+import { RECEIVED_STATES, REFUSAL_REASON_KEYS, STATUS_KINDS, type RefusalReason } from "./states.js";
+
+/*
+ * Requêtes et réponses des routes « Factures électroniques » et « Factures reçues » (T2.4 étape 3a, ADR-032).
+ * Dirigeant seulement : le salarié reçoit 403 et aucune donnée.
+ */
+
+const cents = z.number().int().min(-100_000_000_000).max(100_000_000_000);
+const plainNote = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine((s) => !/[\u0000-\u001f\u007f-\u009f]/.test(s), "caractère de contrôle");
+
+export const CONNECTION_STATES = ["AUCUN", "EN_VERIFICATION", "NON_INSCRIT", "ACTIF", "A_RECONNECTER", "DEBRANCHE"] as const;
+export type EinvoiceConnectionState = (typeof CONNECTION_STATES)[number];
+
+export const einvoiceStatusSchema = z.object({
+  state: z.enum(CONNECTION_STATES),
+  activatedAt: z.string().nullable(),
+  lastSyncAt: z.string().nullable(),
+  toReview: z.number().int().min(0),
+  /** Activation possible ? Sinon, pourquoi (SIRET à compléter, déjà activée ailleurs…). */
+  canActivate: z.boolean(),
+  blockedReason: z.string().nullable(),
+});
+export type EinvoiceStatusDto = z.infer<typeof einvoiceStatusSchema>;
+
+export const activationResponseSchema = z.object({ url: z.string().url() });
+
+export const REQUEST_STATES = ["EN_ATTENTE", "ANNULEE", "ENVOYEE", "REFUSEE_PAR_PLATEFORME", "INCERTAINE"] as const;
+
+export const receivedInvoiceSummarySchema = z.object({
+  id: z.string().uuid(),
+  sellerName: z.string().nullable(),
+  number: z.string().nullable(),
+  issueDate: z.string().nullable(),
+  dueDate: z.string().nullable(),
+  totalTtcCents: cents.nullable(),
+  isCreditNote: z.boolean(),
+  amountsToCheck: z.boolean(),
+  state: z.enum(RECEIVED_STATES),
+  receivedAt: z.string(),
+  /** Dernière demande d'envoi de statut (en attente, incertaine, refusée…), pour l'affichage. */
+  request: z.object({ id: z.string().uuid(), kind: z.enum(STATUS_KINDS), state: z.enum(REQUEST_STATES) }).nullable(),
+});
+export type ReceivedInvoiceSummaryDto = z.infer<typeof receivedInvoiceSummarySchema>;
+
+export const receivedInvoiceListSchema = z.object({ invoices: z.array(receivedInvoiceSummarySchema) });
+
+export const receivedInvoiceDetailSchema = receivedInvoiceSummarySchema.extend({
+  sellerSiren: z.string().nullable(),
+  currency: z.string().nullable(),
+  totalHtCents: cents.nullable(),
+  totalVatCents: cents.nullable(),
+  vat: z.array(z.object({ rateBp: z.number().int(), baseCents: cents, vatCents: cents })),
+  /** Le déblocage d'un envoi incertain est possible (une actualisation a eu lieu depuis, sans notre statut). */
+  canUnblock: z.boolean(),
+});
+export type ReceivedInvoiceDetailDto = z.infer<typeof receivedInvoiceDetailSchema>;
+
+export const statusRequestBodySchema = z
+  .discriminatedUnion("kind", [
+    z.object({ kind: z.literal("VALIDEE") }).strict(),
+    z.object({ kind: z.literal("PAYEE"), paidOn: isoDateSchema }).strict(),
+    z.object({ kind: z.literal("REFUSEE"), reason: z.enum(REFUSAL_REASON_KEYS as [RefusalReason, ...RefusalReason[]]), note: plainNote.nullable().optional() }).strict(),
+  ]);
+export type StatusRequestBody = z.infer<typeof statusRequestBodySchema>;
+
+export const statusRequestResponseSchema = z.object({ requestId: z.string().uuid(), executeAt: z.string() });
