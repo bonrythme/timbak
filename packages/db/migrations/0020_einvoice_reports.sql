@@ -47,6 +47,7 @@ CREATE TABLE "einvoice_reports" (
 	CONSTRAINT "einvoice_reports_attempts" CHECK ("einvoice_reports"."attempts" BETWEEN 0 AND 100)
 );
 --> statement-breakpoint
+ALTER TABLE "audit_logs" DROP CONSTRAINT "audit_logs_entity";--> statement-breakpoint
 CREATE UNIQUE INDEX "einvoice_reports_org_id_uq" ON "einvoice_reports" USING btree ("organization_id","id");--> statement-breakpoint
 CREATE UNIQUE INDEX "einvoice_reports_org_id_kind_uq" ON "einvoice_reports" USING btree ("organization_id","id","kind");--> statement-breakpoint
 ALTER TABLE "organization_tax_settings" ADD COLUMN "vat_period" "declaration_period";--> statement-breakpoint
@@ -64,6 +65,7 @@ CREATE UNIQUE INDEX "einvoice_report_items_source_uq" ON "einvoice_report_items"
 CREATE INDEX "einvoice_report_items_report_idx" ON "einvoice_report_items" USING btree ("organization_id","report_id");--> statement-breakpoint
 CREATE INDEX "einvoice_reports_state_idx" ON "einvoice_reports" USING btree ("organization_id","state");--> statement-breakpoint
 ALTER TABLE "organization_tax_settings" ADD CONSTRAINT "tax_settings_vat_period" CHECK ("organization_tax_settings"."vat_period" IS NULL OR "organization_tax_settings"."charges_vat" = 'YES');--> statement-breakpoint
+ALTER TABLE "audit_logs" ADD CONSTRAINT "audit_logs_entity" CHECK ("audit_logs"."entity_type" IN ('QUOTE', 'INVOICE', 'INVOICE_PAYMENT', 'BANK_IMPORT', 'BANK_MATCH', 'EINVOICE_CONNECTION', 'RECEIVED_INVOICE', 'EINVOICE_REPORT'));--> statement-breakpoint
 ALTER TABLE "clients" ADD CONSTRAINT "clients_country" CHECK ("clients"."country" ~ '^[A-Z]{2}$');--> statement-breakpoint
 ALTER TABLE "receipt_entries" ADD CONSTRAINT "receipt_entries_vat" CHECK ("receipt_entries"."vat_bp" IS NULL OR "receipt_entries"."vat_bp" BETWEEN 0 AND 10000);
 --> statement-breakpoint

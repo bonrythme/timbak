@@ -1,5 +1,5 @@
 {
-  "id": "87f68ad3-bac1-45c9-80c7-4a7a9560c87e",
+  "id": "c000879d-8a27-4245-8712-ec80b4d45df0",
   "prevId": "180980e7-498c-492d-806a-2aa5de71be71",
   "version": "7",
   "dialect": "postgresql",
@@ -2155,7 +2155,7 @@
       "checkConstraints": {
         "audit_logs_entity": {
           "name": "audit_logs_entity",
-          "value": "\"audit_logs\".\"entity_type\" IN ('QUOTE', 'INVOICE', 'INVOICE_PAYMENT', 'BANK_IMPORT', 'BANK_MATCH', 'EINVOICE_CONNECTION', 'RECEIVED_INVOICE')"
+          "value": "\"audit_logs\".\"entity_type\" IN ('QUOTE', 'INVOICE', 'INVOICE_PAYMENT', 'BANK_IMPORT', 'BANK_MATCH', 'EINVOICE_CONNECTION', 'RECEIVED_INVOICE', 'EINVOICE_REPORT')"
         },
         "audit_logs_sha256": {
           "name": "audit_logs_sha256",

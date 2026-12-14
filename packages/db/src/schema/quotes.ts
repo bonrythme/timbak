@@ -255,7 +255,7 @@ export const auditLogs = pgTable(
   },
   (t) => [
     foreignKey({ name: "audit_logs_user_same_org_fk", columns: [t.organizationId, t.userId], foreignColumns: [users.organizationId, users.id] }),
-    check("audit_logs_entity", sql`${t.entityType} IN ('QUOTE', 'INVOICE', 'INVOICE_PAYMENT', 'BANK_IMPORT', 'BANK_MATCH', 'EINVOICE_CONNECTION', 'RECEIVED_INVOICE')`),
+    check("audit_logs_entity", sql`${t.entityType} IN ('QUOTE', 'INVOICE', 'INVOICE_PAYMENT', 'BANK_IMPORT', 'BANK_MATCH', 'EINVOICE_CONNECTION', 'RECEIVED_INVOICE', 'EINVOICE_REPORT')`),
     check("audit_logs_sha256", sql`${t.sha256} IS NULL OR ${t.sha256} ~ '^[0-9a-f]{64}$'`),
     check("audit_logs_signed_has_hash", sql`${t.action} <> 'QUOTE_SIGNED' OR (${t.sha256} IS NOT NULL AND ${t.userId} IS NOT NULL)`),
     // Comparaison en texte : les valeurs d'énumération ajoutées par la même migration ne sont pas utilisables autrement.
