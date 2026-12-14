@@ -311,6 +311,8 @@ export async function listToMatch(tx: Tx): Promise<ToMatchDto[]> {
       and(
         sql`NOT EXISTS (SELECT 1 FROM bank_imports w WHERE w.cancels_import_id = ${bankLines.importId})`,
         sql`NOT EXISTS (SELECT 1 FROM bank_matches m WHERE m.line_id = ${bankLines.id} AND m.cancels_match_id IS NULL AND NOT EXISTS (SELECT 1 FROM bank_matches c WHERE c.cancels_match_id = m.id))`,
+        // Filtré avant la limite : les sorties ordinaires, jamais pointées, ne doivent pas cacher les virements reçus.
+        sql`(${bankLines.amountCents} > 0 OR upper(${bankLines.label}) ~ '(URSSAF|DGFIP|IMPOT|TVA)')`,
       ),
     )
     .orderBy(desc(bankLines.operationOn), asc(bankLines.createdAt))
@@ -589,7 +591,17 @@ export interface AvailableDto {
   urssaf: UrssafDueDto | null;
   /** TVA à reverser (au plus) : depuis le lendemain de `paidUntil` (null : depuis la première facture). */
   vat: { cents: number; paidUntil: string | null } | null;
+  /** Paiements notés sans opération de relevé (« Déjà payé », « TVA payée jusqu'au »), annulables. */
+  marks: MarkDto[];
   accounts: BankAccountDto[];
+}
+
+export interface MarkDto {
+  matchId: string;
+  kind: "URSSAF" | "TVA";
+  paidUntil: string | null;
+  start: string | null;
+  end: string | null;
 }
 
 /**
@@ -602,29 +614,42 @@ export async function getAvailable(tx: Tx, today: string): Promise<AvailableDto>
   const asOf = position?.on ?? today;
   const flags = await companyFlags(tx);
 
+  // Paiements notés : une opération pointée ne compte que si l'argent est parti au plus tard à la date du solde (sinon
+  // il est encore dans le solde) ; « Déjà payé » sans opération compte tout de suite (paiement hors des relevés importés).
+  const notes = await tx
+    .select({ matchId: bankMatches.id, kind: bankMatches.kind, declarationId: bankMatches.declarationId, paidUntil: bankMatches.vatPaidUntil, lineId: bankMatches.lineId, operationOn: bankLines.operationOn })
+    .from(bankMatches)
+    .leftJoin(bankLines, eq(bankLines.id, bankMatches.lineId))
+    .where(and(sql`${bankMatches.kind} IN ('URSSAF', 'TVA')`, matchAlive))
+    .orderBy(asc(bankMatches.createdAt));
+  const counted = notes.filter((n) => n.lineId === null || (n.operationOn !== null && n.operationOn <= asOf));
+
   let urssaf: UrssafDueDto | null = null;
-  if (flags.micro) {
-    const periods = await microDueAt(tx, asOf);
-    if (typeof periods !== "string") {
-      const paidIds = new Set(
-        (await tx.select({ id: bankMatches.declarationId }).from(bankMatches).where(and(eq(bankMatches.kind, "URSSAF"), matchAlive))).map((r) => r.id),
-      );
-      const withPaid = periods.map((p) => ({ ...p, paid: p.declarationId !== null && paidIds.has(p.declarationId) }));
-      urssaf = { ...urssafDue(withPaid), periods: withPaid.filter((p) => !p.paid), rateMissing: withPaid.some((p) => !p.paid && p.rateMissing) };
-    }
+  const periodsAll = flags.micro ? await microDueAt(tx, asOf) : null;
+  if (periodsAll && typeof periodsAll !== "string") {
+    const paidIds = new Set(counted.filter((n) => n.kind === "URSSAF").map((n) => n.declarationId));
+    const withPaid = periodsAll.map((p) => ({ ...p, paid: p.declarationId !== null && paidIds.has(p.declarationId) }));
+    urssaf = { ...urssafDue(withPaid), periods: withPaid.filter((p) => !p.paid), rateMissing: withPaid.some((p) => !p.paid && p.rateMissing) };
   }
 
   let vat: AvailableDto["vat"] = null;
   if (flags.chargesVat) {
-    const [last] = await tx
-      .select({ until: sql<string | null>`max(${bankMatches.vatPaidUntil})::text` })
-      .from(bankMatches)
-      .where(and(eq(bankMatches.kind, "TVA"), matchAlive));
-    const paidUntil = last?.until ?? null;
+    const paidUntil = counted.filter((n) => n.kind === "TVA" && n.paidUntil).reduce<string | null>((m, n) => (m === null || n.paidUntil! > m ? n.paidUntil! : m), null);
     const { docs, payments } = await vatInputs(tx);
     const settings = await getInvoiceSettings(tx);
     vat = { cents: vatDue(docs, payments, { vatOnDebits: settings.vatOnDebits }, paidUntil, asOf), paidUntil };
   }
 
-  return { available: availableNet({ bank: position, urssafCents: urssaf?.cents ?? 0, vatCents: vat?.cents ?? null, today }), urssaf, vat, accounts };
+  // « Déjà payé » et « TVA payée jusqu'au » notés sans opération : listés pour pouvoir les annuler.
+  const lineless = notes.filter((n) => n.lineId === null);
+  const declIds = lineless.flatMap((n) => (n.declarationId ? [n.declarationId] : []));
+  const decls = declIds.length
+    ? await tx.select({ id: urssafDeclarations.id, start: urssafDeclarations.periodStart, end: urssafDeclarations.periodEnd }).from(urssafDeclarations).where(inArray(urssafDeclarations.id, declIds))
+    : [];
+  const marks: MarkDto[] = lineless.map((n) => {
+    const d = decls.find((x) => x.id === n.declarationId);
+    return { matchId: n.matchId, kind: n.kind as "URSSAF" | "TVA", paidUntil: n.paidUntil, start: d?.start ?? null, end: d?.end ?? null };
+  });
+
+  return { available: availableNet({ bank: position, urssafCents: urssaf?.cents ?? 0, vatCents: vat?.cents ?? null, today }), urssaf, vat, marks, accounts };
 }

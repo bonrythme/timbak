@@ -347,6 +347,7 @@ const MICRO_MESSAGES: Record<string, string> = {
 
 /** Ma banque (T2.4 étape 2) : un message par refus, sans mot technique. */
 const BANK_MESSAGES: Record<string, string> = {
+  TROP_DE_LIGNES: "Ce fichier contient plus de 5000 opérations : exportez une période plus courte, par exemple un mois.",
   TROP_LONG: "Relevé trop long : 10 pages et 5 Mo au plus. Importez un mois à la fois, ou le fichier CSV de votre banque.",
   PAS_UN_PDF: "Ce fichier n'a pas pu être ouvert. Choisissez le fichier de votre banque (CSV, OFX ou PDF).",
   PAS_UN_RELEVE: "Ce fichier ne ressemble pas à un relevé de compte.",

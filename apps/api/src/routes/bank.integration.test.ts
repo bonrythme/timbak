@@ -148,6 +148,23 @@ describe("Ma banque : routes", () => {
     expect([r2.statusCode, r2.json()]).toEqual([503, { error: "INDISPONIBLE" }]);
   });
 
+  it("gros fichier : plus de 5000 opérations refusé dès l'aperçu ; 5000 opérations à long libellé s'importent", async () => {
+    const t = server();
+    const token = await newAdmin(t);
+    const accountId = (await req(t, "POST", "/bank/accounts", token, { name: "Compte pro", last4: null })).json().id as string;
+    const row = (i: number) => `${String(1 + (i % 28)).padStart(2, "0")}/11/2026;CB ${"MAGASIN DE BRICOLAGE ".repeat(12)}${i};-${1 + (i % 90)},00`;
+    const big = ["Date;Libellé;Montant", ...Array.from({ length: 5001 }, (_, i) => row(i))].join("\n");
+    const refused = await req(t, "POST", "/bank/imports/preview", token, { accountId, fileBase64: b64(big) });
+    expect(refused.statusCode).toBe(413);
+    expect(refused.json()).toEqual({ error: "TROP_DE_LIGNES" });
+
+    const ok = ["Date;Libellé;Montant", ...Array.from({ length: 5000 }, (_, i) => row(i))].join("\n");
+    const preview = importPreviewSchema.parse((await req(t, "POST", "/bank/imports/preview", token, { accountId, fileBase64: b64(ok) })).json());
+    expect(preview.lines).toHaveLength(5000);
+    const done = await req(t, "POST", "/bank/imports", token, { accountId, format: "CSV", lines: preview.lines, period: null, balance: { cents: 1_000, on: "2026-11-28" }, pdf: null, mapping: preview.csv!.mapping });
+    expect(done.statusCode).toBe(201);
+  }, 60_000);
+
   it("salarié : 403 partout ; autre entreprise : 404", async () => {
     const t = server();
     const token = await newAdmin(t);

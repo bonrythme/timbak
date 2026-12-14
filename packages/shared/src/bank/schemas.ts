@@ -20,6 +20,8 @@ const plainText = (max: number) =>
 export const BANK_FORMATS = ["CSV", "OFX", "PDF"] as const;
 /** Fichier de relevé : 5 Mo au plus (PDF compris), avant toute lecture. */
 export const MAX_BANK_FILE_BYTES = 5 * 1024 * 1024;
+/** Opérations par import : au-delà, l'aperçu refuse (importer une période plus courte). */
+export const MAX_BANK_LINES = 5000;
 
 export const csvMappingSchema = z
   .object({
@@ -81,7 +83,7 @@ export const importCommitRequestSchema = z
   .object({
     accountId: z.uuid(),
     format: z.enum(BANK_FORMATS),
-    lines: z.array(bankLineSchema).max(5000),
+    lines: z.array(bankLineSchema).max(MAX_BANK_LINES),
     /** OFX : période imprimée ; CSV : ignorée (première et dernière date) ; PDF : période imprimée. */
     period: periodSchema.nullable(),
     /** Solde lu ou saisi (CSV, OFX). */
@@ -172,6 +174,10 @@ export const availableSchema = z
       .strict()
       .nullable(),
     vat: z.object({ cents, paidUntil: isoDateSchema.nullable() }).strict().nullable(),
+    /** « Déjà payé » et « TVA payée jusqu'au » notés sans opération de relevé, annulables. */
+    marks: z.array(
+      z.object({ matchId: z.uuid(), kind: z.enum(["URSSAF", "TVA"]), paidUntil: isoDateSchema.nullable(), start: isoDateSchema.nullable(), end: isoDateSchema.nullable() }).strict(),
+    ),
     toMatchCount: z.number().int().min(0),
   })
   .strict();

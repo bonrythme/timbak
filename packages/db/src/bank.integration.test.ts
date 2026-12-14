@@ -305,6 +305,50 @@ describe("mon disponible, à la date du solde", () => {
   });
 });
 
+describe("corrections de la revue", () => {
+  it("« Déjà payé » et « TVA payée jusqu'au » sans opération sont listés et s'annulent", async () => {
+    const O = await org("MarquesSansLigne", { micro: false, chargesVat: "YES" });
+    const acc = await account(O);
+    await importOk(O, acc, stmt("CSV", [L("2026-12-04", "VIR", 30_000)], { start: "2026-12-04", end: "2026-12-10" }, { cents: 400_000, on: "2026-12-10" }));
+    const m = await as(O, (tx) => markVatPaidUntil(tx, "2026-12-09", O.adminId, TODAY));
+    if (!("matchId" in m)) throw new Error("TVA");
+    const a = await as(O, (tx) => getAvailable(tx, TODAY));
+    expect(a.marks).toEqual([{ matchId: m.matchId, kind: "TVA", paidUntil: "2026-12-09", start: null, end: null }]);
+    expect(await as(O, (tx) => unmatch(tx, m.matchId, O.adminId))).toBe("OK");
+    const b = await as(O, (tx) => getAvailable(tx, TODAY));
+    expect(b.marks).toEqual([]);
+    expect(b.vat!.paidUntil).toBeNull();
+  });
+
+  it("une cotisation payée sur une opération après la date du solde reste déduite", async () => {
+    const O = await org("PayeApresSolde", { micro: true, chargesVat: "NO" });
+    const nov = await issuedInvoice(O, [service(100_000)]);
+    await as(O, (tx) => recordPayment(tx, nov.id, { paidOn: "2026-11-10", method: "VIREMENT", amountCents: 100_000 }, O.adminId));
+    const d = await as(O, (tx) => recordDeclaration(tx, "2026-11-01", O.adminId, TODAY));
+    if ("error" in d) throw new Error(d.error);
+    const old = await account(O, "Livret");
+    await importOk(O, old, stmt("CSV", [L("2026-12-01", "VIR", 100)], { start: "2026-12-01", end: "2026-12-01" }, { cents: 10_000, on: "2026-12-01" }));
+    const acc = await account(O);
+    await importOk(O, acc, stmt("CSV", [L("2026-12-08", "PRLV URSSAF", -d.figures.totalCents)], { start: "2026-12-08", end: "2026-12-08" }, { cents: 500_000, on: "2026-12-08" }));
+    const before = await as(O, (tx) => getAvailable(tx, TODAY));
+    expect(before.available!.asOf).toBe("2026-12-01");
+    const lineId = await lineIdOf(O, "PRLV URSSAF");
+    expect(typeof (await match(O, lineId, { kind: "URSSAF", declarationId: d.id }))).toBe("string");
+    const after = await as(O, (tx) => getAvailable(tx, TODAY));
+    expect(after.urssaf!.cents).toBe(before.urssaf!.cents);
+    expect(after.available!.availableCents).toBe(before.available!.availableCents);
+  });
+
+  it("plus de 500 sorties ordinaires ne cachent pas un virement reçu plus ancien", async () => {
+    const O = await org("BeaucoupDeSorties", { micro: false, chargesVat: "NO" });
+    const acc = await account(O);
+    const lines = [L("2026-10-01", "VIR ANCIEN CLIENT", 45_000)];
+    for (let i = 0; i < 520; i++) lines.push(L(`2026-11-${String(1 + (i % 28)).padStart(2, "0")}`, `CB MAGASIN ${i}`, -100 - i));
+    await importOk(O, acc, stmt("CSV", lines, { start: "2026-10-01", end: "2026-11-28" }, { cents: 1_000, on: "2026-11-28" }));
+    expect((await as(O, (tx) => listToMatch(tx))).map((l) => l.label)).toEqual(["VIR ANCIEN CLIENT"]);
+  });
+});
+
 describe("isolation et rôles", () => {
   it("une entreprise ne voit ni ne pointe la banque d'une autre ; le salarié n'y a aucun accès", async () => {
     const A = await org("BanqueIsoA", { micro: true, chargesVat: "NO" });

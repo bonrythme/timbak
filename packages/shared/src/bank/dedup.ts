@@ -60,15 +60,20 @@ export function newLines(
       skipped.push({ reason: "JOUR_COUVERT", line });
       continue;
     }
+    const edge = others.some((k) => d === k.period.start || d === k.period.end);
     if (format === "OFX" && line.bankRef !== null) {
-      if (refs.has(line.bankRef)) skipped.push({ reason: "DEJA_IMPORTEE", line });
-      else {
+      // Jour de bord d'un import d'un autre format : date + montant d'abord (les identifiants n'y existent pas).
+      const e = `E|${d}|${line.amountCents}`;
+      const left = edge && !refs.has(line.bankRef) ? (counts.get(e) ?? 0) : 0;
+      if (refs.has(line.bankRef) || left > 0) {
+        if (left > 0) counts.set(e, left - 1);
+        skipped.push({ reason: "DEJA_IMPORTEE", line });
+      } else {
         refs.add(line.bankRef);
         add.push(line);
       }
       continue;
     }
-    const edge = others.some((k) => d === k.period.start || d === k.period.end);
     const key = edge ? `E|${d}|${line.amountCents}` : `F|${fingerprint(line)}`;
     const left = counts.get(key) ?? 0;
     if (left > 0) {

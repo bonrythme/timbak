@@ -597,9 +597,10 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
         <MonDisponible
           api={api}
           refreshKey={refreshKey}
-          pending={pendingWith("banque-paye-")}
+          pending={[...pendingWith("banque-paye-"), ...pendingWith("banque-annul-")]}
           onUrssafPaid={(p) => scheduleBank(`banque-paye-${p.declarationId}`, "Paiement noté dans 5 secondes", "Noté comme payé.", () => api.urssafPaid(p.declarationId))}
           onVatPaid={(d) => scheduleBank("banque-paye-tva", "Paiement noté dans 5 secondes", "TVA notée payée.", () => api.vatPaid(d))}
+          onCancelMark={(matchId) => scheduleBank(`banque-annul-${matchId}`, "Annulation programmée", "Paiement noté annulé.", () => api.unmatchBank(matchId))}
           onImport={() => setView({ name: "banque-import" })}
           onConfirmTaxes={() => api.me().then((me) => setView({ name: "parcours", me, only: "TAXES", then: { name: "banque-dispo" } }), () => undefined)}
           onTab={bankTab}

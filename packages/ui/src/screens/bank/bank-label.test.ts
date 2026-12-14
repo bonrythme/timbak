@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { availableRows, importButtonLabel, matchedText, proposalAction, proposalText, skippedSummary, urssafDetail, vatDetail } from "./bank-label.js";
+import { availableRows, importButtonLabel, markText, matchedText, proposalAction, proposalText, skippedSummary, urssafDetail, vatDetail } from "./bank-label.js";
 
 const FORBIDDEN = /OCR|Factur-X|OFX\b(?! ou)|DSP2|BIC|RLS|EBE|BFR|SIG/;
 
@@ -22,6 +22,7 @@ describe("libellés de « Ma banque »", () => {
       available: { bankCents: 423_118, asOf: "2026-03-31", urssafCents: 84_500, vatCents: 31_000, availableCents: 307_618, stale: false },
       urssaf: { cents: 84_500, declaredCents: 61_200, estimatedCents: 23_300, rateMissing: false, periods: [] },
       vat: { cents: 31_000, paidUntil: "2026-02-28" },
+      marks: [],
       toMatchCount: 0,
     });
     expect(rows.map((r) => [r.label, r.amount])).toEqual([
@@ -34,6 +35,7 @@ describe("libellés de « Ma banque »", () => {
       available: { bankCents: 10_000, asOf: "2026-03-31", urssafCents: 1_000, vatCents: null, availableCents: 9_000, stale: true },
       urssaf: { cents: 1_000, declaredCents: 1_000, estimatedCents: 0, rateMissing: false, periods: [] },
       vat: null,
+      marks: [],
       toMatchCount: 0,
     });
     expect(exact.map((r) => r.label)).toEqual(["En banque (relevé du 31/03/2026)", "Cotisations URSSAF à payer", "Disponible"]);
@@ -70,5 +72,10 @@ describe("libellés de « Ma banque »", () => {
     expect(matchedText("URSSAF", null)).toBe("Cotisations URSSAF payées");
     expect(matchedText("TVA", null)).toBe("TVA payée");
     expect(matchedText("IGNOREE", null)).toBe("Ignorée");
+  });
+
+  it("paiement noté sans opération, en une ligne", () => {
+    expect(markText({ matchId: "m", kind: "URSSAF", paidUntil: null, start: "2026-11-01", end: "2026-11-30" })).toBe("Cotisations de novembre 2026 notées payées");
+    expect(markText({ matchId: "m", kind: "TVA", paidUntil: "2026-12-09", start: null, end: null })).toBe("TVA notée payée jusqu'au 09/12/2026");
   });
 });

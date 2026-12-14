@@ -107,3 +107,11 @@ export function matchedText(kind: MatchedKind, invoiceNumber: string | null): st
       return "Ignorée";
   }
 }
+
+export type Mark = AvailableResponseDto["marks"][number];
+
+/** « Déjà payé » ou « TVA payée jusqu'au » noté sans opération, en une ligne (avec « Annuler »). */
+export function markText(m: Mark): string {
+  if (m.kind === "TVA") return `TVA notée payée jusqu'au ${m.paidUntil ? formatIsoDate(m.paidUntil) : "?"}`;
+  return m.start && m.end ? `Cotisations de ${periodLabel({ start: m.start, end: m.end })} notées payées` : "Cotisations notées payées";
+}

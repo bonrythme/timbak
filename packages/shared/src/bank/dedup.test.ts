@@ -58,6 +58,15 @@ describe("doublons au réimport", () => {
     ]);
   });
 
+  it("PDF puis OFX de la même période : jours de bord comparés sur date + montant, jamais doublés", () => {
+    const pdf = [L("2026-03-01", 45_000, "VIR M HOARAU"), L("2026-03-15", -1_240, "CB BOULANGERIE"), L("2026-03-31", -61_200, "PRLV URSSAF")];
+    const k = [known("PDF", "2026-03-01", "2026-03-31", pdf)];
+    const ofx = [L("2026-03-01", 45_000, "VIREMENT DE M HOARAU", "F1"), L("2026-03-15", -1_240, "PAIEMENT CB", "F2"), L("2026-03-31", -61_200, "PRELEVEMENT URSSAF", "F3"), L("2026-03-31", 9_900, "VIR NOUVEAU", "F4")];
+    const r = newLines(ofx, "OFX", { start: "2026-03-01", end: "2026-03-31" }, k);
+    expect(r.add).toEqual([L("2026-03-31", 9_900, "VIR NOUVEAU", "F4")]);
+    expect(r.skipped.map((s) => s.reason)).toEqual(["DEJA_IMPORTEE", "JOUR_COUVERT", "DEJA_IMPORTEE"]);
+  });
+
   it("un import retiré libère ses jours et ses opérations", () => {
     const lines = [L("2026-11-12", 45_000)];
     const r = newLines(lines, "CSV", P(lines), [known("PDF", "2026-11-01", "2026-11-30", lines, true), known("CSV", "2026-11-12", "2026-11-12", lines, true)]);

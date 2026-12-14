@@ -8,7 +8,7 @@ import { Label } from "../../components/shadcn/label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { periodLabel } from "../micro/micro-label.js";
 import { BankNav, type BankTab } from "./BankNav.js";
-import { availableRows, urssafDetail, vatDetail } from "./bank-label.js";
+import { availableRows, markText, urssafDetail, vatDetail } from "./bank-label.js";
 
 type Period = NonNullable<AvailableResponseDto["urssaf"]>["periods"][number];
 
@@ -24,6 +24,7 @@ export function MonDisponible(props: {
   pending: readonly string[];
   onUrssafPaid: (p: Period & { declarationId: string }) => void;
   onVatPaid: (paidUntil: string) => void;
+  onCancelMark: (matchId: string) => void;
   onImport: () => void;
   onConfirmTaxes: () => void;
   onTab: (t: BankTab) => void;
@@ -133,6 +134,22 @@ export function MonDisponible(props: {
           >
             {props.pending.includes("tva") ? "Enregistrement…" : "Noter la TVA payée"}
           </Button>
+        </section>
+      )}
+      {a && a.marks.length > 0 && (
+        <section aria-label="Paiements notés" className="flex flex-col gap-2">
+          <p className="text-base font-semibold text-text-primary">Paiements notés sans relevé</p>
+          {a.marks.map((m) => {
+            const pending = props.pending.includes(m.matchId);
+            return (
+              <Card key={m.matchId} className="gap-1 p-3">
+                <p className="amount text-base text-text-body">{markText(m)}</p>
+                <Button variant="link" className="self-start px-0" disabled={pending} onClick={() => props.onCancelMark(m.matchId)}>
+                  {pending ? "Annulation en cours…" : "Annuler"}
+                </Button>
+              </Card>
+            );
+          })}
         </section>
       )}
       <BottomActions>

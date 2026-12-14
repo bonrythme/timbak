@@ -35,6 +35,7 @@ import {
   importPreviewSchema,
   matchChoiceSchema,
   MAX_BANK_FILE_BYTES,
+  MAX_BANK_LINES,
   parseCsv,
   parseOfx,
   periodOf,
@@ -67,6 +68,8 @@ const ctxOf = (a: AuthContext): OrgContext => ({ orgId: a.orgId, userId: a.userI
 const idParams = z.object({ id: z.uuid() });
 /** JSON qui porte un fichier de 5 Mo en base64, plus un peu de place. */
 const PREVIEW_BODY_LIMIT = Math.ceil((MAX_BANK_FILE_BYTES * 4) / 3) + 64 * 1024;
+/** Import : jusqu'à 5000 opérations de 300 caractères (échappés en JSON), plus un peu de place. */
+const COMMIT_BODY_LIMIT = MAX_BANK_LINES * 2_048 + 64 * 1024;
 
 export interface BankDeps {
   db: Db;
@@ -77,6 +80,7 @@ export interface BankDeps {
 const STATUS: Record<string, number> = {
   INTROUVABLE: 404,
   TROP_LONG: 413,
+  TROP_DE_LIGNES: 413,
   PAS_UN_PDF: 415,
   INDISPONIBLE: 503,
   DONNEES_INVALIDES: 400,
@@ -170,6 +174,8 @@ export function bankRoutes(app: FastifyInstance, deps: BankDeps): void {
       csv = { preview: c.preview.map((r) => r.map((x) => x.slice(0, 200))), mapping: c.mapping };
     }
 
+    // Au-delà, l'import serait refusé après le bandeau : on le dit dès l'aperçu.
+    if (lines.length > MAX_BANK_LINES) return fail(reply, "TROP_DE_LIGNES");
     const preview = period
       ? await run(auth, (tx) => previewImport(tx, body.data.accountId, { format, lines, period: period!, balance }))
       : await run(auth, async (tx) => ((await listAccounts(tx)).some((a) => a.id === body.data.accountId) ? { add: [], skipped: [] } : { error: "INTROUVABLE" as const }));
@@ -177,7 +183,7 @@ export function bankRoutes(app: FastifyInstance, deps: BankDeps): void {
     return importPreviewSchema.parse({ format, lines, errors, period, balance, csv, pdf, newCount: preview.add.length, skipped: preview.skipped });
   });
 
-  app.post("/bank/imports", { config: ADMIN_ONLY }, async (request, reply) => {
+  app.post("/bank/imports", { config: ADMIN_ONLY, bodyLimit: COMMIT_BODY_LIMIT }, async (request, reply) => {
     const body = importCommitRequestSchema.safeParse(request.body);
     if (!body.success) return bad(reply);
     const b = body.data;
@@ -263,7 +269,7 @@ export function bankRoutes(app: FastifyInstance, deps: BankDeps): void {
   app.get("/bank/available", { config: ADMIN_ONLY }, async (request) => {
     const r = await run(authOf(request), async (tx) => {
       const a = await getAvailable(tx, await today(tx));
-      return { available: a.available, urssaf: a.urssaf, vat: a.vat, toMatchCount: await countToMatch(tx) };
+      return { available: a.available, urssaf: a.urssaf, vat: a.vat, marks: a.marks, toMatchCount: await countToMatch(tx) };
     });
     return availableSchema.parse(r);
   });
