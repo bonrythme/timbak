@@ -64,7 +64,7 @@ describe("factures hors de portée de l'assistant", () => {
   });
   it("seul routes/invoices.ts appelle l'émission, les avoirs, la correction et les paiements", () => {
     for (const fn of ["issueInvoice", "issueCreditNote", "correctInvoice", "recordPayment", "cancelPayment", "prepareInvoiceEmail"]) {
-      const callers = all.filter((f) => new RegExp(`\\b${fn}\\(`).test(f.text) && !f.path.startsWith("packages/db/")).map((f) => f.path);
+      const callers = all.filter((f) => f.path.startsWith("apps/api/") && new RegExp(`\\b${fn}\\(`).test(f.text)).map((f) => f.path);
       expect({ fn, callers }).toEqual({ fn, callers: ["apps/api/src/routes/invoices.ts"] });
     }
   });

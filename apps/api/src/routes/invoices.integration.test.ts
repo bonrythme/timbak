@@ -66,12 +66,14 @@ describe("factures : routes du dirigeant", () => {
     const d = invoiceDetailDtoSchema.parse(draft.json());
     expect(d).toMatchObject({ status: "BROUILLON", operationDate: TODAY, site: "Atelier", issueBlockers: [], totalTtcCents: 16_200 });
     expect((await req(t, "POST", `/quotes/${quote.id}/invoice`, token)).json()).toEqual({ error: "DEVIS_DEJA_FACTURE" });
+    expect((await req(t, "GET", `/quotes/${quote.id}`, token)).json().invoice).toEqual({ id: d.id, number: null });
     expect((await req(t, "POST", `/quotes/${quote.id}/cancel`, token)).json()).toEqual({ error: "FACTURE_EXISTE" });
 
     expect((await req(t, "POST", `/invoices/${d.id}/issue`, token, { updatedAt: d.updatedAt, totalTtcCents: 1 })).json()).toEqual({ error: "FACTURE_CHANGEE" });
     const issued = await req(t, "POST", `/invoices/${d.id}/issue`, token, { updatedAt: d.updatedAt, totalTtcCents: d.totalTtcCents });
     expect(issued.statusCode).toBe(200);
     expect(invoiceDetailDtoSchema.parse(issued.json())).toMatchObject({ status: "EMISE", number: "F-2026-0042", state: "A_PAYER", dueOn: "2027-01-12", hasPdf: true });
+    expect((await req(t, "GET", `/quotes/${quote.id}`, token)).json().invoice).toEqual({ id: d.id, number: "F-2026-0042" });
     expect((await req(t, "POST", `/invoices/${d.id}/issue`, token, { updatedAt: d.updatedAt, totalTtcCents: d.totalTtcCents })).json()).toEqual({ error: "PAS_UN_BROUILLON" });
     expect((await req(t, "PUT", `/invoices/${d.id}`, token, { clientId, site: null, operationDate: TODAY, purchaseOrder: null, paymentDays: 30, note: null, lines: [] })).json()).toEqual({ error: "PAS_UN_BROUILLON" });
 

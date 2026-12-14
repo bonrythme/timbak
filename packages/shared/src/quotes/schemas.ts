@@ -189,6 +189,8 @@ export const quoteDetailDtoSchema = z
     signBlockers: z.array(z.enum(SIGN_BLOCKERS)),
     hasPdf: z.boolean(),
     replacedByQuoteId: z.uuid().nullable(),
+    /** Facture en cours de ce devis (brouillon : numéro null), ou null s'il n'est pas facturé (T2.3). */
+    invoice: z.object({ id: z.uuid(), number: z.string().nullable() }).strict().nullable(),
     updatedAt: z.string(),
     /** Dernier envoi réussi au client (T2.2 étape 2). */
     lastEmail: lastEmailSchema.nullable(),

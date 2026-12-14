@@ -1,4 +1,4 @@
-import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, Me, OnboardingState, PendingActionDto, QuoteDetailDto } from "@timbak/shared";
+import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient, errorMessage, type TokenStorage } from "./api/client.js";
 import { BandeauAnnuler, type Scheduled } from "./components/BandeauAnnuler.js";
@@ -24,6 +24,14 @@ import { DevisSigne } from "./screens/quotes/DevisSigne.js";
 import { EnvoyerDevis, type QuoteEmailForm } from "./screens/quotes/EnvoyerDevis.js";
 import { MesDevis } from "./screens/quotes/MesDevis.js";
 import { ReglagesDevis } from "./screens/quotes/ReglagesDevis.js";
+import { ClientAPaye } from "./screens/invoices/ClientAPaye.js";
+import { EnvoyerFacture } from "./screens/invoices/EnvoyerFacture.js";
+import { FaireAvoir } from "./screens/invoices/FaireAvoir.js";
+import { FactureApercu } from "./screens/invoices/FactureApercu.js";
+import { FactureBrouillon } from "./screens/invoices/FactureBrouillon.js";
+import { FactureEmise } from "./screens/invoices/FactureEmise.js";
+import { MesFactures } from "./screens/invoices/MesFactures.js";
+import { ReglagesFactures } from "./screens/invoices/ReglagesFactures.js";
 
 type View =
   | { name: "chargement" }
@@ -47,7 +55,15 @@ type View =
   | { name: "devis-apercu"; id: string }
   | { name: "devis-signe"; quote: QuoteDetailDto; result?: AcceptResultDto | null }
   | { name: "devis-envoi"; quote: QuoteDetailDto; initial: QuoteEmailForm | null }
-  | { name: "reglages-devis" };
+  | { name: "reglages-devis" }
+  | { name: "factures" }
+  | { name: "facture-brouillon"; invoice: InvoiceDetailDto }
+  | { name: "facture-apercu"; id: string }
+  | { name: "facture-emise"; invoice: InvoiceDetailDto }
+  | { name: "facture-avoir"; invoice: InvoiceDetailDto }
+  | { name: "facture-paye"; invoice: InvoiceDetailDto }
+  | { name: "facture-envoi"; invoice: InvoiceDetailDto; initial: QuoteEmailForm | null }
+  | { name: "reglages-factures"; back: { name: "factures" } | { name: "facture-apercu"; id: string } };
 
 export interface AppProps {
   apiUrl: string;
@@ -57,6 +73,21 @@ export interface AppProps {
 }
 
 const acceptKey = (quoteId: string) => `devis-accord-${quoteId}`;
+/** Actions sur une facture en délai d'annulation (rien n'est envoyé au serveur avant la fin des 5 s). */
+type InvoiceStep = "emission" | "avoir" | "correction" | "paiement";
+const invoiceKey = (step: InvoiceStep, invoiceId: string) => `facture-${step}-${invoiceId}`;
+const INVOICE_PENDING_TEXT: Record<InvoiceStep, string> = {
+  emission: "Émission en cours…",
+  avoir: "Avoir en cours d'émission…",
+  correction: "Correction en cours…",
+  paiement: "Paiement en cours d'enregistrement…",
+};
+
+/** Jour de l'appareil, « 2026-12-14 » (date des travaux proposée pour une nouvelle facture, modifiable). */
+function deviceToday(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 /** Navigation simple par état (pas de routeur en T0.2). */
 export function App({ apiUrl, storage, canDownload = true }: AppProps) {
@@ -71,6 +102,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
   const localPending = useRef(new Map<string, () => Promise<void>>());
   // Envois de devis validés (T2.2 étape 2) : [Annuler] les écarte et rouvre l'écran d'envoi, rempli à l'identique.
   const quoteEmails = useRef(new Map<string, { quote: QuoteDetailDto; form: QuoteEmailForm }>());
+  // Envois de factures et d'avoirs validés (T2.3) : même règle que le devis.
+  const invoiceEmails = useRef(new Map<string, { invoice: InvoiceDetailDto; form: QuoteEmailForm }>());
 
   function flash(text: string, tone: "ok" | "info") {
     setMessage({ text, tone });
@@ -131,6 +164,100 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     }, delays[attempt]);
   }
 
+  /**
+   * Émission, avoir, correction et paiement (T2.3) : le bandeau de 5 s passe d'abord ; rien n'est envoyé au serveur
+   * avant sa fin, et [Annuler] n'enregistre rien. Le serveur reste seul à numéroter et à figer.
+   */
+  function scheduleInvoiceStep(step: InvoiceStep, invoice: InvoiceDetailDto, label: string, run: () => Promise<void>) {
+    const id = invoiceKey(step, invoice.id);
+    localPending.current.set(id, async () => {
+      try {
+        await run();
+      } catch (e) {
+        flash(errorMessage(e, "facture"), "info");
+        const fresh = await api.invoice(invoice.id).catch(() => null);
+        if (fresh) setView((v) => ("invoice" in v && v.invoice.id === invoice.id) || (v.name === "facture-apercu" && v.id === invoice.id) ? (fresh.status === "BROUILLON" ? { name: "facture-apercu", id: fresh.id } : { name: "facture-emise", invoice: fresh }) : v);
+      }
+    });
+    setScheduled((list) => [...list, { id, deadline: Date.now() + 5000, label }]);
+  }
+
+  function scheduleIssue(invoice: InvoiceDetailDto) {
+    scheduleInvoiceStep("emission", invoice, "Émission programmée", async () => {
+      const issued = await api.issueInvoice(invoice.id, { updatedAt: invoice.updatedAt, totalTtcCents: invoice.totalTtcCents });
+      flash(`Facture ${issued.number ?? ""} émise.`, "ok");
+      setView((v) => (v.name === "facture-apercu" && v.id === invoice.id ? { name: "facture-emise", invoice: issued } : v));
+    });
+  }
+
+  function scheduleCredit(invoice: InvoiceDetailDto, req: CreditNoteRequest) {
+    scheduleInvoiceStep("avoir", invoice, "Avoir programmé", async () => {
+      const avoir = await api.creditNote(invoice.id, req);
+      flash(`Avoir ${avoir.number ?? ""} émis.`, "ok");
+      setView((v) => (v.name === "facture-emise" && v.invoice.id === invoice.id ? { name: "facture-emise", invoice: avoir } : v));
+    });
+    setView({ name: "facture-emise", invoice });
+  }
+
+  function scheduleCorrect(invoice: InvoiceDetailDto) {
+    scheduleInvoiceStep("correction", invoice, "Correction programmée", async () => {
+      const copy = await api.correctInvoice(invoice.id);
+      flash("Avoir émis. Copie prête à corriger.", "ok");
+      setView((v) => (v.name === "facture-emise" && v.invoice.id === invoice.id ? { name: "facture-brouillon", invoice: copy } : v));
+    });
+  }
+
+  function schedulePayment(invoice: InvoiceDetailDto, req: PaymentRequest) {
+    scheduleInvoiceStep("paiement", invoice, "Paiement programmé", async () => {
+      const fresh = await api.recordPayment(invoice.id, req);
+      flash("Paiement enregistré.", "ok");
+      setView((v) => (v.name === "facture-emise" && v.invoice.id === invoice.id ? { name: "facture-emise", invoice: fresh } : v));
+    });
+    setView({ name: "facture-emise", invoice });
+  }
+
+  function scheduleInvoiceEmail(invoice: InvoiceDetailDto, actionId: string, form: QuoteEmailForm) {
+    invoiceEmails.current.set(actionId, { invoice, form });
+    setScheduled((list) => [...list, { id: actionId, deadline: Date.now() + 5000, label: invoice.kind === "AVOIR" ? "Envoi de l'avoir programmé" : "Envoi de la facture programmé" }]);
+    setView({ name: "facture-emise", invoice });
+  }
+
+  /** Comme pour le devis : relit la facture après le délai pour afficher « Envoyée le … ». */
+  function refreshInvoiceLater(invoiceId: string, sentBefore: string | null = null, attempt = 0) {
+    const delays = [2500, 5000, 10_000];
+    setTimeout(() => {
+      void api.invoice(invoiceId).then(
+        (fresh) => {
+          setView((v) => (v.name === "facture-emise" && v.invoice.id === invoiceId ? { ...v, invoice: fresh } : v));
+          const done = fresh.lastEmail !== null && fresh.lastEmail.at !== sentBefore;
+          if (!done && attempt + 1 < delays.length) refreshInvoiceLater(invoiceId, sentBefore, attempt + 1);
+        },
+        () => undefined,
+      );
+    }, delays[attempt]);
+  }
+
+  function invoicePending(invoiceId: string): string | null {
+    for (const step of ["emission", "avoir", "correction", "paiement"] as const) if (scheduled.some((x) => x.id === invoiceKey(step, invoiceId))) return INVOICE_PENDING_TEXT[step];
+    if (scheduled.some((x) => invoiceEmails.current.get(x.id)?.invoice.id === invoiceId)) return "Envoi au client en cours…";
+    return null;
+  }
+
+  async function newInvoice() {
+    const settings = await api.invoiceSettings();
+    const invoice = await api.createInvoice({ clientId: null, site: null, operationDate: deviceToday(), purchaseOrder: null, paymentDays: settings.paymentDays, note: null, lines: [] });
+    setView({ name: "facture-brouillon", invoice });
+  }
+
+  async function openInvoice(id: string) {
+    try {
+      const invoice = await api.invoice(id);
+      setView(invoice.status === "BROUILLON" ? { name: "facture-brouillon", invoice } : { name: "facture-emise", invoice });
+    } catch (e) {
+      flash(errorMessage(e, "facture"), "info");
+    }
+  }
+
   async function newQuote() {
     const settings = await api.quoteSettings();
     const quote = await api.createQuote({ clientId: null, site: null, note: null, validityDays: settings.validityDays, depositBp: settings.depositBp, lines: [] });
@@ -177,6 +304,20 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       }
       return;
     }
+    const invoiceEmail = invoiceEmails.current.get(id);
+    if (invoiceEmail) {
+      invoiceEmails.current.delete(id);
+      try {
+        await api.cancelAction(id);
+        await api.rejectAction(id);
+        flash("Envoi annulé : rien n'est parti.", "info");
+        setView({ name: "facture-envoi", invoice: invoiceEmail.invoice, initial: invoiceEmail.form });
+      } catch (e) {
+        flash(e instanceof ApiError && e.code === "TROP_TARD" ? "Trop tard, c'est déjà parti." : "Une erreur est survenue. Réessayez.", "info");
+        refreshInvoiceLater(invoiceEmail.invoice.id, invoiceEmail.invoice.lastEmail?.at ?? null);
+      }
+      return;
+    }
     try {
       await api.cancelAction(id);
       flash("Envoi annulé.", "info");
@@ -199,6 +340,11 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     if (quoteEmail) {
       quoteEmails.current.delete(id);
       refreshQuoteLater(quoteEmail.quote.id, quoteEmail.quote.lastEmail?.at ?? null);
+    }
+    const invoiceEmail = invoiceEmails.current.get(id);
+    if (invoiceEmail) {
+      invoiceEmails.current.delete(id);
+      refreshInvoiceLater(invoiceEmail.invoice.id, invoiceEmail.invoice.lastEmail?.at ?? null);
     }
     setRefreshKey((n) => n + 1);
   }
@@ -277,6 +423,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           onTeam={() => setView({ name: "equipe", me: view.me })}
           onCatalog={() => setView({ name: "catalogue" })}
           onQuotes={() => setView({ name: "devis" })}
+          onInvoices={() => setView({ name: "factures" })}
           onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
         />
       );
@@ -375,6 +522,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
             flash("Copie prête à corriger. L'ancien devis est classé « Remplacé ».", "ok");
             setView({ name: "devis-brouillon", quote });
           }}
+          onInvoice={async (quote) => setView({ name: "facture-brouillon", invoice: await api.invoiceFromQuote(quote.id) })}
+          onOpenInvoice={(id) => void openInvoice(id)}
           onBack={() => setView({ name: "devis" })}
         />
       );
@@ -387,6 +536,73 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           initial={view.initial}
           onScheduled={(actionId, form) => scheduleQuoteEmail(view.quote, actionId, form)}
           onBack={() => setView({ name: "devis-signe", quote: view.quote })}
+        />
+      );
+    case "factures":
+      return <MesFactures api={api} refreshKey={refreshKey} onOpen={(i) => void openInvoice(i.id)} onNew={newInvoice} onSettings={() => setView({ name: "reglages-factures", back: { name: "factures" } })} onBack={() => void enter()} />;
+    case "reglages-factures":
+      return <ReglagesFactures api={api} onSaved={() => { flash("Réglages enregistrés.", "ok"); setView(view.back); }} onBack={() => setView(view.back)} />;
+    case "facture-brouillon":
+      return (
+        <FactureBrouillon
+          key={view.invoice.id}
+          api={api}
+          invoice={view.invoice}
+          onPreview={(id) => setView({ name: "facture-apercu", id })}
+          onBack={() => setView({ name: "factures" })}
+          onDiscarded={() => {
+            flash("Brouillon supprimé.", "info");
+            setView({ name: "factures" });
+          }}
+        />
+      );
+    case "facture-apercu":
+      return (
+        <FactureApercu
+          key={`${view.id}-${refreshKey}`}
+          api={api}
+          id={view.id}
+          pending={scheduled.some((x) => x.id === invoiceKey("emission", view.id))}
+          onIssue={scheduleIssue}
+          onEdit={(invoice) => setView({ name: "facture-brouillon", invoice })}
+          onSettings={() => setView({ name: "reglages-factures", back: { name: "facture-apercu", id: view.id } })}
+          onTaxes={() => api.me().then((me) => setView({ name: "parcours", me, only: "TAXES" }), () => undefined)}
+          onBack={() => setView({ name: "factures" })}
+        />
+      );
+    case "facture-emise":
+      return (
+        <FactureEmise
+          key={view.invoice.id}
+          api={api}
+          invoice={view.invoice}
+          canDownload={canDownload}
+          pending={invoicePending(view.invoice.id)}
+          onSend={(invoice) => setView({ name: "facture-envoi", invoice, initial: null })}
+          onPaid={(invoice) => setView({ name: "facture-paye", invoice })}
+          onCredit={(invoice) => setView({ name: "facture-avoir", invoice })}
+          onCorrect={scheduleCorrect}
+          onOpen={(id) => void openInvoice(id)}
+          onChanged={(invoice, text) => {
+            flash(text, "ok");
+            setView({ name: "facture-emise", invoice });
+          }}
+          onBack={() => setView({ name: "factures" })}
+        />
+      );
+    case "facture-avoir":
+      return <FaireAvoir invoice={view.invoice} onSchedule={(req) => scheduleCredit(view.invoice, req)} onBack={() => setView({ name: "facture-emise", invoice: view.invoice })} />;
+    case "facture-paye":
+      return <ClientAPaye invoice={view.invoice} onSchedule={(req) => schedulePayment(view.invoice, req)} onBack={() => setView({ name: "facture-emise", invoice: view.invoice })} />;
+    case "facture-envoi":
+      return (
+        <EnvoyerFacture
+          key={view.invoice.id}
+          api={api}
+          invoice={view.invoice}
+          initial={view.initial}
+          onScheduled={(actionId, form) => scheduleInvoiceEmail(view.invoice, actionId, form)}
+          onBack={() => setView({ name: "facture-emise", invoice: view.invoice })}
         />
       );
     case "actions":

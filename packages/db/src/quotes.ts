@@ -36,6 +36,7 @@ import {
   auditLogs,
   catalogItems,
   clients,
+  invoices,
   leaderSignatures,
   organizationTaxSettings,
   organizations,
@@ -373,9 +374,18 @@ export async function getQuote(tx: Tx, id: string, today: string): Promise<Quote
     signBlockers: await signBlockers(tx, q, lines, vat),
     hasPdf: Boolean(doc),
     replacedByQuoteId: q.replacedByQuoteId,
+    invoice: q.status === "ACCEPTE" ? await quoteInvoice(tx, id) : null,
     updatedAt: q.updatedAt.toISOString(),
     lastEmail: q.status === "BROUILLON" ? null : await lastQuoteEmail(tx, id),
   };
+}
+
+/** Facture en cours d'un devis accepté (T2.3) : identifiant et numéro (null tant que c'est un brouillon). */
+async function quoteInvoice(tx: Tx, quoteId: string): Promise<{ id: string; number: string | null } | null> {
+  const id = await liveInvoiceForQuote(tx, quoteId);
+  if (!id) return null;
+  const [r] = await tx.select({ number: invoices.number }).from(invoices).where(eq(invoices.id, id));
+  return { id, number: r?.number ?? null };
 }
 
 /** Dernier envoi réussi du devis par email (T2.2 étape 2) : date de fin et destinataire figés dans l'action. */

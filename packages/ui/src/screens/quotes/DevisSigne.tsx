@@ -29,6 +29,9 @@ export function DevisSigne(props: {
   onSend: (q: QuoteDetailDto) => void;
   onChanged: (q: QuoteDetailDto, message: string) => void;
   onCorrected: (draft: QuoteDetailDto) => void;
+  /** Devis accepté : préparer la facture (T2.3). */
+  onInvoice?: (q: QuoteDetailDto) => Promise<void>;
+  onOpenInvoice?: (invoiceId: string) => void;
   onBack: () => void;
 }) {
   const q = props.quote;
@@ -38,6 +41,20 @@ export function DevisSigne(props: {
   const state = quoteStateLabel(q.displayState, q.validUntil);
   const waiting = q.status === "SIGNE";
   const sendable = q.status === "SIGNE" || q.status === "ACCEPTE";
+  // Devis accepté pas encore facturé : « Facturer ce devis » devient l'action principale (T2.3).
+  const toInvoice = q.status === "ACCEPTE" && q.invoice === null && props.onInvoice !== undefined;
+
+  async function invoice() {
+    if (!props.onInvoice) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await props.onInvoice(q);
+    } catch (e) {
+      setError(errorMessage(e, "facture"));
+      setBusy(false);
+    }
+  }
 
   async function download() {
     setError(null);
@@ -94,6 +111,11 @@ export function DevisSigne(props: {
           )
         )}
       </div>
+      {q.invoice && (
+        <Button variant="link" className="w-auto justify-start" onClick={() => props.onOpenInvoice?.(q.invoice!.id)}>
+          {q.invoice.number ? `Facturé : ${q.invoice.number}` : "Facture en brouillon : la reprendre"}
+        </Button>
+      )}
       {error && <Message tone="warning">{error}</Message>}
       {r && !r.alreadyAccepted && (
         <section aria-label="Stock" className="flex flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-4">
@@ -120,8 +142,13 @@ export function DevisSigne(props: {
         </section>
       )}
       <BottomActions>
+        {toInvoice && (
+          <Button disabled={busy} onClick={() => void invoice()}>
+            Facturer ce devis
+          </Button>
+        )}
         {sendable && !props.sendPending && (
-          <Button disabled={busy} onClick={() => props.onSend(q)}>
+          <Button variant={toInvoice || q.invoice ? "secondary" : "primary"} disabled={busy} onClick={() => props.onSend(q)}>
             Envoyer au client
           </Button>
         )}
@@ -143,7 +170,7 @@ export function DevisSigne(props: {
             </Button>
           </>
         )}
-        {q.status === "ACCEPTE" && (
+        {q.status === "ACCEPTE" && !q.invoice && (
           <Button variant="link" disabled={busy} onClick={() => setConfirm("cancel")}>
             Annuler ce devis
           </Button>
