@@ -40,6 +40,7 @@ import {
   type LineNature,
   type VatCategory,
 } from "@timbak/shared";
+import { moveMatchToPayment } from "./bank-links.js";
 import { getInvoiceSettings } from "./invoice-settings.js";
 import {
   computeDeposit,
@@ -339,7 +340,7 @@ async function loadLines(tx: Tx, id: string): Promise<LineRow[]> {
 }
 
 /** Avoirs émis et paiements nets, par facture (une annulation de paiement retire le montant annulé). */
-async function figures(tx: Tx, ids: string[]): Promise<Map<string, { creditedTtcCents: number; paidCents: number; lastPaidOn: string | null; lastCreditNote: string | null }>> {
+export async function invoiceFigures(tx: Tx, ids: string[]): Promise<Map<string, { creditedTtcCents: number; paidCents: number; lastPaidOn: string | null; lastCreditNote: string | null }>> {
   const out = new Map<string, { creditedTtcCents: number; paidCents: number; lastPaidOn: string | null; lastCreditNote: string | null }>();
   if (ids.length === 0) return out;
   for (const id of ids) out.set(id, { creditedTtcCents: 0, paidCents: 0, lastPaidOn: null, lastCreditNote: null });
@@ -467,7 +468,7 @@ export async function getInvoice(tx: Tx, id: string, today: string): Promise<Inv
   // Facture émise : le client tel qu'il a été figé à l'émission (comme le PDF), jamais la fiche actuelle.
   const snap = draft ? null : (inv.clientSnapshot as Partial<ClientDto> | null);
   const client: ClientDto | null = snap && live ? { ...live, ...snap, id: live.id, archived: live.archived } : live;
-  const f = (await figures(tx, [id])).get(id)!;
+  const f = (await invoiceFigures(tx, [id])).get(id)!;
   const payments = await tx.select().from(invoicePayments).where(eq(invoicePayments.invoiceId, id)).orderBy(asc(invoicePayments.createdAt));
   const cancelled = new Set(payments.flatMap((p) => (p.cancelsPaymentId ? [p.cancelsPaymentId] : [])));
   const creditNotes = await tx
@@ -545,7 +546,7 @@ export async function getInvoice(tx: Tx, id: string, today: string): Promise<Inv
     } else if (inv.kind === "FACTURE") {
       const frozen = await frozenDeductions(tx, id);
       if (frozen.length > 0) {
-        const paid = await figures(tx, frozen.map((d) => d.depositInvoiceId));
+        const paid = await invoiceFigures(tx, frozen.map((d) => d.depositInvoiceId));
         deductions = frozen.map((d) => {
           const dht = d.byRate.reduce((s, r) => s + r.baseCents, 0);
           const dvat = d.byRate.reduce((s, r) => s + r.vatCents, 0);
@@ -644,7 +645,7 @@ export async function listInvoices(tx: Tx, today: string): Promise<InvoiceListIt
     return vatByDate.get(d)!;
   };
   const issued = rows.filter((r) => r.i.status === "EMISE" && r.i.kind !== "AVOIR").map((r) => r.i.id);
-  const figs = await figures(tx, issued);
+  const figs = await invoiceFigures(tx, issued);
   // Factures de solde émises : elles ont des déductions figées.
   const balanceIds = new Set(
     issued.length
@@ -1221,6 +1222,8 @@ async function carryPayments(tx: Tx, fromId: string, toId: string, toNumber: str
       { organizationId: ORG, userId: USER, action: "INVOICE_PAYMENT_CANCELLED", entityType: "INVOICE_PAYMENT", entityId: c!.id },
       { organizationId: ORG, userId: USER, action: "INVOICE_PAYMENT_RECORDED", entityType: "INVOICE_PAYMENT", entityId: n!.id },
     ]);
+    // T2.4 étape 2 (ADR-031) : un paiement pointé sur le relevé emporte son pointage.
+    await moveMatchToPayment(tx, p.id, n!.id);
   }
 }
 

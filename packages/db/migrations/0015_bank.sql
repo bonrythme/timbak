@@ -1,3 +1,9 @@
+ALTER TYPE "public"."audit_action" ADD VALUE 'BANK_IMPORTED';--> statement-breakpoint
+ALTER TYPE "public"."audit_action" ADD VALUE 'BANK_IMPORT_WITHDRAWN';--> statement-breakpoint
+ALTER TYPE "public"."audit_action" ADD VALUE 'BANK_MATCHED';--> statement-breakpoint
+ALTER TYPE "public"."audit_action" ADD VALUE 'BANK_UNMATCHED';--> statement-breakpoint
+ALTER TABLE "audit_logs" DROP CONSTRAINT "audit_logs_entity";--> statement-breakpoint
+ALTER TABLE "audit_logs" ADD CONSTRAINT "audit_logs_entity" CHECK ("audit_logs"."entity_type" IN ('QUOTE', 'INVOICE', 'INVOICE_PAYMENT', 'BANK_IMPORT', 'BANK_MATCH'));--> statement-breakpoint
 
 CREATE TYPE "public"."bank_format" AS ENUM('CSV', 'OFX', 'PDF');--> statement-breakpoint
 CREATE TYPE "public"."bank_match_kind" AS ENUM('PAIEMENT_CREE', 'PAIEMENT_RELIE', 'RECETTE_SANS_FACTURE', 'URSSAF', 'TVA', 'IGNOREE');--> statement-breakpoint

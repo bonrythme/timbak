@@ -2144,7 +2144,7 @@
       "checkConstraints": {
         "audit_logs_entity": {
           "name": "audit_logs_entity",
-          "value": "\"audit_logs\".\"entity_type\" IN ('QUOTE', 'INVOICE', 'INVOICE_PAYMENT')"
+          "value": "\"audit_logs\".\"entity_type\" IN ('QUOTE', 'INVOICE', 'INVOICE_PAYMENT', 'BANK_IMPORT', 'BANK_MATCH')"
         },
         "audit_logs_sha256": {
           "name": "audit_logs_sha256",
@@ -6266,7 +6266,11 @@
         "CREDIT_NOTE_ISSUED",
         "INVOICE_EMAILED",
         "INVOICE_PAYMENT_RECORDED",
-        "INVOICE_PAYMENT_CANCELLED"
+        "INVOICE_PAYMENT_CANCELLED",
+        "BANK_IMPORTED",
+        "BANK_IMPORT_WITHDRAWN",
+        "BANK_MATCHED",
+        "BANK_UNMATCHED"
       ]
     },
     "public.client_kind": {
