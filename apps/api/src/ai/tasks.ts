@@ -1,4 +1,4 @@
-import { dictationResultSchema, emailSubjectSchema, MAX_STEPS, STOCK_UNITS, type ToolName } from "@timbak/shared";
+import { activityInsightsSchema, dictationResultSchema, emailSubjectSchema, MAX_STEPS, STOCK_UNITS, type ToolName } from "@timbak/shared";
 import { z } from "zod";
 
 /**
@@ -57,3 +57,26 @@ export const QUOTE_DICTATION: AiTask = Object.freeze({
 
 /** Lecture d'un relevé bancaire PDF (T2.4 étape 2, ADR-031) : facultative (CSV et OFX restent possibles sans l'assistant). */
 export const BANK_STATEMENT_IMPORT = Object.freeze({ name: "releve_import", essential: false });
+
+/**
+ * « Analyser mon mois » (T2.6 étape 1, ADR-036, ADR-017) : facultative, aucun outil, une seule réponse. L'assistant
+ * reçoit des chiffres déjà calculés et formatés par le code ; il n'en calcule aucun et n'en écrit aucun autre (la
+ * route vérifie chaque nombre). Documentation Mistral relue le 14/12/2026 : sortie structurée `json_schema` stricte.
+ */
+export const ACTIVITY_ANALYSIS: AiTask = Object.freeze({
+  name: "analyse_activite",
+  essential: false,
+  instructions:
+    `Tu aides un dirigeant de petite entreprise à lire les chiffres de son mois, donnés plus bas, déjà calculés. ` +
+    `Rends 1 à 3 constats, du plus important au moins important. Chaque constat : un titre court, une observation de une ou deux phrases, ` +
+    `une gravité (ok, attention, alert) et, si utile, une action simple à faire. ` +
+    `Tu ne calcules rien : tu n'écris que des montants, pourcentages et nombres de jours qui figurent tels quels dans les chiffres, recopiés à l'identique. ` +
+    `Aucune différence, aucune somme, aucune moyenne de ton cru. Si tout va bien, un seul constat « ok » suffit. ` +
+    `Ton calme, simple, sans jargon, sans culpabiliser ; tu vouvoies. Les clients sont désignés par leur rang (« 1er client »). ` +
+    `Ce n'est ni un bilan comptable ni un conseil fiscal : ne parle ni d'impôt à optimiser, ni de bilan, ni de ratio. ` +
+    `Réponds directement par la réponse finale.`,
+  allowedTools: Object.freeze([] as const),
+  finalSchema: z.toJSONSchema(activityInsightsSchema),
+  finalZod: activityInsightsSchema,
+  maxTokens: 2000,
+});

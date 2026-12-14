@@ -102,7 +102,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     einvoice: { platform: deps.einvoice?.platform ?? null, tokenKey: deps.einvoice?.tokenKey ?? Buffer.alloc(32, 0x5a), queue: deps.einvoice?.queue ?? null },
   });
   microRoutes(app, { db: deps.db, now });
-  analyticsRoutes(app, { db: deps.db, now });
+  analyticsRoutes(app, { db: deps.db, now, llm: deps.llm ?? null });
   bankRoutes(app, { db: deps.db, now, reader: deps.documentReader ?? null });
   const einvoiceDeps = {
     db: deps.db,

@@ -151,3 +151,18 @@ describe("relances hors de portée de l'assistant", () => {
     expect(callers("setRemindersStopped")).toEqual(["apps/api/src/routes/invoices.ts"]);
   });
 });
+
+describe("« Analyser mon mois » : lecture seule pour l'assistant (T2.6, ADR-036)", () => {
+  it("la tâche n'a aucun outil et n'est pas essentielle", async () => {
+    const { ACTIVITY_ANALYSIS } = await import("./tasks.js");
+    expect(ACTIVITY_ANALYSIS.allowedTools).toEqual([]);
+    expect(ACTIVITY_ANALYSIS.essential).toBe(false);
+  });
+  it("seul packages/db/src/insights.ts écrit les constats, seule la route de l'analyse l'appelle", () => {
+    const writers = all.filter((f) => /insert\(activityInsights\)|insert into activity_insights/i.test(f.text)).map((f) => f.path);
+    expect(writers).toEqual(["packages/db/src/insights.ts"]);
+    const callers = all.filter((f) => f.path.startsWith("apps/") && /\b(beginInsightsAttempt|finishInsightsAttempt)\(/.test(f.text)).map((f) => f.path);
+    expect(callers).toEqual(["apps/api/src/routes/analytics.ts"]);
+    for (const f of all.filter((x) => x.path.startsWith("apps/api/src/ai/"))) expect({ file: f.path, bad: /\bactivityInsights\b|activity_insights|InsightsAttempt/.test(f.text) }).toEqual({ file: f.path, bad: false });
+  });
+});
