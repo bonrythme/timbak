@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { bigint, boolean, check, date, foreignKey, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { bytea } from "./bytea.js";
 import { organizations } from "./organizations.js";
+import { invoicePayments, invoices } from "./invoices.js";
 import { users } from "./users.js";
 
 /*
@@ -36,6 +37,8 @@ export const einvoiceConnections = pgTable(
     state: einvoiceConnectionState("state").notNull(),
     invoiceCursor: bigint("invoice_cursor", { mode: "number" }),
     eventCursor: bigint("event_cursor", { mode: "number" }),
+    /** Nos factures envoyées déjà lues (3b) ; les événements restent un seul flux (`event_cursor`). */
+    outInvoiceCursor: bigint("out_invoice_cursor", { mode: "number" }),
     /** Première activation : les factures reçues avant arrivent « déjà traitées avant Timbak ». */
     activatedAt: timestamp("activated_at", { withTimezone: true }).notNull(),
     lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
@@ -53,6 +56,7 @@ export const einvoiceConnections = pgTable(
     foreignKey({ name: "einvoice_connections_user_same_org_fk", columns: [t.organizationId, t.connectedBy], foreignColumns: [users.organizationId, users.id] }),
     check("einvoice_connections_siren", sql`${t.siren} ~ '^[0-9]{9}$'`),
     check("einvoice_connections_cursors", sql`(${t.invoiceCursor} IS NULL OR ${t.invoiceCursor} >= 1) AND (${t.eventCursor} IS NULL OR ${t.eventCursor} >= 1)`),
+    check("einvoice_connections_out_cursor", sql`${t.outInvoiceCursor} IS NULL OR ${t.outInvoiceCursor} >= 1`),
     check("einvoice_connections_token", sql`(${t.state} = 'DEBRANCHE') = (${t.tokenCiphertext} IS NULL) AND (${t.state} = 'DEBRANCHE') = (${t.disconnectedAt} IS NOT NULL)`),
     check("einvoice_connections_token_size", sql`${t.tokenCiphertext} IS NULL OR octet_length(${t.tokenCiphertext}) BETWEEN 29 AND 16384`),
   ],
@@ -230,5 +234,118 @@ export const einvoiceStatusRequests = pgTable(
     check("einvoice_status_requests_note", sql`(${noCtrl(t.note, 200)}) AND (${t.note} IS NULL OR ${t.kind}::text = 'REFUSEE')`),
     check("einvoice_status_requests_settled", sql`(${t.state}::text = 'EN_ATTENTE') = (${t.settledAt} IS NULL)`),
     index("einvoice_status_requests_due_idx").on(t.state, t.executeAt),
+  ],
+);
+
+/*
+ * T2.4 étape 3b (ADR-033) : envoi de nos factures par la plateforme, statuts lus, « Encaissée ». Migration 0017.
+ * Mêmes règles : RLS forcée, dirigeant ou tâche de fond, clés composées (organization_id, …) (ADR-019).
+ */
+export const einvoiceOutgoingState = pgEnum("einvoice_outgoing_state", ["EN_ATTENTE", "ANNULE", "INCERTAIN", "DEPOSEE", "PAS_ENVOYEE"]);
+
+/** Un essai de dépôt d'une facture émise. Un seul dépôt réussi par facture ; un seul essai vivant. */
+export const einvoiceOutgoing = pgTable(
+  "einvoice_outgoing",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    invoiceId: uuid("invoice_id").notNull(),
+    state: einvoiceOutgoingState("state").notNull(),
+    executeAt: timestamp("execute_at", { withTimezone: true }).notNull(),
+    platformInvoiceId: bigint("platform_invoice_id", { mode: "number" }),
+    /** Raison en phrase simple (jamais le texte brut de la plateforme). */
+    failure: text("failure"),
+    requestedBy: uuid("requested_by").notNull(),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull(),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("einvoice_outgoing_org_id_uq").on(t.organizationId, t.id),
+    uniqueIndex("einvoice_outgoing_deposited_uq").on(t.invoiceId).where(sql`${t.state} = 'DEPOSEE'`),
+    uniqueIndex("einvoice_outgoing_open_uq").on(t.invoiceId).where(sql`${t.state} IN ('EN_ATTENTE', 'INCERTAIN')`),
+    uniqueIndex("einvoice_outgoing_platform_uq").on(t.organizationId, t.platformInvoiceId),
+    foreignKey({ name: "einvoice_outgoing_invoice_same_org_fk", columns: [t.organizationId, t.invoiceId], foreignColumns: [invoices.organizationId, invoices.id] }),
+    foreignKey({ name: "einvoice_outgoing_user_same_org_fk", columns: [t.organizationId, t.requestedBy], foreignColumns: [users.organizationId, users.id] }),
+    check("einvoice_outgoing_settled", sql`(${t.state}::text = 'EN_ATTENTE') = (${t.settledAt} IS NULL)`),
+    check("einvoice_outgoing_platform", sql`(${t.state}::text = 'DEPOSEE') = (${t.platformInvoiceId} IS NOT NULL)`),
+    check("einvoice_outgoing_failure", sql`(${t.failure} IS NULL OR ${t.state}::text = 'PAS_ENVOYEE') AND (${noCtrl(t.failure, 300)})`),
+    index("einvoice_outgoing_due_idx").on(t.organizationId, t.state, t.executeAt),
+  ],
+);
+
+/** Fichier officiel rendu par la plateforme, gardé avant le dépôt. 10 ans, ajout seulement. */
+export const einvoiceOutgoingFiles = pgTable(
+  "einvoice_outgoing_files",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    outgoingId: uuid("outgoing_id").notNull(),
+    content: bytea("content").notNull(),
+    sha256: text("sha256").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("einvoice_outgoing_files_outgoing_uq").on(t.outgoingId),
+    foreignKey({ name: "einvoice_outgoing_files_outgoing_same_org_fk", columns: [t.organizationId, t.outgoingId], foreignColumns: [einvoiceOutgoing.organizationId, einvoiceOutgoing.id] }),
+    check("einvoice_outgoing_files_size", sql`octet_length(${t.content}) BETWEEN 1 AND 10485760`),
+    check("einvoice_outgoing_files_sha256", sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
+  ],
+);
+
+/** Statuts lus pour nos factures envoyées, ajout seulement. */
+export const einvoiceOutgoingEvents = pgTable(
+  "einvoice_outgoing_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    invoiceId: uuid("invoice_id").notNull(),
+    platformEventId: bigint("platform_event_id", { mode: "number" }).notNull(),
+    statusCode: text("status_code").notNull(),
+    reasonCode: text("reason_code"),
+    note: text("note"),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("einvoice_outgoing_events_platform_uq").on(t.organizationId, t.platformEventId),
+    foreignKey({ name: "einvoice_outgoing_events_invoice_same_org_fk", columns: [t.organizationId, t.invoiceId], foreignColumns: [invoices.organizationId, invoices.id] }),
+    check("einvoice_outgoing_events_code", sql`${t.statusCode} ~ '^[a-z]{2,4}:[a-z0-9_-]{1,60}$'`),
+    check("einvoice_outgoing_events_reason", sql`${t.reasonCode} IS NULL OR ${t.reasonCode} ~ '^[A-Za-z0-9_]{1,40}$'`),
+    check("einvoice_outgoing_events_note", noCtrl(t.note, 500)),
+    index("einvoice_outgoing_events_invoice_idx").on(t.organizationId, t.invoiceId),
+  ],
+);
+
+/** « Encaissée » (fr:212) : un par paiement noté, un seul essai. */
+export const einvoicePaymentReports = pgTable(
+  "einvoice_payment_reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    paymentId: uuid("payment_id").notNull(),
+    invoiceId: uuid("invoice_id").notNull(),
+    amountCents: bigint("amount_cents", { mode: "number" }).notNull(),
+    paidOn: date("paid_on", { mode: "string" }).notNull(),
+    state: einvoiceRequestState("state").notNull(),
+    platformEventId: bigint("platform_event_id", { mode: "number" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("einvoice_payment_reports_org_id_uq").on(t.organizationId, t.id),
+    uniqueIndex("einvoice_payment_reports_payment_uq").on(t.paymentId),
+    foreignKey({ name: "einvoice_payment_reports_payment_same_org_fk", columns: [t.organizationId, t.paymentId], foreignColumns: [invoicePayments.organizationId, invoicePayments.id] }),
+    foreignKey({ name: "einvoice_payment_reports_invoice_same_org_fk", columns: [t.organizationId, t.invoiceId], foreignColumns: [invoices.organizationId, invoices.id] }),
+    check("einvoice_payment_reports_amount", sql`${t.amountCents} BETWEEN 1 AND 10000000000`),
+    check("einvoice_payment_reports_settled", sql`(${t.state}::text = 'EN_ATTENTE') = (${t.settledAt} IS NULL)`),
+    index("einvoice_payment_reports_due_idx").on(t.organizationId, t.state),
   ],
 );
