@@ -30,6 +30,7 @@ import {
   type VatCategory,
 } from "@timbak/shared";
 import { recordStockMovement } from "./catalog.js";
+import { liveInvoiceForQuote } from "./invoices.js";
 import type { Tx } from "./org-context.js";
 import {
   auditLogs,
@@ -652,11 +653,13 @@ export async function refuseQuote(tx: Tx, id: string): Promise<"OK" | FollowUpEr
 }
 
 /** Annule un devis accepté : rend exactement ce que l'historique du stock a réservé pour ce devis, dans l'ordre fixe. */
-export async function cancelQuote(tx: Tx, id: string): Promise<"OK" | FollowUpError> {
+export async function cancelQuote(tx: Tx, id: string): Promise<"OK" | FollowUpError | "FACTURE_EXISTE"> {
   const q = await lockQuote(tx, id);
   if (!q) return "INTROUVABLE";
   if (q.status === "ANNULE") return "OK";
   if (q.status !== "ACCEPTE") return "STATUT_INCOMPATIBLE";
+  // Facturé (brouillon ou facture pas entièrement créditée) : l'annulation passerait par un avoir d'abord (T2.3).
+  if (await liveInvoiceForQuote(tx, id)) return "FACTURE_EXISTE";
   const net = await tx
     .select({ itemId: stockMovements.itemId, reserved: sql<string>`sum(${stockMovements.reservedDeltaMilli})::text` })
     .from(stockMovements)

@@ -8,3 +8,4 @@ export * from "./identifiers.js";
 export * from "./mentions.js";
 export * from "./schemas.js";
 export * from "./dto.js";
+export * from "./frozen.js";

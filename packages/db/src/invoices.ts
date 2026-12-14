@@ -1,6 +1,19 @@
+import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import {
   documentTotals,
+  dueDate,
+  formatInvoiceNumber,
+  invoiceMentions,
+  legalFormLabel,
+  localDate,
+  operationNature,
+  type DocumentTotals,
+  type FrozenInvoice,
+  type InvoiceClientSnapshot,
+  type InvoiceCompanySnapshot,
+  type InvoiceSeries,
+  type Territory,
   invoiceBalance,
   invoiceState,
   operationDateValid,
@@ -17,8 +30,23 @@ import {
 } from "@timbak/shared";
 import { getInvoiceSettings } from "./invoice-settings.js";
 import type { Tx } from "./org-context.js";
-import { getClient, vatContext, type VatContext } from "./quotes.js";
-import { catalogItems, clients, invoiceDocuments, invoiceLines, invoicePayments, invoiceVatTotals, invoices, organizations, quoteLines, quotes } from "./schema/index.js";
+import { recordStockMovement } from "./catalog.js";
+import { getClient, getQuoteSettings, lockOrder, orgTerritory, vatContext, type VatContext } from "./quotes.js";
+import {
+  auditLogs,
+  catalogItems,
+  clients,
+  invoiceCounters,
+  invoiceDocuments,
+  invoiceLines,
+  invoicePayments,
+  invoiceVatTotals,
+  invoices,
+  organizations,
+  quoteLines,
+  quotes,
+  stockMovements,
+} from "./schema/index.js";
 
 /*
  * Factures et avoirs (T2.3, ADR-028), partie brouillons et lecture. Toujours appelé dans `withOrgContext` : la RLS
@@ -27,6 +55,7 @@ import { catalogItems, clients, invoiceDocuments, invoiceLines, invoicePayments,
  */
 
 const ORG = sql`nullif(current_setting('app.org_id', true), '')::uuid`;
+const USER = sql`nullif(current_setting('app.user_id', true), '')::uuid`;
 
 // ---------------------------------------------------------------- Brouillons
 
@@ -122,10 +151,10 @@ export async function deleteInvoiceDraft(tx: Tx, id: string): Promise<"OK" | "IN
  * Facture « vivante » d'un devis : un brouillon, ou une facture émise dont il reste une quantité non créditée.
  * Un devis n'a qu'une facture vivante à la fois (étape 1 : le devis est facturé en entier).
  */
-export async function liveInvoiceForQuote(tx: Tx, quoteId: string): Promise<string | null> {
+export async function liveInvoiceForQuote(tx: Tx, quoteId: string, exceptId: string | null = null): Promise<string | null> {
   const rows = await tx.execute<{ id: string }>(sql`
     SELECT i.id FROM invoices i
-    WHERE i.quote_id = ${quoteId} AND i.kind = 'FACTURE'
+    WHERE i.quote_id = ${quoteId} AND i.kind = 'FACTURE' AND (${exceptId}::uuid IS NULL OR i.id <> ${exceptId}::uuid)
       AND (i.status = 'BROUILLON' OR EXISTS (
         SELECT 1 FROM invoice_lines l
         WHERE l.invoice_id = i.id
@@ -452,3 +481,229 @@ export async function lockInvoice(tx: Tx, id: string): Promise<InvoiceRow | unde
   return i;
 }
 
+
+// ---------------------------------------------------------------- Émission (niveau 3 : clic du dirigeant uniquement)
+
+export type IssueError = "INTROUVABLE" | "PAS_UN_BROUILLON" | "FACTURE_CHANGEE" | "TOTAL_TROP_GRAND" | "DEVIS_PAS_ACCEPTE" | "DEVIS_DEJA_FACTURE" | IssueBlocker;
+
+export interface IssueDeps {
+  now: Date;
+  /** Le dirigeant connecté (la base vérifie qu'il est bien `app.user_id`). */
+  userId: string;
+  /** Ce que le dirigeant a vu à l'aperçu : refus `FACTURE_CHANGEE` si le brouillon ou son total ont changé depuis. */
+  seen: { updatedAt: string; totalTtcCents: number };
+  /** Fabrique le PDF à partir des données figées (module unique `apps/api/src/pdf`). */
+  buildPdf: (frozen: FrozenInvoice) => Promise<Uint8Array>;
+}
+
+/** Mouvement de stock impossible pendant une émission (quantité hors bornes) : toute la transaction est annulée. */
+export class InvoiceStockError extends Error {
+  constructor(readonly code: string) {
+    super(`facture : mouvement de stock refusé (${code})`);
+  }
+}
+
+async function move(tx: Tx, m: Parameters<typeof recordStockMovement>[1]): Promise<void> {
+  const r = await recordStockMovement(tx, m);
+  if ("error" in r) throw new InvoiceStockError(r.error);
+}
+
+/**
+ * Sortie de stock d'une facture (conception §8, étape 7). Articles triés par identifiant croissant (même ordre que les
+ * devis : aucun interblocage). Avec devis : d'abord la réservation restante du devis (source DEVIS), le reste en sortie
+ * directe (source FACTURE), puis libération de ce qui resterait réservé pour ce devis (source DEVIS) : la réservation
+ * du devis tombe à 0. Stock négatif permis (ADR-025).
+ */
+async function issueStockFor(tx: Tx, invoiceId: string, quoteId: string | null, lines: LineRow[]): Promise<void> {
+  const invoiced = new Map<string, number>();
+  for (const l of lines) if (l.stocked && l.catalogItemId) invoiced.set(l.catalogItemId.toLowerCase(), (invoiced.get(l.catalogItemId.toLowerCase()) ?? 0) + l.qtyMilli);
+  const reserved = new Map<string, number>();
+  if (quoteId) {
+    const net = await tx
+      .select({ itemId: stockMovements.itemId, r: sql<string>`sum(${stockMovements.reservedDeltaMilli})::text` })
+      .from(stockMovements)
+      .where(and(eq(stockMovements.sourceKind, "DEVIS"), eq(stockMovements.sourceId, quoteId)))
+      .groupBy(stockMovements.itemId);
+    for (const n of net) if (Number(n.r) > 0) reserved.set(n.itemId.toLowerCase(), Number(n.r));
+  }
+  for (const itemId of lockOrder([...invoiced.keys(), ...reserved.keys()])) {
+    const qty = invoiced.get(itemId) ?? 0;
+    const resv = reserved.get(itemId) ?? 0;
+    const fromRes = Math.min(qty, resv);
+    if (fromRes > 0) await move(tx, { itemId, kind: "SORTIE_RESERVEE", qtyMilli: fromRes, source: { kind: "DEVIS", id: quoteId! } });
+    if (qty > fromRes) await move(tx, { itemId, kind: "SORTIE_DIRECTE", qtyMilli: qty - fromRes, source: { kind: "FACTURE", id: invoiceId } });
+    if (resv > fromRes) await move(tx, { itemId, kind: "LIBERATION", qtyMilli: resv - fromRes, source: { kind: "DEVIS", id: quoteId! } });
+  }
+}
+
+interface EmitInput {
+  inv: InvoiceRow;
+  lines: LineRow[];
+  /** Taux figé de chaque ligne, dans l'ordre des lignes. */
+  vatBps: number[];
+  totals: DocumentTotals;
+  chargesVat: boolean;
+  today: string;
+  territory: Territory;
+  credited: { number: string; issuedOn: string } | null;
+  deps: Pick<IssueDeps, "now" | "buildPdf">;
+  /** Mouvements de stock, faits après l'attribution du numéro et avant le PDF. */
+  stock: () => Promise<void>;
+}
+
+/**
+ * Cœur commun à la facture et à l'avoir : compteur verrouillé (rang + 1), copies figées, totaux par taux, stock, PDF,
+ * empreinte au journal, puis statut Émise. Toute erreur annule tout, numéro compris : aucun trou.
+ */
+async function emit(tx: Tx, e: EmitInput): Promise<{ number: string; sha256: string }> {
+  const { inv, lines, totals } = e;
+  const series: InvoiceSeries = inv.kind === "FACTURE" ? "F" : "A";
+  const year = Number(e.today.slice(0, 4));
+  const [counter] = await tx
+    .insert(invoiceCounters)
+    .values({ organizationId: ORG, series, year, lastSeq: 1 })
+    .onConflictDoUpdate({ target: [invoiceCounters.organizationId, invoiceCounters.series, invoiceCounters.year], set: { lastSeq: sql`${invoiceCounters.lastSeq} + 1` } })
+    .returning({ seq: invoiceCounters.lastSeq });
+  const seq = counter!.seq;
+  const number = formatInvoiceNumber(series, year, seq);
+
+  const [org] = await tx.select().from(organizations);
+  const client = inv.clientId ? await getClient(tx, inv.clientId) : null;
+  if (!org || !client || !client.kind) throw new Error("emit : données lues incohérentes");
+  const settings = await getInvoiceSettings(tx);
+  const quoteSettings = await getQuoteSettings(tx);
+  const [quote] = inv.quoteId ? await tx.select({ number: quotes.number }).from(quotes).where(eq(quotes.id, inv.quoteId)) : [];
+  const natures = lines.map((l) => l.nature);
+  const nature = operationNature(natures);
+  const company: InvoiceCompanySnapshot = {
+    legalName: org.legalName!,
+    isIndividual: org.legalFormCode === "1000",
+    legalFormLabel: org.legalFormCode ? legalFormLabel(org.legalFormCode) : null,
+    addressLine1: org.addressLine1!,
+    addressLine2: org.addressLine2,
+    postalCode: org.postalCode!,
+    city: org.city!,
+    siret: org.siret,
+    vatNumber: settings.vatNumberConfirmed ? settings.vatNumber : null,
+  };
+  const clientSnap: InvoiceClientSnapshot = {
+    name: client.name,
+    email: client.email,
+    phone: client.phone,
+    addressLine1: client.addressLine1,
+    addressLine2: client.addressLine2,
+    postalCode: client.postalCode,
+    city: client.city,
+    kind: client.kind,
+    siren: client.siren,
+  };
+  const mentions = invoiceMentions({
+    issuedOn: e.today,
+    territory: e.territory,
+    chargesVat: e.chargesVat,
+    company: { isIndividual: company.isIndividual, isCommercialCompany: Boolean(org.legalFormCode?.startsWith("5")), shareCapitalCents: settings.shareCapitalCents, registration: settings.registration },
+    clientKind: client.kind,
+    hasGoods: natures.includes("BIEN"),
+    settings,
+    insurance: { insurerName: quoteSettings.insurerName, insurancePolicy: quoteSettings.insurancePolicy, insuranceArea: quoteSettings.insuranceArea },
+  });
+  const due = inv.kind === "FACTURE" ? dueDate(e.today, inv.paymentDays) : e.today;
+  const frozen: FrozenInvoice = {
+    kind: inv.kind,
+    number,
+    issuedOn: e.today,
+    dueOn: due,
+    operationDate: inv.operationDate!,
+    operationNature: nature,
+    paymentDays: inv.paymentDays,
+    purchaseOrder: inv.purchaseOrder,
+    site: inv.site,
+    note: inv.note,
+    quoteNumber: quote?.number ?? null,
+    credited: e.credited,
+    company,
+    client: clientSnap,
+    lines: lines.map((l, i) => ({ label: l.label, unit: l.unit, qtyMilli: l.qtyMilli, unitPriceCents: l.unitPriceCents, vatBp: e.vatBps[i]!, lineTotalCents: totals.lines[i]!, nature: l.nature })),
+    chargesVat: e.chargesVat,
+    byRate: totals.byRate,
+    totalHtCents: totals.totalHtCents,
+    totalVatCents: totals.totalVatCents,
+    totalTtcCents: totals.totalTtcCents,
+    mentions,
+    territory: e.territory,
+  };
+
+  // Lignes et totaux d'abord (la facture est encore un brouillon), puis stock, PDF, journal, et enfin le statut.
+  for (const [i, l] of lines.entries()) {
+    await tx.update(invoiceLines).set({ vatBp: e.vatBps[i]!, lineTotalCents: totals.lines[i]! }).where(eq(invoiceLines.id, l.id));
+  }
+  if (totals.byRate.length > 0) {
+    await tx.insert(invoiceVatTotals).values(totals.byRate.map((r) => ({ organizationId: ORG, invoiceId: inv.id, vatBp: r.vatBp, baseCents: r.baseCents, vatCents: r.vatCents })));
+  }
+  await e.stock();
+  const pdf = Buffer.from(await e.deps.buildPdf(frozen));
+  const sha256 = createHash("sha256").update(pdf).digest("hex");
+  await tx.insert(invoiceDocuments).values({ organizationId: ORG, invoiceId: inv.id, pdf, sha256 });
+  await tx.insert(auditLogs).values({ organizationId: ORG, userId: USER, action: inv.kind === "FACTURE" ? "INVOICE_ISSUED" : "CREDIT_NOTE_ISSUED", entityType: "INVOICE", entityId: inv.id, sha256 });
+  await tx
+    .update(invoices)
+    .set({
+      status: "EMISE",
+      series,
+      year,
+      seq,
+      number,
+      issuedOn: e.today,
+      dueOn: due,
+      operationNature: nature,
+      chargesVat: e.chargesVat,
+      totalHtCents: totals.totalHtCents,
+      totalVatCents: totals.totalVatCents,
+      totalTtcCents: totals.totalTtcCents,
+      companySnapshot: company,
+      clientSnapshot: clientSnap,
+      mentionsSnapshot: mentions,
+      issuedBy: USER,
+      issuedAt: e.deps.now,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(invoices.id, inv.id));
+  return { number, sha256 };
+}
+
+/**
+ * Émet une facture, en une seule transaction (conception §8) : verrou facture → devis → compteur → stock trié → PDF →
+ * journal. Réservé au dirigeant connecté ; la base refuse toute autre émission (déclencheur `invoices_freeze`).
+ */
+export async function issueInvoice(tx: Tx, id: string, deps: IssueDeps): Promise<{ number: string; sha256: string } | { error: IssueError }> {
+  const inv = await lockInvoice(tx, id);
+  if (!inv || inv.kind !== "FACTURE") return { error: "INTROUVABLE" };
+  if (inv.status !== "BROUILLON") return { error: "PAS_UN_BROUILLON" };
+  if (inv.updatedAt.toISOString() !== deps.seen.updatedAt) return { error: "FACTURE_CHANGEE" };
+  if (inv.quoteId) {
+    const [q] = await tx.select({ status: quotes.status }).from(quotes).where(eq(quotes.id, inv.quoteId)).for("update");
+    if (!q || q.status !== "ACCEPTE") return { error: "DEVIS_PAS_ACCEPTE" };
+    if (await liveInvoiceForQuote(tx, inv.quoteId, id)) return { error: "DEVIS_DEJA_FACTURE" };
+  }
+  const territory = await orgTerritory(tx);
+  const today = localDate(deps.now, territory);
+  const lines = await loadLines(tx, id);
+  const rateDate = inv.operationDate && inv.operationDate <= today ? inv.operationDate : today;
+  const vat = await vatContext(tx, rateDate);
+  const blockers = await issueBlockers(tx, inv, lines, vat, today);
+  if (blockers.length > 0) return { error: blockers[0]! };
+
+  const chargesVat = vat.settings!.chargesVat;
+  const vatBps = lines.map((l) => (chargesVat ? vat.rates.get(l.vatCategory as VatCategory)! : 0));
+  let totals: DocumentTotals;
+  try {
+    totals = documentTotals(
+      lines.map((l, i) => ({ qtyMilli: l.qtyMilli, unitPriceCents: l.unitPriceCents, vatBp: vatBps[i]! })),
+      { chargesVat },
+    );
+  } catch {
+    return { error: "TOTAL_TROP_GRAND" };
+  }
+  if (totals.totalTtcCents !== deps.seen.totalTtcCents) return { error: "FACTURE_CHANGEE" };
+  return emit(tx, { inv, lines, vatBps, totals, chargesVat, today, territory, credited: null, deps, stock: () => issueStockFor(tx, id, inv.quoteId, lines) });
+}

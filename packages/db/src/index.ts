@@ -68,11 +68,15 @@ export {
   deleteInvoiceDraft,
   draftFromQuote,
   getInvoice,
+  InvoiceStockError,
   issueBlockers,
+  issueInvoice,
   listInvoices,
   liveInvoiceForQuote,
   lockInvoice,
   saveInvoiceDraft,
   type InvoiceDraftError,
+  type IssueDeps,
+  type IssueError,
 } from "./invoices.js";
 export { getInvoiceSettings, getInvoiceSettingsDto, putInvoiceSettings, setCounterStart } from "./invoice-settings.js";
