@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { outgoingForInvoices } from "./einvoice-outgoing.js";
 import { fullyCreditedIds } from "./invoice-deposits.js";
 import { invoiceFigures } from "./invoices.js";
-import type { Tx } from "./org-context.js";
+import type { Db, Tx } from "./org-context.js";
 import { createPendingAction, withdrawPendingAction } from "./pending-actions.js";
 import { clients, companyMemory, invoiceDepositDeductions, invoiceDocuments, invoiceReminders, invoiceReminderStops, invoices, organizations, pendingActions, users } from "./schema/index.js";
 
@@ -275,6 +275,18 @@ export async function prepareReminders(tx: Tx, today: string): Promise<{ prepare
     prepared++;
   }
   return { prepared, missingEmail };
+}
+
+/**
+ * Entreprises à parcourir par le passage horaire (fonction `reminders_private`, accord de Nicolas du 14/12) :
+ * identifiants seulement, dans une transaction déclarée « tâche de fond ».
+ */
+export async function listOrgsToRemind(db: Db): Promise<string[]> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('app.role', 'SYSTEM', true)`);
+    const rows = await tx.execute<{ id: string }>(sql`select o as id from reminders_private.orgs_with_open_invoices() o`);
+    return rows.map((r) => r.id);
+  });
 }
 
 /** « Ne plus relancer cette facture » / « Reprendre les relances » (dirigeant). L'arrêt écarte la relance à valider. */

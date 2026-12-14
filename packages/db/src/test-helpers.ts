@@ -3,6 +3,7 @@ import type { FrozenQuote } from "@timbak/shared";
 import { eq, sql } from "drizzle-orm";
 import { createDb, type DbHandle } from "./client.js";
 import { withOrgContext } from "./org-context.js";
+import { approvePendingAction, claimPendingAction, createPendingAction, finishPendingAction, payloadSha256 } from "./pending-actions.js";
 import { createClient, createDraft, getQuote, signQuote } from "./quotes.js";
 import { leaderSignatures, organizations, organizationTaxSettings, users } from "./schema/index.js";
 
@@ -123,5 +124,18 @@ export async function seedIssuedInvoice(
       due_on = ${dueOn}, operation_nature = 'SERVICES', charges_vat = true, total_ht_cents = 9000, total_vat_cents = 1800, total_ttc_cents = 10800,
       company_snapshot = '{"x":1}'::jsonb, client_snapshot = ${JSON.stringify({ name: "Mme Payet", kind: opt.clientKind === undefined ? "PROFESSIONNEL" : opt.clientKind })}::jsonb, mentions_snapshot = '{"vatOnDebits":null}'::jsonb, issued_by = ${o.adminId}, issued_at = now(), updated_at = now() where id = ${id}`);
     return { invoiceId: id, clientId: q.clientId, number };
+  });
+}
+
+/** La facture est partie au client par email : action INVOICE_EMAIL validée puis terminée (T2.5). */
+export async function markInvoiceEmailed(app: DbHandle, o: SeededOrg, invoiceId: string, number: string): Promise<void> {
+  const payload = { invoiceId, invoiceNumber: number, pdfSha256: "a".repeat(64), totalTtcCents: 10800, to: "client@exemple.fr", subject: "Facture", text: "Bonjour" };
+  const admin = { orgId: o.orgId, userId: o.adminId, role: "ADMIN" as const };
+  const { id } = await withOrgContext(app.db, admin, (tx) => createPendingAction(tx, { orgId: o.orgId, kind: "INVOICE_EMAIL", payload, source: "dirigeant" }));
+  const approvalId = crypto.randomUUID();
+  await withOrgContext(app.db, admin, (tx) => approvePendingAction(tx, { id, userId: o.adminId, payloadSha256: payloadSha256("INVOICE_EMAIL", payload), now: new Date("2020-01-01T00:00:00Z"), approvalId }));
+  await withOrgContext(app.db, { orgId: o.orgId, role: "SYSTEM" }, async (tx) => {
+    await claimPendingAction(tx, { id, approvalId, now: new Date("2020-01-01T00:00:10Z") });
+    await finishPendingAction(tx, { id, outcome: null });
   });
 }

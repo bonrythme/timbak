@@ -133,3 +133,18 @@ describe("déclarations hors de portée de l'assistant", () => {
     expect(callers("retryReport")).toEqual(["apps/api/src/routes/einvoice.ts"]);
   });
 });
+
+/** Relances d'impayés (T2.5, ADR-035) : préparées par le passage horaire, jamais par l'assistant (zéro IA). */
+describe("relances hors de portée de l'assistant", () => {
+  const REMINDERS = /prepareReminders|runReminderPass|setRemindersStopped|withdrawStaleReminders|reminderCandidates|INVOICE_REMINDER|invoice_reminders|invoiceReminders|defaultReminderEmail|\/reminders/;
+  it("aucun fichier de l'assistant ne connaît les relances", () => {
+    const files = all.filter((x) => x.path.startsWith("apps/api/src/ai/") || x.path.startsWith("packages/shared/src/ai/"));
+    expect(files.length).toBeGreaterThan(3);
+    for (const f of files) expect({ file: f.path, bad: REMINDERS.test(f.text) }).toEqual({ file: f.path, bad: false });
+  });
+  it("seul le passage horaire prépare les relances", () => {
+    const callers = (fn: string) => all.filter((f) => f.path.startsWith("apps/api/") && !f.path.endsWith(".test.ts") && new RegExp(`\\b${fn}\\(`).test(f.text)).map((f) => f.path).sort();
+    expect(callers("prepareReminders")).toEqual(["apps/api/src/actions/reminder-job.ts"]);
+    expect(callers("runReminderPass")).toEqual(["apps/api/src/actions/reminder-job.ts"]);
+  });
+});
