@@ -15,7 +15,11 @@ export const EINVOICE_QUEUE = "einvoice";
 export const SYNC_EVERY_MS = 15 * 60_000;
 const REPEAT_ID = "einvoice-toutes";
 
-export type EinvoiceJob = { kind: "toutes" } | { kind: "lire"; orgId: string } | { kind: "statut"; orgId: string; requestId: string };
+export type EinvoiceJob =
+  | { kind: "toutes" }
+  | { kind: "lire"; orgId: string }
+  | { kind: "statut"; orgId: string; requestId: string }
+  | { kind: "depot"; orgId: string; outgoingId: string };
 
 export interface EinvoiceQueue {
   /** Lecture d'une entreprise (identifiant de tâche fixe par entreprise) ; rejette vite si la file est injoignable. */
@@ -23,11 +27,14 @@ export interface EinvoiceQueue {
   /** Envoi d'un statut à l'heure prévue (identifiant = demande). */
   scheduleStatus(orgId: string, requestId: string, delayMs: number): Promise<void>;
   unscheduleStatus(requestId: string): Promise<void>;
+  /** Dépôt d'une de nos factures, tout de suite (identifiant = essai de dépôt). Étape 3b. */
+  scheduleDeposit(orgId: string, outgoingId: string): Promise<void>;
   close(): Promise<void>;
 }
 
 const syncJobId = (orgId: string) => `lire-${orgId}`;
 const statusJobId = (requestId: string) => `statut-${requestId}`;
+const depositJobId = (outgoingId: string) => `depot-${outgoingId}`;
 
 function withTimeout<T>(p: Promise<T>, ms = SCHEDULE_TIMEOUT_MS): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -54,6 +61,7 @@ export function createBullEinvoiceQueue(redisUrl: string): EinvoiceQueue & { que
     async unscheduleStatus(requestId) {
       await withTimeout(queue.remove(statusJobId(requestId)));
     },
+    scheduleDeposit: (orgId, outgoingId) => add({ kind: "depot", orgId, outgoingId }, depositJobId(outgoingId)),
     async close() {
       await withTimeout(queue.close()).catch(() => {});
       connection.disconnect();
@@ -62,8 +70,9 @@ export function createBullEinvoiceQueue(redisUrl: string): EinvoiceQueue & { que
 }
 
 /** Tests : file en mémoire. */
-export function createMemoryEinvoiceQueue(): EinvoiceQueue & { syncs: string[]; statuses: Map<string, { orgId: string; delayMs: number }>; failNext(): void } {
+export function createMemoryEinvoiceQueue(): EinvoiceQueue & { syncs: string[]; statuses: Map<string, { orgId: string; delayMs: number }>; deposits: { orgId: string; outgoingId: string }[]; failNext(): void } {
   const syncs: string[] = [];
+  const deposits: { orgId: string; outgoingId: string }[] = [];
   const statuses = new Map<string, { orgId: string; delayMs: number }>();
   let fail = false;
   const check = () => {
@@ -75,6 +84,7 @@ export function createMemoryEinvoiceQueue(): EinvoiceQueue & { syncs: string[]; 
   return {
     syncs,
     statuses,
+    deposits,
     failNext: () => {
       fail = true;
     },
@@ -88,6 +98,10 @@ export function createMemoryEinvoiceQueue(): EinvoiceQueue & { syncs: string[]; 
     },
     async unscheduleStatus(requestId) {
       statuses.delete(requestId);
+    },
+    async scheduleDeposit(orgId, outgoingId) {
+      check();
+      deposits.push({ orgId, outgoingId });
     },
     async close() {},
   };
@@ -123,6 +137,10 @@ export async function startEinvoiceWorker(deps: EinvoiceWorkerDeps): Promise<{ c
       if (data.kind === "lire") {
         const r = await syncOrg({ db: deps.db, platform: deps.platform, tokenKey: deps.tokenKey, now, log }, data.orgId);
         log("lecture", "error" in r ? { orgId: data.orgId, error: r.error } : { orgId: data.orgId, invoices: r.invoices, events: r.events });
+        return;
+      }
+      if (data.kind === "depot") {
+        // Tâche 6 : dépôt (runOutgoing).
         return;
       }
       const r = await runStatusRequest({ db: deps.db, platform: deps.platform, tokenKey: deps.tokenKey, now }, data.orgId, data.requestId);

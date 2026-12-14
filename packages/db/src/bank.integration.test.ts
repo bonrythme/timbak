@@ -1,7 +1,7 @@
 import type { FrozenInvoice, InvoiceDraftInput, ParsedLine } from "@timbak/shared";
 import { afterAll, describe, expect, it } from "vitest";
 import { commitImport, createAccount, getAvailable, listAccounts, listMatched, listToMatch, markUrssafPaid, markVatPaidUntil, matchLine, previewImport, unmatch, withdrawImport, type ParsedStatement } from "./bank.js";
-import { claimOutgoing, queueOutgoing, settleOutgoing } from "./einvoice-outgoing.js";
+import { claimOutgoing, getFrozenInvoice, queueOutgoing, settleOutgoing } from "./einvoice-outgoing.js";
 import { cancelPayment, recordPayment } from "./invoice-payments.js";
 import { putInvoiceSettings } from "./invoice-settings.js";
 import { correctInvoice, createInvoiceDraft, getInvoice, issueInvoice } from "./invoices.js";
@@ -387,5 +387,17 @@ describe("« Encaissée » au pointage (T2.4 étape 3b)", () => {
     expect(await countAs(owner, "einvoice_payment_reports", `invoice_id = '${inv.id}' and state = 'EN_ATTENTE' and amount_cents = 30000 and paid_on = '2026-12-12'`)).toBe(1);
     expect(await as(O, (tx) => unmatch(tx, m, O.adminId))).toBe("OK");
     expect(await countAs(owner, "einvoice_payment_reports", `invoice_id = '${inv.id}' and state = 'ANNULEE'`)).toBe(1);
+  });
+});
+
+describe("copie figée pour le dépôt (T2.4 étape 3b)", () => {
+  it("l'émission garde la copie qui a servi au PDF, lisible par la tâche de fond, ajout seulement", async () => {
+    const O = await org("BanqueFigee", { micro: true, chargesVat: "NO" });
+    const inv = await issuedInvoice(O, [service(12_000)]);
+    const f = await as(O, (tx) => getFrozenInvoice(tx, inv.id));
+    expect(f).toMatchObject({ kind: "FACTURE", number: inv.number, totalTtcCents: inv.ttc, lines: [{ label: "Pose", nature: "SERVICE" }] });
+    const sys = await withOrgContext(app.db, { orgId: O.orgId, role: "SYSTEM" }, (tx) => getFrozenInvoice(tx, inv.id));
+    expect(sys?.number).toBe(inv.number);
+    expect(await countAs(owner, "einvoice_invoice_data", `invoice_id = '${inv.id}'`)).toBe(1);
   });
 });

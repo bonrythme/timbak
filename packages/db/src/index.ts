@@ -186,6 +186,7 @@ export {
   claimPaymentReport,
   dueOutgoing,
   duePaymentReports,
+  getFrozenInvoice,
   ingestOutgoingEvents,
   keepOutgoingFile,
   NOT_FOUND_FAILURE,

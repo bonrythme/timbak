@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, date, foreignKey, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, date, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { bytea } from "./bytea.js";
 import { organizations } from "./organizations.js";
 import { invoicePayments, invoices } from "./invoices.js";
@@ -347,5 +347,27 @@ export const einvoicePaymentReports = pgTable(
     check("einvoice_payment_reports_amount", sql`${t.amountCents} BETWEEN 1 AND 10000000000`),
     check("einvoice_payment_reports_settled", sql`(${t.state}::text = 'EN_ATTENTE') = (${t.settledAt} IS NULL)`),
     index("einvoice_payment_reports_due_idx").on(t.organizationId, t.state),
+  ],
+);
+
+/**
+ * Copie figée d'une facture émise (celle qui a servi au PDF), écrite dans la transaction d'émission : le dépôt
+ * fabrique les données officielles depuis elle, jamais depuis l'état courant. Ajout seulement, 10 ans.
+ */
+export const einvoiceInvoiceData = pgTable(
+  "einvoice_invoice_data",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    invoiceId: uuid("invoice_id").notNull(),
+    frozen: jsonb("frozen").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("einvoice_invoice_data_invoice_uq").on(t.invoiceId),
+    foreignKey({ name: "einvoice_invoice_data_invoice_same_org_fk", columns: [t.organizationId, t.invoiceId], foreignColumns: [invoices.organizationId, invoices.id] }),
+    check("einvoice_invoice_data_size", sql`octet_length(${t.frozen}::text) BETWEEN 2 AND 1048576`),
   ],
 );

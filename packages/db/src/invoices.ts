@@ -59,6 +59,7 @@ import { recordStockMovement } from "./catalog.js";
 import { getClient, getQuoteSettings, lockOrder, orgTerritory, vatContext, type VatContext } from "./quotes.js";
 import {
   auditLogs,
+  einvoiceInvoiceData,
   catalogItems,
   clients,
   invoiceCounters,
@@ -888,6 +889,8 @@ async function emit(tx: Tx, e: EmitInput): Promise<{ number: string; sha256: str
   const pdf = Buffer.from(await e.deps.buildPdf(frozen));
   const sha256 = createHash("sha256").update(pdf).digest("hex");
   await tx.insert(invoiceDocuments).values({ organizationId: ORG, invoiceId: inv.id, pdf, sha256 });
+  // T2.4 étape 3b (ADR-033) : la copie figée qui a servi au PDF, pour fabriquer les données officielles au dépôt.
+  await tx.insert(einvoiceInvoiceData).values({ organizationId: ORG, invoiceId: inv.id, frozen });
   await tx.insert(auditLogs).values({ organizationId: ORG, userId: USER, action: inv.kind === "AVOIR" ? "CREDIT_NOTE_ISSUED" : "INVOICE_ISSUED", entityType: "INVOICE", entityId: inv.id, sha256 });
   await tx
     .update(invoices)

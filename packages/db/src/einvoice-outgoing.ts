@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { paymentReportDue, type InvoiceKind, type LineNature } from "@timbak/shared";
+import { paymentReportDue, type FrozenInvoice, type InvoiceKind, type LineNature } from "@timbak/shared";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Tx } from "./org-context.js";
-import { auditLogs, einvoiceOutgoing, einvoiceOutgoingEvents, einvoiceOutgoingFiles, einvoicePaymentReports, invoiceLines, invoicePayments, invoices } from "./schema/index.js";
+import { auditLogs, einvoiceInvoiceData, einvoiceOutgoing, einvoiceOutgoingEvents, einvoiceOutgoingFiles, einvoicePaymentReports, invoiceLines, invoicePayments, invoices } from "./schema/index.js";
 
 /*
  * Envoi électronique de nos factures (T2.4 étape 3b, ADR-033) : file des dépôts, fichier officiel, statuts lus,
@@ -22,6 +22,13 @@ export const NOT_FOUND_FAILURE = "La facture n'est pas arrivée à la plateforme
 export type OutgoingState = "EN_ATTENTE" | "ANNULE" | "INCERTAIN" | "DEPOSEE" | "PAS_ENVOYEE";
 
 // ---------------------------------------------------------------- Dépôts
+
+/** Copie figée d'une facture émise (écrite à l'émission) : null pour une facture émise avant l'étape 3b. */
+export async function getFrozenInvoice(tx: Tx, invoiceId: string): Promise<FrozenInvoice | null> {
+  if (!UUID.test(invoiceId)) return null;
+  const [r] = await tx.select({ frozen: einvoiceInvoiceData.frozen }).from(einvoiceInvoiceData).where(eq(einvoiceInvoiceData.invoiceId, invoiceId));
+  return (r?.frozen as FrozenInvoice | undefined) ?? null;
+}
 
 /** Nouvel essai de dépôt d'une facture émise (ou d'un avoir). La facture est verrouillée. */
 export async function queueOutgoing(tx: Tx, invoiceId: string, userId: string, executeAt: Date): Promise<{ id: string } | { error: "INTROUVABLE" | "DEJA_DEPOSEE" | "EN_COURS" }> {
