@@ -1,4 +1,4 @@
-import { emailSubjectSchema, MAX_STEPS, type ToolName } from "@timbak/shared";
+import { dictationResultSchema, emailSubjectSchema, MAX_STEPS, STOCK_UNITS, type ToolName } from "@timbak/shared";
 import { z } from "zod";
 
 /**
@@ -33,3 +33,24 @@ export const DEMO_DRAFT_EMAIL: AiTask = Object.freeze({
 
 /** Import d'anciennes factures dans la Mémoire (ADR-024) : facultatif (les 3 questions restent disponibles). */
 export const MEMORY_IMPORT = Object.freeze({ name: "memoire_import", essential: false });
+
+/**
+ * Dictée d'un devis (T2.2 étape 2, ADR-027) : facultative, aucun outil, une seule réponse. L'assistant ne voit
+ * aucun prix et n'en écrit aucun : il relie ce qui a été dit aux articles du catalogue ; le code fait le reste.
+ */
+export const QUOTE_DICTATION: AiTask = Object.freeze({
+  name: "devis_dictee",
+  essential: false,
+  instructions:
+    `Tu prépares un brouillon de devis à partir de ce que le dirigeant a dicté. Tu ne calcules rien et tu n'écris aucun prix. ` +
+    `Le catalogue de l'entreprise est donné plus bas, une ligne par article : identifiant | nom | unité. ` +
+    `Pour chaque chose à facturer, donne une ligne : catalogItemId = l'identifiant exact de l'article du catalogue qui correspond, ` +
+    `ou null si aucun ne correspond ; label = le nom de l'article, ou ce qui a été dit si aucun ne correspond ; ` +
+    `qty = la quantité dite, en chiffres (ex. « 2,5 »), « 1 » si rien n'est dit ; unit = l'unité de l'article, ou parmi ${STOCK_UNITS.join(", ")}. ` +
+    `Donne aussi, s'ils sont dits : clientName (le nom du client tel qu'entendu), site (le lieu des travaux ou de la livraison), note. ` +
+    `N'invente rien : ce qui n'est pas dit est omis. Réponds directement par la réponse finale.`,
+  allowedTools: Object.freeze([] as const),
+  finalSchema: z.toJSONSchema(dictationResultSchema),
+  finalZod: dictationResultSchema,
+  maxTokens: 4000,
+});
