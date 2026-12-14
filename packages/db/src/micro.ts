@@ -1,0 +1,423 @@
+import {
+  buildLedger,
+  declarationFigures,
+  declarationPeriod,
+  firstDeclarationDelayApplies,
+  taxRateSchema,
+  thresholdGauges,
+  type DeclarationError,
+  type DeclarationFigures,
+  type DeclarationPeriod,
+  type LedgerInvoice,
+  type LedgerLine,
+  type LedgerMovement,
+  type LineNature,
+  type MicroActivity,
+  type MicroSettings,
+  type PaymentMethod,
+  type TaxThreshold,
+  type ThresholdGauge,
+} from "@timbak/shared";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { quoteDepositBasis } from "./invoice-deposits.js";
+import { lockInvoice } from "./invoices.js";
+import type { Tx } from "./org-context.js";
+import { invoiceLines, invoicePayments, invoices, organizationTaxSettings, receiptEntries, taxRates, taxThresholds, urssafDeclarations } from "./schema/index.js";
+
+/*
+ * Mes chiffres (T2.4 étape 1, ADR-030) : lecture du livre des recettes, recettes sans facture et remboursements,
+ * déclaration URSSAF notée, jauges des seuils. Tous les calculs sont dans `@timbak/shared/micro` ; ici on lit et on
+ * écrit seulement. Rien n'est déclaré ni payé par Timbak : « J'ai déclaré » note des chiffres recalculés ici.
+ */
+
+const ORG = sql`nullif(current_setting('app.org_id', true), '')::uuid`;
+
+export type MicroError = "PAS_MICRO" | "REGLAGES_INCOMPLETS";
+
+interface MicroContext {
+  settings: MicroSettings;
+  chargesVat: boolean;
+}
+
+/** Réglages confirmés les plus récents ; une entreprise qui n'est pas micro n'a pas d'écrans « Mes chiffres ». */
+async function microContext(tx: Tx): Promise<MicroContext | MicroError> {
+  const [s] = await tx.select().from(organizationTaxSettings).orderBy(desc(organizationTaxSettings.confirmedAt)).limit(1);
+  if (!s || !s.isMicro || !s.microActivity || !s.cfpCategory) return "PAS_MICRO";
+  return {
+    settings: {
+      territory: s.territory,
+      microActivity: s.microActivity as MicroActivity,
+      secondMicroActivity: (s.secondMicroActivity as MicroActivity | null) ?? null,
+      cfpCategory: s.cfpCategory as MicroSettings["cfpCategory"],
+      vlOption: s.vlOption ?? false,
+      activityStart: s.activityStart,
+      declarationPeriod: s.declarationPeriod,
+    },
+    chargesVat: s.chargesVat === "YES",
+  };
+}
+
+// ---------------------------------------------------------------- Livre
+
+export interface LedgerRow extends LedgerLine {
+  /** Numéro de la facture liée (paiement, remboursement). */
+  invoiceNumber: string | null;
+  /** Écriture d'annulation : l'écriture qu'elle annule. */
+  cancelsId: string | null;
+  /** Une recette sans facture ou un remboursement encore annulable (pas déjà annulé, pas une annulation). */
+  cancellable: boolean;
+}
+
+export interface LedgerTotal {
+  /** `AAAA-MM` ou `AAAA-T1`… */
+  key: string;
+  amountCents: number;
+  baseCents: number;
+}
+
+export interface LedgerDto {
+  year: number;
+  rows: LedgerRow[];
+  months: LedgerTotal[];
+  quarters: LedgerTotal[];
+  total: LedgerTotal;
+}
+
+interface LoadedLedger {
+  rows: LedgerRow[];
+}
+
+/**
+ * Tout le livre de l'entreprise (toutes années) : la part HT et la part vente d'un encaissement dépendent de ce qui
+ * a déjà été encaissé sur la facture, même l'année d'avant. Ordre : date, puis ordre d'arrivée.
+ */
+async function loadLedger(tx: Tx): Promise<LoadedLedger> {
+  const pays = await tx
+    .select({
+      id: invoicePayments.id,
+      date: invoicePayments.paidOn,
+      amountCents: invoicePayments.amountCents,
+      method: invoicePayments.method,
+      invoiceId: invoicePayments.invoiceId,
+      cancelsId: invoicePayments.cancelsPaymentId,
+      createdAt: invoicePayments.createdAt,
+      number: invoices.number,
+      client: sql<string | null>`${invoices.clientSnapshot}->>'name'`,
+    })
+    .from(invoicePayments)
+    .innerJoin(invoices, eq(invoices.id, invoicePayments.invoiceId));
+  const entries = await tx.select().from(receiptEntries);
+  const cancelledEntries = new Set(entries.filter((e) => e.cancelsEntryId).map((e) => e.cancelsEntryId!));
+
+  type Pending = { m: LedgerMovement; createdAt: Date; cancelsId: string | null; cancellable: boolean };
+  const all: Pending[] = [
+    ...pays.map((p) => ({
+      m: {
+        id: p.id,
+        source: "PAIEMENT" as const,
+        date: p.date,
+        amountCents: p.cancelsId ? -p.amountCents : p.amountCents,
+        method: p.method as PaymentMethod,
+        invoiceId: p.invoiceId,
+        nature: null,
+        clientLabel: p.client,
+        reference: p.number,
+      },
+      createdAt: p.createdAt,
+      cancelsId: p.cancelsId,
+      cancellable: false,
+    })),
+    ...entries.map((e) => {
+      const sign = (e.kind === "RECETTE" ? 1 : -1) * (e.cancelsEntryId ? -1 : 1);
+      return {
+        m: {
+          id: e.id,
+          source: e.kind,
+          date: e.receivedOn,
+          amountCents: sign * e.amountCents,
+          method: e.method as PaymentMethod,
+          invoiceId: e.invoiceId,
+          nature: e.nature as LineNature,
+          clientLabel: e.clientLabel,
+          reference: e.reference,
+        },
+        createdAt: e.createdAt,
+        cancelsId: e.cancelsEntryId,
+        cancellable: !e.cancelsEntryId && !cancelledEntries.has(e.id),
+      };
+    }),
+  ];
+  all.sort((a, b) => (a.m.date === b.m.date ? a.createdAt.getTime() - b.createdAt.getTime() : a.m.date < b.m.date ? -1 : 1));
+
+  const invoiceIds = [...new Set(all.map((p) => p.m.invoiceId).filter((x): x is string => x !== null))];
+  const invMap = new Map<string, LedgerInvoice>();
+  if (invoiceIds.length > 0) {
+    const invs = await tx
+      .select({ id: invoices.id, kind: invoices.kind, quoteId: invoices.quoteId, number: invoices.number, chargesVat: invoices.chargesVat, ht: invoices.totalHtCents, ttc: invoices.totalTtcCents })
+      .from(invoices)
+      .where(inArray(invoices.id, invoiceIds));
+    const weights = await tx
+      .select({ invoiceId: invoiceLines.invoiceId, nature: invoiceLines.nature, w: sql<string>`coalesce(sum(${invoiceLines.lineTotalCents}), 0)::text` })
+      .from(invoiceLines)
+      .where(inArray(invoiceLines.invoiceId, invoiceIds))
+      .groupBy(invoiceLines.invoiceId, invoiceLines.nature);
+    for (const i of invs)
+      invMap.set(i.id, { id: i.id, number: i.number ?? "", chargesVat: i.chargesVat ?? false, totalHtCents: i.ht ?? 0, totalTtcCents: i.ttc ?? 0, natureWeights: { BIEN: 0, SERVICE: 0 } });
+    for (const w of weights) {
+      const inv = invMap.get(w.invoiceId);
+      if (inv) inv.natureWeights[w.nature as LineNature] += Number(w.w);
+    }
+    // Acompte : ses lignes sont regroupées par taux (une seule nature par taux, T2.3) ; la part vente / prestation suit
+    // donc les lignes du devis figé, comme le solde, pour qu'acomptes + solde se répartissent comme les travaux.
+    for (const i of invs.filter((x) => x.kind === "ACOMPTE" && x.quoteId)) {
+      const basis = await quoteDepositBasis(tx, i.quoteId!);
+      if (!basis) continue;
+      const w = { BIEN: 0, SERVICE: 0 };
+      for (const l of basis.lines) w[l.nature] += l.lineTotalCents;
+      invMap.get(i.id)!.natureWeights = w;
+    }
+  }
+
+  // `buildLedger` garde l'ordre d'arrivée à date égale : on lui passe la liste déjà triée.
+  const lines = buildLedger(
+    all.map((p) => p.m),
+    invMap,
+  );
+  const extra = new Map(all.map((p) => [p.m.id, p]));
+  return {
+    rows: lines.map((l) => {
+      const p = extra.get(l.id)!;
+      return { ...l, invoiceNumber: l.invoiceId ? (invMap.get(l.invoiceId)?.number ?? null) : null, cancelsId: p.cancelsId, cancellable: p.cancellable };
+    }),
+  };
+}
+
+const sumOf = (key: string, rows: readonly LedgerRow[]): LedgerTotal => ({
+  key,
+  amountCents: rows.reduce((t, r) => t + r.amountCents, 0),
+  baseCents: rows.reduce((t, r) => t + r.baseCents, 0),
+});
+
+/** Le livre d'une année civile, avec les totaux par mois et par trimestre. */
+export async function listLedger(tx: Tx, year: number): Promise<LedgerDto | { error: MicroError }> {
+  const ctx = await microContext(tx);
+  if (typeof ctx === "string") return { error: ctx };
+  const y = String(year);
+  const rows = (await loadLedger(tx)).rows.filter((r) => r.date.startsWith(`${y}-`));
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const k = `${y}-${String(i + 1).padStart(2, "0")}`;
+    return sumOf(k, rows.filter((r) => r.date.startsWith(k)));
+  });
+  const quarters = [1, 2, 3, 4].map((q) => sumOf(`${y}-T${q}`, rows.filter((r) => Math.floor((Number(r.date.slice(5, 7)) - 1) / 3) + 1 === q)));
+  return { year, rows, months, quarters, total: sumOf(y, rows) };
+}
+
+// ---------------------------------------------------------------- Recettes sans facture, remboursements
+
+export interface ReceiptInput {
+  kind: "RECETTE" | "REMBOURSEMENT";
+  receivedOn: string;
+  amountCents: number;
+  method: PaymentMethod;
+  nature: LineNature;
+  clientLabel: string | null;
+  /** Obligatoire pour un remboursement, interdit pour une recette. */
+  invoiceId: string | null;
+  reference: string | null;
+}
+
+export type ReceiptError =
+  | MicroError
+  | "DATE_FUTURE"
+  | "TVA_FACTUREE"
+  | "FACTURE_ATTENDUE"
+  | "FACTURE_INTERDITE"
+  | "FACTURE_INTROUVABLE"
+  | "REMBOURSEMENT_TROP_GRAND";
+
+/** Net encaissé sur une facture : paiements − annulations − remboursements (+ remboursements annulés). */
+async function netCashed(tx: Tx, invoiceId: string): Promise<number> {
+  const [p] = await tx
+    .select({ v: sql<string>`coalesce(sum(case when ${invoicePayments.cancelsPaymentId} is null then ${invoicePayments.amountCents} else -${invoicePayments.amountCents} end), 0)::text` })
+    .from(invoicePayments)
+    .where(eq(invoicePayments.invoiceId, invoiceId));
+  const [r] = await tx
+    .select({ v: sql<string>`coalesce(sum(case when ${receiptEntries.cancelsEntryId} is null then ${receiptEntries.amountCents} else -${receiptEntries.amountCents} end), 0)::text` })
+    .from(receiptEntries)
+    .where(and(eq(receiptEntries.invoiceId, invoiceId), eq(receiptEntries.kind, "REMBOURSEMENT")));
+  return Number(p?.v ?? 0) - Number(r?.v ?? 0);
+}
+
+/**
+ * « Ajouter une recette sans facture » ou « Rembourser un client » (clic du dirigeant). Une recette sans facture est
+ * refusée quand l'entreprise facture la TVA : sa part hors taxe ne serait pas connue. Un remboursement ne dépasse
+ * jamais ce qui a été encaissé sur la facture (facture verrouillée pendant le contrôle).
+ */
+export async function addReceipt(tx: Tx, input: ReceiptInput, userId: string, today: string): Promise<{ id: string } | { error: ReceiptError }> {
+  const ctx = await microContext(tx);
+  if (typeof ctx === "string") return { error: ctx };
+  if (input.receivedOn > today) return { error: "DATE_FUTURE" };
+  if (input.kind === "RECETTE") {
+    if (input.invoiceId) return { error: "FACTURE_INTERDITE" };
+    if (ctx.chargesVat) return { error: "TVA_FACTUREE" };
+  } else {
+    if (!input.invoiceId) return { error: "FACTURE_ATTENDUE" };
+    const inv = await lockInvoice(tx, input.invoiceId);
+    if (!inv || inv.status !== "EMISE" || inv.kind === "AVOIR") return { error: "FACTURE_INTROUVABLE" };
+    if (input.amountCents > (await netCashed(tx, input.invoiceId))) return { error: "REMBOURSEMENT_TROP_GRAND" };
+  }
+  const [e] = await tx
+    .insert(receiptEntries)
+    .values({
+      organizationId: ORG,
+      kind: input.kind,
+      receivedOn: input.receivedOn,
+      amountCents: input.amountCents,
+      method: input.method,
+      nature: input.nature,
+      clientLabel: input.clientLabel,
+      invoiceId: input.invoiceId,
+      reference: input.reference,
+      createdBy: userId,
+    })
+    .returning({ id: receiptEntries.id });
+  return { id: e!.id };
+}
+
+export type CancelReceiptError = MicroError | "INTROUVABLE" | "DEJA_ANNULEE";
+
+/** « Annuler cette écriture » : une écriture d'annulation de même montant, à la même date, s'ajoute. Rien n'est effacé. */
+export async function cancelReceipt(tx: Tx, id: string, userId: string): Promise<"OK" | CancelReceiptError> {
+  const ctx = await microContext(tx);
+  if (typeof ctx === "string") return ctx;
+  const [e] = await tx.select().from(receiptEntries).where(eq(receiptEntries.id, id));
+  if (!e || e.cancelsEntryId) return "INTROUVABLE";
+  const [c] = await tx
+    .insert(receiptEntries)
+    .values({
+      organizationId: ORG,
+      kind: e.kind,
+      receivedOn: e.receivedOn,
+      amountCents: e.amountCents,
+      method: e.method,
+      nature: e.nature,
+      clientLabel: e.clientLabel,
+      invoiceId: e.invoiceId,
+      reference: e.reference,
+      cancelsEntryId: e.id,
+      createdBy: userId,
+    })
+    .onConflictDoNothing()
+    .returning({ id: receiptEntries.id });
+  return c ? "OK" : "DEJA_ANNULEE";
+}
+
+// ---------------------------------------------------------------- Déclaration URSSAF
+
+export interface DeclarationDto {
+  period: DeclarationPeriod;
+  /** Chiffres recalculés à partir du livre, ou le taux qui manque. */
+  figures: DeclarationFigures | DeclarationError;
+  /** Première année : mention du délai minimum de 90 jours. */
+  firstDelay: boolean;
+  /** La période est terminée : on peut la déclarer. */
+  ended: boolean;
+  declared: { declaredOn: string; figures: DeclarationFigures } | null;
+  /** Périodes terminées, avec des encaissements, pas encore notées « déclarées » (ambre). */
+  undeclared: DeclarationPeriod[];
+}
+
+export type DeclarationReadError = MicroError | "PERIODE_INVALIDE";
+
+async function allRates(tx: Tx, territory: MicroSettings["territory"]) {
+  const rows = await tx.select().from(taxRates).where(eq(taxRates.territory, territory));
+  return rows.map((r) =>
+    taxRateSchema.parse({ tax: r.tax, territory: r.territory, activityType: r.activityType, period: r.period, effectiveFrom: r.effectiveFrom, rateBp: r.rateBp, label: r.label, sourceUrl: r.sourceUrl, verifiedOn: r.verifiedOn }),
+  );
+}
+
+async function periodOf(tx: Tx, periodStart: string | null, today: string): Promise<{ ctx: MicroContext; period: DeclarationPeriod } | DeclarationReadError> {
+  const ctx = await microContext(tx);
+  if (typeof ctx === "string") return ctx;
+  const rhythm = ctx.settings.declarationPeriod;
+  if (!rhythm) return "REGLAGES_INCOMPLETS";
+  const period = declarationPeriod(periodStart ?? today, rhythm);
+  if (periodStart !== null && period.start !== periodStart) return "PERIODE_INVALIDE";
+  return { ctx, period };
+}
+
+/** La période demandée (par défaut celle qui contient aujourd'hui), ses chiffres et ce qui a déjà été noté. */
+export async function getDeclaration(tx: Tx, periodStart: string | null, today: string): Promise<DeclarationDto | { error: DeclarationReadError }> {
+  const p = await periodOf(tx, periodStart, today);
+  if (typeof p === "string") return { error: p };
+  const { ctx, period } = p;
+  const rows = (await loadLedger(tx)).rows;
+  const rates = await allRates(tx, ctx.settings.territory);
+  const declared = await tx.select().from(urssafDeclarations);
+  const mine = declared.find((d) => d.periodStart === period.start);
+  const declaredStarts = new Set(declared.map((d) => d.periodStart));
+  const rhythm = ctx.settings.declarationPeriod!;
+  const undeclared = new Map<string, DeclarationPeriod>();
+  for (const r of rows) {
+    const per = declarationPeriod(r.date, rhythm);
+    if (per.end < today && !declaredStarts.has(per.start) && !undeclared.has(per.start)) undeclared.set(per.start, per);
+  }
+  return {
+    period,
+    figures: declarationFigures(rows, ctx.settings, rates, period),
+    firstDelay: firstDeclarationDelayApplies(ctx.settings.activityStart, period),
+    ended: period.end < today,
+    declared: mine ? { declaredOn: mine.declaredOn, figures: mine.figures as DeclarationFigures } : null,
+    undeclared: [...undeclared.values()].sort((a, b) => (a.start < b.start ? -1 : 1)),
+  };
+}
+
+export type DeclarationWriteError = DeclarationReadError | "PERIODE_NON_TERMINEE" | "DEJA_DECLAREE" | "TAUX_MANQUANT";
+
+/**
+ * « J'ai déclaré » (clic du dirigeant, niveau 3 : jamais proposé par l'assistant). Les chiffres sont recalculés ici,
+ * jamais repris de l'écran, puis figés. Une seule fois par période.
+ */
+export async function recordDeclaration(tx: Tx, periodStart: string, userId: string, today: string): Promise<{ id: string; figures: DeclarationFigures } | { error: DeclarationWriteError }> {
+  const p = await periodOf(tx, periodStart, today);
+  if (typeof p === "string") return { error: p };
+  const { ctx, period } = p;
+  if (period.end >= today) return { error: "PERIODE_NON_TERMINEE" };
+  const figures = declarationFigures((await loadLedger(tx)).rows, ctx.settings, await allRates(tx, ctx.settings.territory), period);
+  if ("error" in figures) return { error: "TAUX_MANQUANT" };
+  const [d] = await tx
+    .insert(urssafDeclarations)
+    .values({ organizationId: ORG, periodStart: period.start, periodEnd: period.end, declaredOn: today, figures, createdBy: userId })
+    .onConflictDoNothing()
+    .returning({ id: urssafDeclarations.id });
+  return d ? { id: d.id, figures } : { error: "DEJA_DECLAREE" };
+}
+
+// ---------------------------------------------------------------- Seuils
+
+export interface ThresholdsDto {
+  year: number;
+  chargesVat: boolean;
+  gauges: ThresholdGauge[];
+  /** Seuils utilisés, avec leur source. */
+  thresholds: TaxThreshold[];
+}
+
+/** Jauges de l'année de `today` : cumul, seuils de base et majoré, date estimée. */
+export async function getThresholds(tx: Tx, today: string): Promise<ThresholdsDto | { error: MicroError }> {
+  const ctx = await microContext(tx);
+  if (typeof ctx === "string") return { error: ctx };
+  const rows = (await loadLedger(tx)).rows;
+  const list: TaxThreshold[] = (await tx.select().from(taxThresholds).where(eq(taxThresholds.territory, ctx.settings.territory))).map((t) => ({
+    kind: t.kind,
+    territory: t.territory,
+    activity: t.activity,
+    effectiveFrom: t.effectiveFrom,
+    amountCents: t.amountCents,
+    label: t.label,
+    sourceUrl: t.sourceUrl,
+    verifiedOn: t.verifiedOn,
+  }));
+  const used = list.filter((t) => t.effectiveFrom <= today);
+  return { year: Number(today.slice(0, 4)), chargesVat: ctx.chargesVat, gauges: thresholdGauges(rows, used, ctx.settings, ctx.chargesVat, today), thresholds: used };
+}
