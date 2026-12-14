@@ -1,4 +1,4 @@
-import { addDays, defaultReminderEmail, type ReminderHistoryStatus, invoiceState, outgoingInfo, reminderStepDue, type InvoiceReminderPayload, type ReminderStep } from "@timbak/shared";
+import { addDays, defaultReminderEmail, invoiceReminderPayloadSchema, type ReminderHistoryStatus, invoiceState, outgoingInfo, reminderStepDue, type InvoiceReminderPayload, type ReminderStep } from "@timbak/shared";
 import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { outgoingForInvoices } from "./einvoice-outgoing.js";
 import { fullyCreditedIds } from "./invoice-deposits.js";
@@ -232,7 +232,7 @@ export async function withdrawStaleReminders(tx: Tx, invoiceId: string): Promise
  * de préparer deux fois la même étape. Écarte d'abord les relances devenues fausses, puis prépare les étapes dues ;
  * une nouvelle étape écarte l'ancienne encore à valider. Sans email : rien, l'identifiant est rendu pour la carte.
  */
-export async function prepareReminders(tx: Tx, today: string): Promise<{ prepared: number; missingEmail: string[] }> {
+export async function prepareReminders(tx: Tx, today: string): Promise<{ prepared: number; missingEmail: string[]; skipped?: string[] }> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('invoice_reminders:' || current_setting('app.org_id', true), 0))`);
   const withPending = await tx
     .selectDistinct({ id: invoiceReminders.invoiceId })
@@ -254,6 +254,8 @@ export async function prepareReminders(tx: Tx, today: string): Promise<{ prepare
   const companyName = org.legalName ?? org.name;
 
   let prepared = 0;
+  /** Relances impossibles à préparer (adresse ou nom illisibles pour l'envoi) : écartées sans bloquer les autres. */
+  const skipped: string[] = [];
   for (const c of ready) {
     for (const old of await pendingRemindersOf(tx, c.invoiceId)) if (old.step < c.step) await withdrawPendingAction(tx, old.actionId);
     const m = defaultReminderEmail({ step: c.step, number: c.number, balanceCents: c.balanceCents, dueOn: c.dueOn, companyName, senderName: leader?.name ?? null, professional: c.professional, address });
@@ -270,11 +272,15 @@ export async function prepareReminders(tx: Tx, today: string): Promise<{ prepare
       subject: m.subject,
       text: m.text,
     };
+    if (!invoiceReminderPayloadSchema.safeParse(payload).success) {
+      skipped.push(c.invoiceId);
+      continue;
+    }
     const created = await createPendingAction(tx, { orgId: org.id, kind: "INVOICE_REMINDER", payload, source: "relance" });
     await tx.insert(invoiceReminders).values({ organizationId: org.id, invoiceId: c.invoiceId, step: c.step, actionId: created.id, preparedOn: today });
     prepared++;
   }
-  return { prepared, missingEmail };
+  return skipped.length > 0 ? { prepared, missingEmail, skipped } : { prepared, missingEmail };
 }
 
 /**

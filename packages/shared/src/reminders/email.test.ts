@@ -19,6 +19,13 @@ describe("defaultReminderEmail — modèles fixes, ton gradué", () => {
     expect(mail({ senderName: null }).text.endsWith("\nGarage Rivière")).toBe(true);
   });
 
+  it("objet jamais plus long que 200 caractères, même avec un très long nom d'entreprise", () => {
+    const m = mail({ companyName: "Société ".repeat(25).trim() });
+    expect(m.subject.length).toBeLessThanOrEqual(200);
+    expect(m.subject.startsWith("Relance — Facture F-2027-0012 — Société")).toBe(true);
+    expect(m.subject.endsWith("…")).toBe(true);
+  });
+
   it("ton gradué : courtois, ferme, dernier rappel", () => {
     expect(mail({ step: 1 }).text).toContain("Petit rappel");
     expect(mail({ step: 1 }).text).toContain("ne pas tenir compte de ce message");

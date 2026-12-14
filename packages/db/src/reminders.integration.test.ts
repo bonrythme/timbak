@@ -115,6 +115,19 @@ describe("préparation des relances", () => {
     expect(await prepare(o, "2027-01-24")).toEqual({ prepared: 0, missingEmail: [] });
   });
 
+  it("une relance impossible à préparer n'empêche pas les autres (nom d'entreprise très long, email illisible)", async () => {
+    const o = await org("RelRobuste");
+    await owner.db.execute(sql`update organizations set legal_name = ${"Plomberie ".repeat(19).trim()} where id = ${o.orgId}`);
+    const bad = await sentInvoice(o);
+    const good = await sentInvoice(o);
+    // Adresse enregistrée avant les contrôles actuels : illisible pour l'envoi.
+    await owner.db.execute(sql`update clients set email = 'client@intranet' where id = ${bad.clientId}`);
+    expect(await prepare(o, "2027-01-18")).toEqual({ prepared: 1, missingEmail: [], skipped: [bad.invoiceId] });
+    const [r] = await remindersOf(o, good.invoiceId);
+    expect(String(r!.payload["subject"]).length).toBeLessThanOrEqual(200);
+    expect(await remindersOf(o, bad.invoiceId)).toHaveLength(0);
+  });
+
   it("tutoiement lu dans la Mémoire d'entreprise ; 40 € seulement à J+20 pour un client professionnel", async () => {
     const o = await org("RelTu");
     await owner.db.insert(companyMemory).values({ organizationId: o.orgId, data: { offers: [], workDays: [], workHours: null, clientAddress: "TU", tone: null }, updatedBy: o.adminId });

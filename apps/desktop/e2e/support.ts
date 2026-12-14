@@ -352,6 +352,6 @@ export async function sentInvoicesViaApi(page: Page, request: APIRequestContext,
 /** Recule l'échéance de ces factures de `lateDays` jours puis lance le passage des relances (script de développement). */
 export function reminderPassAfter(adminEmail: string, numbers: readonly string[], lateDays: number): { prepared: number } {
   const args = ["--filter", "@timbak/api", "--silent", "dev:relances", "--", "--email", adminEmail, "--late-days", String(lateDays), ...numbers.flatMap((n) => ["--invoice", n])];
-  const out = execFileSync("pnpm", args, { encoding: "utf8", env: { ...process.env, DATABASE_URL: process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak" } });
+  const out = execFileSync("pnpm", args, { encoding: "utf8", env: { ...process.env, TIMBAK_DEV_SCRIPTS: "1", DATABASE_URL: process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak" } });
   return JSON.parse(out.trim().split("\n").at(-1)!) as { prepared: number };
 }

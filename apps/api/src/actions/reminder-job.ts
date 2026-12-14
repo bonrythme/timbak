@@ -29,13 +29,16 @@ export async function runReminderPass(deps: ReminderPassDeps): Promise<{ orgs: n
         const territory = await orgTerritory(tx);
         const now = deps.now();
         if (!isReminderHour(now, territory)) return null;
-        return (await prepareReminders(tx, localDate(now, territory))).prepared;
+        const r = await prepareReminders(tx, localDate(now, territory));
+        // Identifiants seulement : jamais d'adresse ni de nom dans les journaux.
+        for (const invoiceId of r.skipped ?? []) log("relance_impossible", { orgId, invoiceId });
+        return r.prepared;
       });
       if (n === null) continue;
       visited++;
       prepared += n;
-    } catch {
-      log("relances_en_erreur", { orgId });
+    } catch (e) {
+      log("relances_en_erreur", { orgId, error: e instanceof Error ? e.name : "inconnue" });
     }
   }
   return { orgs: visited, prepared };

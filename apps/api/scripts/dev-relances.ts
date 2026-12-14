@@ -1,14 +1,15 @@
 // DÉVELOPPEMENT UNIQUEMENT (T2.5) : vieillit une facture émise puis lance le passage des relances pour son entreprise.
-// Une facture émise est immuable : ce script recule ses dates d'émission et d'échéance en coupant le déclencheur de gel
-// le temps de la transaction (propriétaire de la table en développement), pour voir une relance sans attendre trois jours. Usage :
-//   pnpm --filter @timbak/api dev:relances -- --email dirigeant@exemple.fr --invoice F-2026-0001 --late-days 4
+// Une facture émise est immuable : ce script recule ses dates d'échéance et d'émission (voir dev-backdate.ts), pour voir
+// une relance sans attendre trois jours. Accord explicite obligatoire, base locale seulement. Usage :
+//   TIMBAK_DEV_SCRIPTS=1 pnpm --filter @timbak/api dev:relances -- --email dirigeant@exemple.fr --invoice F-2026-0001 --late-days 4
 // Sans --invoice : lance seulement le passage. Le passage est celui du worker (runReminderPass), à midi (UTC) du jour.
 import { parseArgs } from "node:util";
 import { createDb, users } from "@timbak/db";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { runReminderPass } from "../src/actions/reminder-job.js";
+import { backdateIssuedInvoice, devScriptsAllowed } from "./dev-backdate.js";
 
-if (process.env["NODE_ENV"] === "production") throw new Error("Script de développement : interdit en production.");
+if (!devScriptsAllowed(process.env)) throw new Error("Script de développement : TIMBAK_DEV_SCRIPTS=1 et base locale obligatoires, jamais en production.");
 const argv = process.argv.slice(2);
 const { values } = parseArgs({
   args: argv[0] === "--" ? argv.slice(1) : argv,
@@ -24,17 +25,7 @@ try {
   const [admin] = await db.select({ orgId: users.organizationId }).from(users).where(and(eq(users.email, values.email.toLowerCase()), eq(users.role, "ADMIN")));
   if (!admin) throw new Error("Aucun dirigeant avec cet email.");
   const now = new Date(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`);
-  for (const number of values.invoice ?? []) {
-    await db.transaction(async (tx) => {
-      await tx.execute(sql`alter table invoices disable trigger invoices_frozen`);
-      const moved = await tx.execute(sql`update invoices set due_on = ${now.toISOString().slice(0, 10)}::date - ${late}::int,
-        issued_on = greatest(make_date(year, 1, 1), ${now.toISOString().slice(0, 10)}::date - ${late}::int - payment_days),
-        operation_date = least(operation_date, greatest(make_date(year, 1, 1), ${now.toISOString().slice(0, 10)}::date - ${late}::int - payment_days))
-        where organization_id = ${admin.orgId} and number = ${number} and status = 'EMISE' returning id`);
-      await tx.execute(sql`alter table invoices enable trigger invoices_frozen`);
-      if (moved.length !== 1) throw new Error(`Facture ${number} introuvable ou non émise.`);
-    });
-  }
+  for (const number of values.invoice ?? []) await backdateIssuedInvoice(db, admin.orgId, number, late, now.toISOString().slice(0, 10));
   const r = await runReminderPass({ db, now: () => now, orgs: async () => [admin.orgId] });
   console.log(JSON.stringify(r));
 } finally {
