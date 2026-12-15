@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FOLDER_TEXT, aiLabel, fileSourceLabel, folderErrorText, folderStateLabel, pieceStatusLabel } from "./folders-text.js";
+import { FOLDER_TEXT, aiLabel, signedPieceText, fileSourceLabel, folderErrorText, folderStateLabel, pieceStatusLabel } from "./folders-text.js";
 
 const FORBIDDEN = /\b(OCR|Factur-X|XFA|DSP2|BIC|RLS|EBE|BFR|SIG|LLM|IA|transcription|conforme|token|jeton|hash|empreinte|HMAC)\b/i;
 
@@ -45,6 +45,15 @@ describe("textes des dossiers administratifs", () => {
     expect(FOLDER_TEXT.revokeLink).toBe("Couper le lien");
     expect(FOLDER_TEXT.revokeConfirm).toBe("Couper le lien ? Votre client ne pourra plus déposer. Le dossier reste ouvert.");
     expect(FOLDER_TEXT.revokeYes).toBe("Oui, couper le lien");
+  });
+
+  it("signer une pièce : où est allée la version signée (tâche 12)", () => {
+    expect(FOLDER_TEXT.signPiece).toBe("Signer ce document");
+    expect(signedPieceText("AJOUTE")).toBe("Document signé : la version signée est dans la pièce.");
+    expect(signedPieceText("PAS_DE_PLACE")).toBe("Pas de place dans le dossier : le document signé est dans « Documents signés ».");
+    expect(signedPieceText("DOSSIER_RANGE")).toBe("Dossier rangé : le document signé est dans « Documents signés ».");
+    expect(signedPieceText("PIECE_RETIREE")).toBe("Pièce retirée du dossier : le document signé est dans « Documents signés ».");
+    expect(signedPieceText(undefined)).toBe("Document signé.");
   });
 
   it("aucun mot technique interdit", () => {

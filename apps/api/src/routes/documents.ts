@@ -126,7 +126,7 @@ export function documentRoutes(app: FastifyInstance, deps: DocumentDeps): void {
     if (!body.success) return refuse(reply, 400, "DONNEES_INVALIDES");
     const auth = authOf(req);
     const now = deps.now();
-    const r = await withOrgContext(deps.db, ctxOf(auth), async (tx): Promise<{ status: number; error: string } | { seq: number; sha256: string }> => {
+    const r = await withOrgContext(deps.db, ctxOf(auth), async (tx): Promise<{ status: number; error: string } | { seq: number; sha256: string; folder?: string }> => {
       const doc = await getExternalDocument(tx, req.params.id);
       if (!doc) return { status: 404, error: "INTROUVABLE" };
       if (body.data.placements.some((p) => p.page > doc.pageCount)) return { status: 400, error: "PAGE_INCONNUE" };
@@ -160,7 +160,8 @@ export function documentRoutes(app: FastifyInstance, deps: DocumentDeps): void {
       if ("error" in out) {
         return { status: SIGN_STATUS[out.error], error: out.error };
       }
-      return { seq: out.seq, sha256: out.sha256 };
+      // Pièce d'un dossier : dire à l'écran si la version signée y est revenue.
+      return { seq: out.seq, sha256: out.sha256, ...(out.folder ? { folder: out.folder } : {}) };
     });
     if ("error" in r) return refuse(reply, r.status, r.error);
     req.log.info({ documentId: req.params.id, seq: r.seq, blocs: body.data.placements.length }, "document signé");

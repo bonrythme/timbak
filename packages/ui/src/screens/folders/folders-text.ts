@@ -88,6 +88,7 @@ export const FOLDER_TEXT = {
   erasedFile: "Fichier effacé",
   setAside: "Mis de côté",
   download: "Télécharger",
+  signPiece: "Signer ce document",
   removeFromFolder: "Retirer cette pièce du dossier",
   removed: "Pièce retirée du dossier.",
   removeConfirm: "Retirer cette pièce du dossier ? Votre client ne la verra plus. Ses fichiers restent gardés ici.",
@@ -166,3 +167,13 @@ const ERRORS: Record<string, string> = {
 };
 /** Message d'un refus du serveur pour les dossiers, `null` si le code n'est pas propre aux dossiers. */
 export const folderErrorText = (code: string): string | null => ERRORS[code] ?? null;
+
+const SIGNED_ELSEWHERE = "le document signé est dans « Documents signés ».";
+const SIGNED: Record<string, string> = {
+  AJOUTE: "Document signé : la version signée est dans la pièce.",
+  PAS_DE_PLACE: `Pas de place dans le dossier : ${SIGNED_ELSEWHERE}`,
+  DOSSIER_RANGE: `Dossier rangé : ${SIGNED_ELSEWHERE}`,
+  PIECE_RETIREE: `Pièce retirée du dossier : ${SIGNED_ELSEWHERE}`,
+};
+/** Message après la signature d'une pièce : où se trouve la version signée. */
+export const signedPieceText = (outcome: string | undefined): string => (outcome ? (SIGNED[outcome] ?? "Document signé.") : "Document signé.");

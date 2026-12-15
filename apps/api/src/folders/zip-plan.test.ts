@@ -53,6 +53,11 @@ describe("contenu du ZIP d'un dossier", () => {
     ]);
   });
 
+  it("pièce acceptée puis signée : seulement la version signée (l'original mis de côté n'est pas repris)", () => {
+    const plan = folderZipPlan([piece("Contrat", "ACCEPTEE", [file(1, { supersededAt: at("11") }), file(2, { source: "SIGNATURE" })], 2)]);
+    expect(plan.files.map((f) => f.seq)).toEqual([2]);
+  });
+
   it("fichier effacé : absent du ZIP et signalé ; pièce retirée : ni dans le ZIP ni au récapitulatif", () => {
     const plan = folderZipPlan([
       piece("Facture", "RECUE", [file(1, { purgedAt: at("11") }), file(2)]),

@@ -31,7 +31,7 @@ import { EnvoyerDocument } from "./screens/documents/EnvoyerDocument.js";
 import { MesDocuments } from "./screens/documents/MesDocuments.js";
 import { DossierFiche } from "./screens/folders/DossierFiche.js";
 import { EnvoyerLien } from "./screens/folders/EnvoyerLien.js";
-import { FOLDER_TEXT } from "./screens/folders/folders-text.js";
+import { FOLDER_TEXT, signedPieceText } from "./screens/folders/folders-text.js";
 import { MesDossiers, NouveauDossier } from "./screens/folders/MesDossiers.js";
 import { MesListes } from "./screens/folders/MesListes.js";
 import { PieceDetail } from "./screens/folders/PieceDetail.js";
@@ -131,7 +131,7 @@ type View =
   | { name: "missions" }
   | { name: "mission"; id: string }
   | { name: "documents" }
-  | { name: "document-signer"; id: string | null; base: SignBase }
+  | { name: "document-signer"; id: string | null; base: SignBase; fromFolder?: string }
   | { name: "document"; id: string; notice?: string | null }
   | { name: "document-envoi"; doc: ExternalDocumentDto; initial: QuoteEmailForm | null }
   | { name: "dossiers" }
@@ -1185,7 +1185,17 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
         />
       );
     case "dossier-piece":
-      return <PieceDetail key={view.pieceId} api={api} folder={view.folder} pieceId={view.pieceId} onChanged={(notice) => setView({ name: "dossier", id: view.folder.id, notice })} onBack={() => setView({ name: "dossier", id: view.folder.id })} />;
+      return (
+        <PieceDetail
+          key={view.pieceId}
+          api={api}
+          folder={view.folder}
+          pieceId={view.pieceId}
+          onChanged={(notice) => setView({ name: "dossier", id: view.folder.id, notice })}
+          onSign={(documentId) => setView({ name: "document-signer", id: documentId, base: "latest", fromFolder: view.folder.id })}
+          onBack={() => setView({ name: "dossier", id: view.folder.id })}
+        />
+      );
     case "dossier-envoi":
       return (
         <EnvoyerLien
@@ -1207,11 +1217,11 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           id={view.id}
           base={view.base}
           onImported={(id) => setView({ name: "document-signer", id, base: "latest" })}
-          onSigned={(id) => setView({ name: "document", id, notice: DOC_TEXT.done })}
+          onSigned={(id, folder) => (view.fromFolder ? setView({ name: "dossier", id: view.fromFolder, notice: signedPieceText(folder) }) : setView({ name: "document", id, notice: DOC_TEXT.done }))}
           onList={() => setView({ name: "documents" })}
           onSignature={() => api.me().then((me) => setView({ name: "parcours", me, only: "SIGNATURE", then: view }), () => undefined)}
           onIdentity={() => api.me().then((me) => setView({ name: "parcours", me, only: "IDENTITY", then: view }), () => undefined)}
-          onBack={() => (view.id ? setView({ name: "document", id: view.id }) : void enter())}
+          onBack={() => (view.fromFolder ? setView({ name: "dossier", id: view.fromFolder }) : view.id ? setView({ name: "document", id: view.id }) : void enter())}
         />
       );
     case "document":

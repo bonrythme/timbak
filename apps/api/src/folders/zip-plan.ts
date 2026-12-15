@@ -2,8 +2,8 @@ import type { FolderDetail } from "@timbak/db";
 import { safeZipName, uniqueZipNames } from "../zip/store-zip.js";
 
 /*
- * Contenu de l'export ZIP d'un dossier (T3.3 PR 2b, tâche 11, ADR-042). Pièce acceptée : les fichiers couverts par
- * l'acceptation ; autre pièce : les fichiers reçus encore valables (ni mis de côté, ni effacés). Pièce retirée : rien.
+ * Contenu de l'export ZIP d'un dossier (T3.3 PR 2b, tâche 11, ADR-042). Fichiers encore valables (ni mis de côté,
+ * ni effacés) ; pour une pièce acceptée, seulement ceux couverts par l'acceptation. Pièce retirée : rien.
  */
 type Piece = FolderDetail["pieces"][number];
 const EXT: Record<string, string> = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png" };
@@ -47,7 +47,7 @@ export function folderZipPlan(pieces: readonly Piece[], title = ""): { zipName: 
     if (p.status === "RETIREE") continue;
     n++;
     const kept = p.files.filter((f) =>
-      f.purgedAt === null && (p.status === "ACCEPTEE" && p.acceptedThroughSeq !== null ? f.seq <= p.acceptedThroughSeq : f.supersededAt === null),
+      f.purgedAt === null && f.supersededAt === null && (p.status !== "ACCEPTEE" || p.acceptedThroughSeq === null || f.seq <= p.acceptedThroughSeq),
     );
     const base = safeZipName(`${String(n).padStart(2, "0")} - ${cleanLabel(p.label)}`);
     for (const [k, f] of kept.entries()) {

@@ -171,6 +171,26 @@ test("dossier administratif : liste liée, accord du devis, lien envoyé, dépô
   expect(zipBytes.includes(Buffer.from("01 - Avis d'imposition.pdf"))).toBe(true);
   await expect(page.getByText("Dossier téléchargé : les pièces et un récapitulatif.")).toBeVisible();
 
+  // Signer une pièce PDF (tâche 12) : écran de pose habituel, la version signée revient dans la pièce acceptée.
+  await page.getByRole("button", { name: /Avis d'imposition/ }).click();
+  await page.getByRole("button", { name: "Signer ce document" }).click();
+  const sheet = page.getByRole("button", { name: /^Page 1 sur/ });
+  await expect(sheet).toBeVisible();
+  await page.waitForFunction(() => (document.querySelector("canvas")?.width ?? 0) > 0);
+  const box = (await sheet.boundingBox())!;
+  await sheet.click({ position: { x: box.width * 0.7, y: box.height * 0.85 } });
+  await page.getByRole("button", { name: "Signer", exact: true }).click();
+  await expect(page.getByText("Document signé : la version signée est dans la pièce.")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: /Avis d'imposition/ })).toContainText("Acceptée");
+  await page.getByRole("button", { name: /Avis d'imposition/ }).click();
+  await expect(page.getByText(/^Fichier 2 · Signée par vous/)).toBeVisible();
+  await expect(page.getByText("Simple avis automatique : c'est vous qui décidez.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Recontrôler" })).toHaveCount(0);
+  await page.waitForFunction(() => (document.querySelector("canvas")?.width ?? 0) > 0);
+  await expect(page.getByText("Chargement…")).toHaveCount(0);
+  await shot(page, "desktop-06-piece-signee");
+  await page.getByRole("button", { name: "Retour au dossier" }).click();
+
   // Des pièces restent à refaire : le lien peut être renvoyé par email.
   await expect(page.getByRole("button", { name: "Renvoyer le lien par email" })).toBeVisible();
 

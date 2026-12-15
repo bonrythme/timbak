@@ -390,6 +390,55 @@ export async function addPieceFile(tx: Tx, i: AddPieceFileInput): Promise<{ file
   return { fileId: file!.id, seq, aiStatus };
 }
 
+// ——— Version signée d'une pièce (tâche 12) ———
+
+/** Où est allée la version signée d'une pièce : dans la pièce, ou nulle part (elle reste dans « Documents signés »). */
+export type SignedPieceOutcome = "AJOUTE" | "PAS_DE_PLACE" | "DOSSIER_RANGE" | "PIECE_RETIREE";
+
+/**
+ * Ajoute la version signée d'un fichier de pièce (source SIGNATURE, pas d'avis automatique) dans la transaction de la
+ * signature. Le fichier de départ est mis de côté ; une pièce acceptée le reste et l'acceptation couvre la version
+ * signée. Jamais d'erreur : faute de place ou dossier rangé, la signature reste faite, hors du dossier.
+ */
+export async function addSignedPieceFile(tx: Tx, i: { folderFileId: string; bytes: Uint8Array; now: Date; store: FolderStore; limits?: FolderLimitsOverride }): Promise<SignedPieceOutcome> {
+  const lim = { ...FOLDER_LIMITS, ...i.limits };
+  const [src] = await tx.select({ pieceId: folderFiles.pieceId, supersededAt: folderFiles.supersededAt }).from(folderFiles).where(eq(folderFiles.id, i.folderFileId));
+  if (!src) return "PIECE_RETIREE";
+  const p0 = await pieceOf(tx, src.pieceId);
+  if (!p0) return "PIECE_RETIREE";
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('folder_files:' || ${ORG}::text, 0))`);
+  const f = await lockFolder(tx, p0.folderId);
+  if (!f || f.archivedAt) return "DOSSIER_RANGE";
+  const p = (await pieceOf(tx, src.pieceId))!;
+  if (p.status === "RETIREE") return "PIECE_RETIREE";
+  const [pc] = await tx
+    .select({
+      active: sql<number>`count(*) filter (where ${folderFiles.supersededAt} is null and ${folderFiles.purgedAt} is null)::int`,
+      max: sql<number>`coalesce(max(${folderFiles.seq}), 0)::int`,
+    })
+    .from(folderFiles)
+    .where(eq(folderFiles.pieceId, p.id));
+  if ((pc?.active ?? 0) >= lim.filesPerPiece) return "PAS_DE_PLACE";
+  const [fq] = await tx
+    .select({ n: sql<number>`coalesce(sum(${folderFiles.byteSize}), 0)::bigint` })
+    .from(folderFiles)
+    .innerJoin(folderPieces, eq(folderPieces.id, folderFiles.pieceId))
+    .where(and(eq(folderPieces.folderId, f.id), isNull(folderFiles.purgedAt)));
+  if (Number(fq?.n ?? 0) + i.bytes.length > lim.folderQuotaBytes) return "PAS_DE_PLACE";
+  const [oq] = await tx.select({ n: sql<number>`coalesce(sum(${folderFiles.byteSize}), 0)::bigint` }).from(folderFiles).where(isNull(folderFiles.purgedAt));
+  if (Number(oq?.n ?? 0) + i.bytes.length > lim.orgQuotaBytes) return "PAS_DE_PLACE";
+  const seq = (pc?.max ?? 0) + 1;
+  const [file] = await tx
+    .insert(folderFiles)
+    .values({ organizationId: ORG, pieceId: p.id, seq, source: "SIGNATURE", mime: "application/pdf", byteSize: i.bytes.length, sha256: sha256(i.bytes), linkId: null, receivedAt: i.now, aiStatus: "SAUTEE" })
+    .returning({ id: folderFiles.id });
+  await i.store.put(tx, file!.id, Buffer.from(i.bytes));
+  if (src.supersededAt === null) await tx.update(folderFiles).set({ supersededAt: i.now }).where(eq(folderFiles.id, i.folderFileId));
+  if (p.status === "ACCEPTEE") await tx.update(folderPieces).set({ acceptedThroughSeq: seq }).where(eq(folderPieces.id, p.id));
+  else if (p.status !== "RECUE") await tx.update(folderPieces).set({ status: "RECUE" }).where(eq(folderPieces.id, p.id));
+  return "AJOUTE";
+}
+
 // ——— Effacement d'un fichier ———
 
 export type EraseError = "INTROUVABLE" | "PAS_DIRIGEANT" | "PIECE_ACCEPTEE" | "DEJA_EFFACE";

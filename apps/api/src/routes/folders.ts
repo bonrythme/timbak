@@ -1,6 +1,7 @@
 import {
   activeFolderLink,
   addPiece,
+  createExternalDocument,
   archiveFolder,
   archivePieceList,
   createFolderLink,
@@ -47,6 +48,7 @@ import {
 } from "@timbak/shared";
 import { folderZipPlan } from "../folders/zip-plan.js";
 import { folderSummaryPdf } from "../pdf/folder-summary.js";
+import { inspectExternalPdf } from "../pdf/sign-external.js";
 import { storeZip, type ZipEntry } from "../zip/store-zip.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
@@ -140,7 +142,7 @@ export function folderDto(f: FolderDetail): FolderDto {
         aiStatus: x.aiStatus,
         aiVerdict: x.aiVerdict,
         aiMotif: x.aiMotif,
-        canRecheck: x.purgedAt === null && (x.aiStatus === "FAITE" || x.aiStatus === "ECHEC" || x.aiStatus === "SAUTEE") && x.aiReruns < 1,
+        canRecheck: x.purgedAt === null && x.source !== "SIGNATURE" && (x.aiStatus === "FAITE" || x.aiStatus === "ECHEC" || x.aiStatus === "SAUTEE") && x.aiReruns < 1,
       })),
     })),
   };
@@ -278,6 +280,36 @@ export function folderRoutes(app: FastifyInstance, deps: FolderDeps): void {
       .header("content-disposition", fileDisposition(file.label, file.seq, file.mime))
       .type(file.mime)
       .send(file.content);
+  });
+
+  // Signer une pièce PDF (tâche 12) : copie du fichier dans « Documents signés », mêmes contrôles qu'à l'import.
+  app.post<{ Params: { id: string; fileId: string } }>("/folders/:id/files/:fileId/sign", { config: ADMIN_ONLY }, async (req, reply) => {
+    const a = authOf(req);
+    const r = await run(a, async (tx): Promise<{ status: number; error: string } | { documentId: string }> => {
+      const f = await getFolder(tx, req.params.id);
+      const piece = f?.pieces.find((p) => p.files.some((x) => x.id === req.params.fileId));
+      if (!f || !piece || piece.status === "RETIREE") return { status: 404, error: "INTROUVABLE" };
+      const file = await readFolderFile(tx, f.id, req.params.fileId, store);
+      if (!file) return { status: 404, error: "INTROUVABLE" };
+      if (!file.content) return { status: 410, error: "FICHIER_EFFACE" };
+      if (file.mime !== "application/pdf") return { status: 400, error: "FORMAT_REFUSE" };
+      const inspected = await inspectExternalPdf(file.content);
+      if (!inspected.ok) return { status: inspected.reason === "TROP_GROS" ? 413 : 400, error: inspected.reason };
+      const c = await createExternalDocument(tx, {
+        title: piece.label.slice(0, 120),
+        clientId: f.clientId,
+        pdf: file.content,
+        pageCount: inspected.pageCount,
+        hasPriorSignature: inspected.hasPriorSignature,
+        folderFileId: req.params.fileId,
+        by: a.userId,
+        now: deps.now(),
+      });
+      if ("error" in c) return { status: c.error === "PLACE_PLEINE" ? 413 : 404, error: c.error };
+      return { documentId: c.id };
+    });
+    if ("error" in r) return refuse(reply, r.status, r.error);
+    return reply.code(201).send(r);
   });
 
   // Export pour le dirigeant (tâche 11) : récapitulatif + fichiers retenus, archive « stockage » sans compression.
