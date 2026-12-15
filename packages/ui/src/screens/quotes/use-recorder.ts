@@ -8,13 +8,15 @@ export type RecorderState = "idle" | "recording" | "denied" | "unsupported";
 export interface Recording {
   blob: Blob;
   seconds: number;
+  /** Durée en millisecondes, bornée au maximum (vocal terrain : 120 000, T3.1). */
+  ms: number;
 }
 
 /**
  * Micro de l'appareil par l'interface standard du navigateur (`MediaRecorder`), sans dépendance : Chrome et Android
- * enregistrent en webm, Safari et iOS en mp4. Arrêt automatique à 5 minutes. Rien n'est gardé après l'envoi.
+ * enregistrent en webm, Safari et iOS en mp4. Arrêt automatique à 5 minutes (ou `maxSeconds`). Rien n'est gardé après l'envoi.
  */
-export function useRecorder(onAutoStop: (r: Recording) => void) {
+export function useRecorder(onAutoStop: (r: Recording) => void, maxSeconds: number = MAX_RECORDING_SECONDS) {
   const [state, setState] = useState<RecorderState>(() => (typeof MediaRecorder === "undefined" || !navigator.mediaDevices ? "unsupported" : "idle"));
   const [seconds, setSeconds] = useState(0);
   const rec = useRef<{ recorder: MediaRecorder; stream: MediaStream; chunks: Blob[]; startedAt: number; timer: ReturnType<typeof setInterval>; done?: (r: Recording) => void } | null>(null);
@@ -46,17 +48,18 @@ export function useRecorder(onAutoStop: (r: Recording) => void) {
     };
     recorder.onstop = () => {
       const r = rec.current;
-      const secs = Math.max(1, Math.min(MAX_RECORDING_SECONDS, Math.round((Date.now() - startedAt) / 1000)));
+      const ms = Math.max(1, Math.min(maxSeconds * 1000, Date.now() - startedAt));
+      const secs = Math.max(1, Math.min(maxSeconds, Math.round(ms / 1000)));
       const blob = new Blob(chunks, { type: (recorder.mimeType || mimeType || "audio/webm").split(";")[0] ?? "audio/webm" });
       const done = r?.done ?? onAutoStop;
       release();
       setState("idle");
-      done({ blob, seconds: secs });
+      done({ blob, seconds: secs, ms });
     };
     const timer = setInterval(() => {
       const s = Math.floor((Date.now() - startedAt) / 1000);
       setSeconds(s);
-      if (s >= MAX_RECORDING_SECONDS && recorder.state === "recording") recorder.stop();
+      if (s >= maxSeconds && recorder.state === "recording") recorder.stop();
     }, 250);
     rec.current = { recorder, stream, chunks, startedAt, timer };
     setSeconds(0);

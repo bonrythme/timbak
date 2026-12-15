@@ -44,7 +44,7 @@ export function applyTransition(m: MissionDates, to: MissionStatus, now: Date): 
 }
 
 /** Statut atteint par « Rouvrir » depuis une mission close. */
-export function reopenTarget(m: Pick<MissionDates, "status" | "startedAt">): MissionStatus | null {
+export function reopenTarget(m: { status: MissionStatus; startedAt: Date | string | null }): MissionStatus | null {
   if (m.status === "TERMINEE") return "COMMENCEE";
   if (m.status === "ANNULEE") return m.startedAt ? "COMMENCEE" : "A_FAIRE";
   return null;

@@ -174,7 +174,7 @@ describe("connexion du salarié", () => {
     const body = me.json();
     expect(meFieldSchema.parse(body)).toEqual(body);
     expect(Object.keys(body.user)).toEqual(["id", "displayName"]);
-    expect(Object.keys(body.organization)).toEqual(["name"]);
+    expect(Object.keys(body.organization)).toEqual(["name", "tradePack"]);
     expect(me.body).not.toContain(org.orgId);
     expect((await post(t, "/auth/pair", { code })).statusCode).toBe(401);
     await t.server.close();
@@ -195,7 +195,7 @@ describe("connexion du salarié", () => {
     const p = await post(t, "/auth/pair", { code });
     expect(p.statusCode).toBe(200);
     const token = p.json().token as string;
-    expect((await getMe(t, token)).json()).toEqual({ role: "FIELD", user: { id: org.fieldId, displayName: "Salarié Durci" }, organization: { name: "Entreprise Durci" } });
+    expect((await getMe(t, token)).json()).toEqual({ role: "FIELD", user: { id: org.fieldId, displayName: "Salarié Durci" }, organization: { name: "Entreprise Durci", tradePack: null } });
     // Utilisée au 89e jour, la session est prolongée : encore valable au 170e jour.
     t.clock.now = new Date(start.getTime() + 89 * DAY);
     expect((await getMe(t, token)).statusCode).toBe(200);

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { emailSchema, loginCodeSchema } from "./codes.js";
+import { TRADE_PACKS } from "../onboarding/trade-pack.js";
 
 // Requêtes ---------------------------------------------------------------
 
@@ -33,18 +34,21 @@ export const roleSchema = z.enum(["ADMIN", "FIELD"]);
 
 export const sessionResponseSchema = z.object({ token: z.string(), expiresAt: z.iso.datetime() });
 
+/** Métier choisi (T1.1) : donne le libellé des missions (Chantier, Intervention…), pour les deux rôles (T3.1). */
+const tradePackOut = z.enum(TRADE_PACKS).nullable().default(null);
+
 /** GET /me pour le dirigeant. */
 export const meAdminSchema = z.object({
   role: z.literal("ADMIN"),
   user: z.object({ id: z.uuid(), displayName: z.string(), email: z.string() }),
-  organization: z.object({ id: z.uuid(), name: z.string() }),
+  organization: z.object({ id: z.uuid(), name: z.string(), tradePack: tradePackOut }),
 });
 
 /** GET /me pour le salarié : jamais d'email, d'identifiant d'entreprise ni de donnée du dirigeant. */
 export const meFieldSchema = z.object({
   role: z.literal("FIELD"),
   user: z.object({ id: z.uuid(), displayName: z.string() }),
-  organization: z.object({ name: z.string() }),
+  organization: z.object({ name: z.string(), tradePack: tradePackOut }),
 });
 
 export const teamMemberSchema = z.object({

@@ -20,7 +20,7 @@ export const missionInputSchema = z
     quoteId: z.uuid().nullable().optional(),
     place: multiLine(MAX_PLACE_LENGTH).nullable().optional(),
     contactName: oneLine(80).nullable().optional(),
-    contactPhone: z.string().trim().min(1).max(20).regex(/^[0-9 +().-]+$/).nullable().optional(),
+    contactPhone: oneLine(20).nullable().optional(),
     scheduledOn: isoDate.nullable().optional(),
     steps: z.array(oneLine(MAX_STEP_LENGTH)).max(MAX_MISSION_STEPS),
     instructions: multiLine(1000).nullable().optional(),
