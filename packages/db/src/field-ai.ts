@@ -10,7 +10,7 @@ import {
   type NewSuggestion,
   type SuggestionDTO,
 } from "@timbak/shared";
-import { changeStatus } from "./missions.js";
+import { changeStatus, getMission } from "./missions.js";
 import type { Db, Tx } from "./org-context.js";
 import { catalogItems } from "./schema/catalog.js";
 import { fieldReportTranscripts, missionSuggestions } from "./schema/field-ai.js";
@@ -212,7 +212,8 @@ export async function applyStatusSuggestion(tx: Tx, missionId: string, id: strin
   const mission = await changeStatus(tx, missionId, to, now);
   if ("error" in mission) return { error: "STATUT_IMPOSSIBLE" };
   await tx.update(missionSuggestions).set({ state: "FAITE", decidedBy: by, decidedAt: now }).where(eq(missionSuggestions.id, id));
-  return { mission, suggestion: (await suggestionDto(tx, id))! };
+  // Relue après la décision : « À regarder » doit déjà en tenir compte.
+  return { mission: (await getMission(tx, missionId)) ?? mission, suggestion: (await suggestionDto(tx, id))! };
 }
 
 /** Vocaux dont les octets doivent être effacés (texte gardé) : mis par écrit depuis plus de 90 jours. SYSTEM. */

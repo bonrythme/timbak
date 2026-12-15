@@ -15,6 +15,7 @@ import { quoteRoutes } from "./routes/quotes.js";
 import { quoteDictationRoutes } from "./routes/quote-dictation.js";
 import type { Llm } from "./providers/llm.js";
 import type { Transcriber } from "./providers/transcriber.js";
+import type { FieldEnqueue } from "./field-ai/jobs.js";
 import { aiBudgetRoutes } from "./routes/ai-budget.js";
 import { registerAuth } from "./auth/plugin.js";
 import type { Config } from "./config.js";
@@ -47,6 +48,8 @@ export interface ServerDeps {
   /** Dictée d'un devis (T2.2 étape 2) : absents = dictée indisponible. */
   llm?: Llm | null;
   transcriber?: Transcriber | null;
+  /** File « terrain » (T3.2 étape 2, ADR-040). */
+  fieldEnqueue?: FieldEnqueue | null;
   /** Factures électroniques (T2.4 étape 3a) : plateforme absente = fonction cachée. */
   einvoice?: { platform: EInvoicePlatform | null; tokenKey: Buffer; dailyActivations: number; queue?: EinvoiceQueue | null };
   now?: () => Date;
@@ -112,8 +115,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   microRoutes(app, { db: deps.db, now });
   analyticsRoutes(app, { db: deps.db, now, llm: deps.llm ?? null });
   expensesRoutes(app, { db: deps.db, now });
-  missionRoutes(app, { db: deps.db, now });
-  fieldRoutes(app, { db: deps.db, now });
+  missionRoutes(app, { db: deps.db, now, fieldEnqueue: deps.fieldEnqueue ?? null });
+  fieldRoutes(app, { db: deps.db, now, fieldEnqueue: deps.fieldEnqueue ?? null });
   bankRoutes(app, { db: deps.db, now, reader: deps.documentReader ?? null });
   const einvoiceDeps = {
     db: deps.db,

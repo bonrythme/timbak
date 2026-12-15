@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  ensureTranscript,
   fieldReports,
   getFieldMission,
   insertReport,
@@ -32,6 +33,7 @@ import { and, eq, gte, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
+import type { FieldEnqueue } from "../field-ai/jobs.js";
 
 /*
  * Mode Terrain (T3.1, ADR-038). Le salarié lit ses missions assignées, réduites à `fieldMissionSchema` (ni client,
@@ -52,6 +54,8 @@ export interface FieldDeps {
   db: Db;
   now: () => Date;
   store?: MediaStore;
+  /** File « terrain » (T3.2 étape 2) : un vocal neuf est mis par écrit puis rangé. */
+  fieldEnqueue?: FieldEnqueue | null;
 }
 
 async function labelOf(tx: Tx): Promise<string> {
@@ -151,6 +155,16 @@ export function fieldRoutes(app: FastifyInstance, deps: FieldDeps): void {
       });
       switch (r.status) {
         case "CREE":
+          // Seulement à la vraie création d'un vocal (jamais au rejeu ni pour une photo). Une panne ici ne fait pas
+          // échouer l'envoi : le rattrapage (5 min) reprendra le vocal.
+          if (r.report.kind === "VOCAL") {
+            try {
+              await withOrgContext(deps.db, { orgId: auth.orgId, role: "SYSTEM" }, (tx) => ensureTranscript(tx, r.report.id));
+              await deps.fieldEnqueue?.transcribe(auth.orgId, r.report.id);
+            } catch {
+              request.log.warn({ reportId: r.report.id }, "terrain : mise en file impossible, reprise par le rattrapage");
+            }
+          }
           return reply.code(201).send(fieldReportSchema.parse(r.report));
         case "DEJA_RECU":
           return reply.code(200).send(fieldReportSchema.parse(r.report));
