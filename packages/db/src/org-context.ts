@@ -10,7 +10,8 @@ export type ContextRole = Role | "SYSTEM";
 export interface OrgContext {
   orgId: string;
   userId?: string;
-  role?: ContextRole;
+  /** Obligatoire depuis T3.1 (ADR-038) : sans rôle déclaré, la base ne laisse plus rien lire ni écrire. */
+  role: ContextRole;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -29,7 +30,7 @@ export async function withOrgContext<T>(db: Db, ctx: OrgContext, fn: (tx: Tx) =>
     await tx.execute(sql`select
       set_config('app.org_id', ${ctx.orgId}, true),
       set_config('app.user_id', ${ctx.userId ?? ""}, true),
-      set_config('app.role', ${ctx.role ?? ""}, true)`);
+      set_config('app.role', ${ctx.role}, true)`);
     return fn(tx);
   });
 }

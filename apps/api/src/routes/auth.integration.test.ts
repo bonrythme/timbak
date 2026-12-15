@@ -180,6 +180,32 @@ describe("connexion du salarié", () => {
     await t.server.close();
   });
 
+  it("parcours complet après le durcissement (ADR-038) : code d'accès → session prolongée à l'usage → /me → déconnexion → refus", async () => {
+    const start = new Date();
+    const t = testServer(app.db, start);
+    const org = await seedOrg(owner, "Durci");
+    const code = generatePairingCode();
+    await owner.db.insert(pairingCodes).values({
+      organizationId: org.orgId,
+      userId: org.fieldId,
+      codeHash: pairingCodeHash(TEST_SECRET, code),
+      expiresAt: new Date(start.getTime() + DAY),
+      createdBy: org.adminId,
+    });
+    const p = await post(t, "/auth/pair", { code });
+    expect(p.statusCode).toBe(200);
+    const token = p.json().token as string;
+    expect((await getMe(t, token)).json()).toEqual({ role: "FIELD", user: { id: org.fieldId, displayName: "Salarié Durci" }, organization: { name: "Entreprise Durci" } });
+    // Utilisée au 89e jour, la session est prolongée : encore valable au 170e jour.
+    t.clock.now = new Date(start.getTime() + 89 * DAY);
+    expect((await getMe(t, token)).statusCode).toBe(200);
+    t.clock.now = new Date(start.getTime() + 170 * DAY);
+    expect((await getMe(t, token)).statusCode).toBe(200);
+    expect((await post(t, "/auth/logout", {}, token)).statusCode).toBe(204);
+    expect((await getMe(t, token)).statusCode).toBe(401);
+    await t.server.close();
+  });
+
   it("vérification de code : au-delà de 20 essais en 15 minutes depuis la même adresse, bloqué", async () => {
     const t = testServer(app.db);
     for (let i = 0; i < 20; i++) expect((await post(t, "/auth/login/verify", { email: uniqueEmail(), code: "123456" })).statusCode).toBe(401);

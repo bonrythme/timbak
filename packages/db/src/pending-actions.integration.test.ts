@@ -81,7 +81,7 @@ describe("actions à valider : cloisonnement entreprise + rôle", () => {
     expect(await withOrgContext(app.db, asField(A), (tx) => tx.select().from(pendingActions))).toHaveLength(0);
     expect(await withOrgContext(app.db, asField(A), (tx) => tx.select().from(pendingActionEvents))).toHaveLength(0);
     await fails(withOrgContext(app.db, asField(A), (tx) => tx.insert(pendingActions).values(newAction(A))));
-    expect(await withOrgContext(app.db, { orgId: A.orgId }, (tx) => tx.select().from(pendingActions))).toHaveLength(0);
+    expect(await withOrgContext(app.db, { orgId: A.orgId, role: "" as never }, (tx) => tx.select().from(pendingActions))).toHaveLength(0);
   });
 
   it("le contexte SYSTEM lit et met à jour les actions de son entreprise seulement", async () => {
