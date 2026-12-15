@@ -73,6 +73,12 @@ export interface FromDictation {
   clientHeard: string | null;
 }
 
+/** Mention ambre de l'écran : « Enregistré sur l'appareil… » est déjà dit par la ligne d'état, pas deux fois. */
+function screenNotice(d: LocalDraft): string | null {
+  const n = localDraftNotice(d);
+  return n === "Enregistré sur l'appareil — sera envoyé au retour du réseau" ? null : n;
+}
+
 export function DevisBrouillon(props: {
   api: ApiClient;
   /** T3.2 : tout brouillon est écrit sur l'appareil puis synchronisé. */
@@ -95,7 +101,7 @@ export function DevisBrouillon(props: {
   const localId = useRef(props.local?.localDraftId ?? q0?.localDraftId ?? crypto.randomUUID());
   const quoteIdRef = useRef<string | null>(props.local?.quoteId ?? q0?.id ?? null);
   const baseEditedAt = props.local ? props.local.baseEditedAt : (q0?.editedAt ?? null);
-  const [notice, setNotice] = useState<string | null>(props.local ? localDraftNotice(props.local) : null);
+  const [notice, setNotice] = useState<string | null>(props.local ? screenNotice(props.local) : null);
   const [clients, setClients] = useState<ClientDto[]>(q0?.client ? [q0.client] : []);
   const [clientId, setClientId] = useState<string | null>(start.clientId);
   const [site, setSite] = useState(start.site ?? "");
@@ -187,7 +193,7 @@ export function DevisBrouillon(props: {
       localId.current = d.localDraftId;
     }
     quoteIdRef.current = d.quoteId;
-    setNotice(localDraftNotice(d) === "Enregistré sur l'appareil — sera envoyé au retour du réseau" ? null : localDraftNotice(d));
+    setNotice(screenNotice(d));
     if (d.state === "PAS_ENREGISTRE") {
       setSaveState("error");
       return false;
