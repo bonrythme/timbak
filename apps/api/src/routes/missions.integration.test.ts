@@ -95,7 +95,7 @@ describe("Missions : routes du dirigeant", () => {
     const d = await req(t, "GET", `/quotes/${q.quoteId}/mission-draft`, token);
     expect(d.statusCode).toBe(200);
     expect(d.json()).toEqual({
-      title: `Devis ${q.number} — Mme Payet`,
+      title: "Mme Payet",
       clientId: q.clientId,
       quoteId: q.quoteId,
       place: "1 chemin, 97410 Saint-Pierre",

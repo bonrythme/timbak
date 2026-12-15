@@ -25,11 +25,19 @@ export function CaptureButtons(props: { api: ApiClient; missionId: string; onSen
   const [notice, setNotice] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
+  // Copie à jour de la file et de l'accès serveur, lue au départ de l'écran.
+  const latest = useRef({ items, api: props.api, missionId: props.missionId });
+  latest.current = { items, api: props.api, missionId: props.missionId };
   useEffect(() => {
     // Remis à vrai au montage : en mode strict, React démonte puis remonte une fois.
     alive.current = true;
     return () => {
       alive.current = false;
+      // Quitter l'écran n'annule rien : ce qui attendait la fin des 5 s part tout de suite.
+      const { items: left, api, missionId } = latest.current;
+      for (const it of left.filter((x) => x.state === "programme")) {
+        void api.sendReport(missionId, { id: it.id, blob: it.blob, capturedAt: it.capturedAt, durationMs: it.durationMs }).catch(() => undefined);
+      }
     };
   }, []);
   const rec = useRecorder((r) => addVocal(r), MAX_VOCAL_MS / 1000);

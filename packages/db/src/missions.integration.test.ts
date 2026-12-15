@@ -108,7 +108,7 @@ describe("missions en base (T3.1)", () => {
     expect((await as(A, "ADMIN", (tx) => listMissions(tx, "CLOSED"))).map((x) => x.id)).not.toContain(id);
   });
 
-  it("envoi : nouveau → CREE ; même id et même contenu → DEJA_RECU ; autre contenu → CONFLIT ; mission close → FERMEE", async () => {
+  it("envoi : nouveau → CREE ; même id et même contenu → DEJA_RECU ; autre contenu → CONFLIT ; mission close → FERMEE (dirigeant), invisible (salarié)", async () => {
     const id = await newMission(A, [A.fieldId]);
     const bytes = jpeg(200);
     const r = photo(id, A.fieldId, bytes);
@@ -128,7 +128,8 @@ describe("missions en base (T3.1)", () => {
 
     await as(A, "ADMIN", (tx) => changeStatus(tx, id, "ANNULEE", new Date()));
     const late = jpeg(50);
-    expect(await as(A, "FIELD", (tx) => insertReport(tx, photo(id, A.fieldId, late), late, store))).toEqual({ status: "FERMEE" });
+    expect(await as(A, "FIELD", (tx) => insertReport(tx, photo(id, A.fieldId, late), late, store))).toEqual({ status: "INTROUVABLE" });
+    expect(await as(A, "ADMIN", (tx) => insertReport(tx, photo(id, A.adminId, late), late, store))).toEqual({ status: "FERMEE" });
   });
 
   it("le dirigeant envoie aussi (sans assignation) ; il voit le fil avec l'auteur et relit les octets", async () => {
@@ -161,6 +162,41 @@ describe("missions en base (T3.1)", () => {
     expect((await as(A, "ADMIN", (tx) => reportMeta(tx, id, r.id)))!.purgedAt).toEqual(now.toISOString());
     const f = await as(A, "FIELD", (tx) => getFieldMission(tx, id, A.fieldId, "Chantier"));
     expect(f!.myReports[0]!.purged).toBe(true);
+  });
+
+  it("mission close : le salarié assigné ne la lit plus, ni par l'API ni en SQL direct", async () => {
+    const id = await newMission(A, [A.fieldId]);
+    await as(A, "ADMIN", (tx) => changeStatus(tx, id, "ANNULEE", new Date()));
+    expect(await as(A, "FIELD", (tx) => getFieldMission(tx, id, A.fieldId, "Chantier"))).toBeNull();
+    const raw = await as(A, "FIELD", (tx) => tx.execute(sql`select id from missions where id = ${id}`));
+    expect(raw.length).toBe(0);
+    expect(await as(A, "ADMIN", (tx) => getMission(tx, id))).not.toBeNull();
+  });
+
+  it("purge irréversible en base : aucun octet ne peut revenir après la purge ; contenu plafonné à 3 Mo", async () => {
+    const id = await newMission(A, [A.fieldId]);
+    const bytes = jpeg(40);
+    const r = photo(id, A.fieldId, bytes);
+    await as(A, "FIELD", (tx) => insertReport(tx, r, bytes, store));
+    await as(A, "SYSTEM", (tx) => purgeReportContent(tx, r.id, new Date(), store));
+    const reinsert = (role: Role) =>
+      as(A, role, (tx) => tx.execute(sql`insert into field_report_contents (report_id, organization_id, content) values (${r.id}, ${A.orgId}, ${Buffer.alloc(10, 1)})`));
+    await expect(reinsert("FIELD")).rejects.toThrow();
+    await expect(reinsert("SYSTEM")).rejects.toThrow();
+    expect(await contentRows(r.id)).toBe(0);
+    const big = Buffer.alloc(3 * 1024 * 1024 + 1, 7);
+    const rb = { ...photo(id, A.adminId, big), mime: "audio/webm", kind: "VOCAL" as const, durationMs: 1000 };
+    await expect(as(A, "ADMIN", (tx) => insertReport(tx, rb, big, store))).rejects.toThrow();
+  });
+
+  it("lien vers un devis : seulement un devis accepté de l'entreprise", async () => {
+    const q = await seedSignedQuote(app, A);
+    const input = { title: "Pose", steps: [], assignees: [], quoteId: q.quoteId };
+    expect(await as(A, "ADMIN", (tx) => createMission(tx, input, A.adminId))).toEqual({ error: "LIEN_INVALIDE" });
+    const id = await newMission(A);
+    expect(await as(A, "ADMIN", (tx) => updateMission(tx, id, input, A.adminId))).toEqual({ error: "LIEN_INVALIDE" });
+    await as(A, "ADMIN", (tx) => acceptQuote(tx, q.quoteId));
+    expect(await as(A, "ADMIN", (tx) => createMission(tx, input, A.adminId))).toHaveProperty("id");
   });
 
   it("devis : seul un devis accepté prérempli une mission, sans aucun prix", async () => {

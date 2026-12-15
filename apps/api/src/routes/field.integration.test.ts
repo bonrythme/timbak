@@ -63,7 +63,7 @@ describe("Mode Terrain : routes du salarié", () => {
     expect((await req(t, "GET", `/field/missions/${id}`, token)).statusCode).toBe(403);
   });
 
-  it("mission d'un collègue ou d'une autre entreprise → 404 ; mission close encore lisible (l'écran dit qu'elle n'est plus ouverte)", async () => {
+  it("mission d'un collègue ou d'une autre entreprise → 404 ; mission close → 404 pour le salarié", async () => {
     const { t, token, field: f, mission } = await setup();
     const k = await field(t, token, "Karim");
     const theirs = await mission([k.userId]);
@@ -72,7 +72,7 @@ describe("Mode Terrain : routes du salarié", () => {
     expect((await req(t, "GET", "/field/missions", f.token)).json().map((x: { id: string }) => x.id)).not.toContain(theirs);
     const mine = await mission();
     await req(t, "POST", `/missions/${mine}/status`, token, { to: "ANNULEE" });
-    expect((await req(t, "GET", `/field/missions/${mine}`, f.token)).json().status).toBe("ANNULEE");
+    expect((await req(t, "GET", `/field/missions/${mine}`, f.token)).statusCode).toBe(404);
     expect((await req(t, "GET", "/field/missions", f.token)).json().map((x: { id: string }) => x.id)).not.toContain(mine);
     const other = await setup();
     expect((await req(other.t, "GET", `/field/missions/${mine}`, other.field.token)).statusCode).toBe(404);

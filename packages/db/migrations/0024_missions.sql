@@ -117,6 +117,7 @@ $$;--> statement-breakpoint
 -- Salarié : lit les missions où il est assigné, et ses propres assignations ; rien d'autre.
 CREATE POLICY field_assigned_read ON missions FOR SELECT TO timbak_app
   USING (organization_id = nullif(current_setting('app.org_id', true), '')::uuid AND current_setting('app.role', true) = 'FIELD'
+         AND status IN ('A_FAIRE', 'COMMENCEE')
          AND EXISTS (SELECT 1 FROM mission_assignees a WHERE a.mission_id = missions.id
                      AND a.user_id = nullif(current_setting('app.user_id', true), '')::uuid));--> statement-breakpoint
 CREATE POLICY field_self_read ON mission_assignees FOR SELECT TO timbak_app
@@ -134,6 +135,21 @@ CREATE POLICY field_own_add ON field_report_contents FOR INSERT TO timbak_app
   WITH CHECK (organization_id = nullif(current_setting('app.org_id', true), '')::uuid AND current_setting('app.role', true) = 'FIELD'
               AND EXISTS (SELECT 1 FROM field_reports r WHERE r.id = field_report_contents.report_id
                           AND r.author_id = nullif(current_setting('app.user_id', true), '')::uuid));--> statement-breakpoint
+-- Octets : taille plafonnée (3 Mo, plafond du vocal), égale à celle déclarée ; jamais d'octets pour un envoi purgé
+-- (ADR-013 : l'effacement ne se défait pas, quel que soit le rôle).
+ALTER TABLE field_report_contents ADD CONSTRAINT field_report_contents_max_size CHECK (octet_length(content) <= 3145728);--> statement-breakpoint
+CREATE FUNCTION field_report_content_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE r record;
+BEGIN
+  SELECT f.purged_at, f.byte_size INTO r FROM field_reports f WHERE f.id = NEW.report_id AND f.organization_id = NEW.organization_id;
+  IF NOT FOUND OR r.purged_at IS NOT NULL OR octet_length(NEW.content) <> r.byte_size THEN
+    RAISE EXCEPTION 'field_report_contents : envoi introuvable, purgé ou taille différente';
+  END IF;
+  RETURN NEW;
+END
+$$;--> statement-breakpoint
+CREATE TRIGGER field_report_contents_guard BEFORE INSERT OR UPDATE ON field_report_contents FOR EACH ROW EXECUTE FUNCTION field_report_content_guard();--> statement-breakpoint
+ALTER TABLE field_report_contents ENABLE ALWAYS TRIGGER field_report_contents_guard;--> statement-breakpoint
 -- Purge (ADR-013) : tâche de fond seulement.
 CREATE POLICY system_purge ON field_reports FOR UPDATE TO timbak_app
   USING (organization_id = nullif(current_setting('app.org_id', true), '')::uuid AND current_setting('app.role', true) = 'SYSTEM')

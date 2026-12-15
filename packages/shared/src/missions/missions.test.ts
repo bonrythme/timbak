@@ -73,7 +73,7 @@ describe("brouillon depuis un devis accepté", () => {
 
   it("titre, lieu = adresse du client, contact, étapes = libellés dédoublonnés", () => {
     expect(draftFromQuote(quote, client)).toEqual({
-      title: "Devis D-2026-0012 — Mme Martin",
+      title: "Mme Martin",
       clientId: "c1",
       quoteId: "q1",
       place: "12 rue des Lilas, 97400 Saint-Denis",
@@ -96,8 +96,10 @@ describe("brouillon depuis un devis accepté", () => {
     expect(JSON.stringify(d)).not.toMatch(/9000|Cents|qty/);
   });
 
-  it("sans client : pas de lieu ni de contact ; titre sans nom", () => {
-    expect(draftFromQuote(quote, null)).toMatchObject({ title: "Devis D-2026-0012", place: null, contactName: null, contactPhone: null, clientId: null });
+  it("sans client : pas de lieu ni de contact ; titre = 1re étape (le salarié ne voit jamais le numéro du devis)", () => {
+    expect(draftFromQuote(quote, null)).toMatchObject({ title: "Dépose baignoire", place: null, contactName: null, contactPhone: null, clientId: null });
+    expect(draftFromQuote({ ...quote, lines: [] }, null).title).toBe("Travaux");
+    expect(JSON.stringify(draftFromQuote(quote, client).title)).not.toContain("D-2026");
   });
 });
 

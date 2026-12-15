@@ -36,7 +36,7 @@ const report = (o: SeededOrg, m: string, author: string, role: Role, kind: "PHOT
             ${Buffer.alloc(32, 1)}, now()) returning id`, author).then((r) => r[0]!["id"] as string);
 // Sans RETURNING : le salarié dépose des octets mais n'a aucun droit de les relire.
 const content = (o: SeededOrg, id: string, role: Role, userId?: string) =>
-  as(o, role, (tx) => tx.execute(sql`insert into field_report_contents (report_id, organization_id, content) values (${id}, ${o.orgId}, ${Buffer.from("xx")})`), userId);
+  as(o, role, (tx) => tx.execute(sql`insert into field_report_contents (report_id, organization_id, content) values (${id}, ${o.orgId}, ${Buffer.alloc(1000, 7)})`), userId);
 
 beforeAll(async () => {
   A = await seedOrg(owner, "TerrainA");

@@ -26,7 +26,7 @@ test("devis accepté → chantier prérempli sans prix → salarié assigné →
   await page.getByRole("button", { name: new RegExp(q.number) }).click();
   await page.getByRole("button", { name: "Créer le chantier" }).click();
   await expect(page.getByRole("heading", { name: "Nouveau chantier" })).toBeVisible();
-  await expect(page.getByLabel("Titre")).toHaveValue(`Devis ${q.number} — Mme Payet`);
+  await expect(page.getByLabel("Titre")).toHaveValue("Mme Payet");
   await expect(page.getByLabel("Étape 1", { exact: true })).toHaveValue("Pose de radiateur");
   await expect(page.getByLabel("Lieu")).toHaveValue("12 chemin des Hauts, 69002 Lyon");
   expect(await page.locator("main").innerText()).not.toMatch(/€|189/);
@@ -65,7 +65,7 @@ test("devis accepté → chantier prérempli sans prix → salarié assigné →
   await page.getByRole("button", { name: "Mes chantiers" }).click();
   await expect(page.getByRole("heading", { name: "Mes chantiers" })).toBeVisible();
   await expect(page.getByText(/2 envois/)).toBeVisible();
-  await page.getByRole("button", { name: new RegExp(`Devis ${q.number}`) }).click();
+  await page.getByRole("button", { name: /Mme Payet/ }).click();
   const feed = page.getByRole("region", { name: "Remontées" });
   await expect(feed.getByRole("img", { name: "Photo de Karim" })).toBeVisible();
   await expect(feed.getByLabel("Vocal de Karim")).toBeVisible();
@@ -75,7 +75,7 @@ test("devis accepté → chantier prérempli sans prix → salarié assigné →
 
   await page.getByRole("button", { name: "Marquer terminé" }).click();
   await expect(page.getByRole("button", { name: "Rouvrir" })).toBeVisible();
-  expect((await send(jpeg, "image/jpeg")).status()).toBe(409);
+  expect((await send(jpeg, "image/jpeg")).status()).toBe(404);
   await page.getByRole("button", { name: "Rouvrir" }).click();
   await expect(page.getByText("Commencé", { exact: true })).toBeVisible();
   expect(errors).toEqual([]);

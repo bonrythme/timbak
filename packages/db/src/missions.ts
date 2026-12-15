@@ -84,15 +84,19 @@ export async function getMission(tx: Tx, id: string): Promise<AdminMissionDTO | 
   return (await adminRows(tx, sql`${missions.id} = ${id}`))[0] ?? null;
 }
 
-/** Les liens vers un client ou un devis doivent viser une fiche visible de l'entreprise. */
-async function linksOk(tx: Tx, input: MissionInput): Promise<boolean> {
+/**
+ * Les liens vers un client ou un devis doivent viser une fiche visible de l'entreprise ; un devis nouvellement relié
+ * doit être accepté (conception § 5). Un devis déjà relié reste permis s'il a changé d'état depuis.
+ */
+async function linksOk(tx: Tx, input: MissionInput, currentQuoteId: string | null = null): Promise<boolean> {
   if (input.clientId) {
     const c = await tx.select({ id: clients.id }).from(clients).where(eq(clients.id, input.clientId)).limit(1);
     if (c.length === 0) return false;
   }
   if (input.quoteId) {
-    const q = await tx.select({ id: quotes.id }).from(quotes).where(eq(quotes.id, input.quoteId)).limit(1);
+    const q = await tx.select({ status: quotes.status }).from(quotes).where(eq(quotes.id, input.quoteId)).limit(1);
     if (q.length === 0) return false;
+    if (input.quoteId !== currentQuoteId && q[0]!.status !== "ACCEPTE") return false;
   }
   return true;
 }
@@ -134,7 +138,7 @@ export async function updateMission(tx: Tx, id: string, input: MissionInput, by:
   const m = await lockMission(tx, id);
   if (!m) return { error: "INTROUVABLE" };
   if (!isOpen(m.status)) return { error: "FERMEE" };
-  if (!(await linksOk(tx, input))) return { error: "LIEN_INVALIDE" };
+  if (!(await linksOk(tx, input, m.quoteId))) return { error: "LIEN_INVALIDE" };
   if (input.assignees && !(await fieldUsersOk(tx, input.assignees))) return { error: "SALARIE_INVALIDE" };
   await tx.update(missions).set({ ...fields(input), updatedAt: sql`now()` }).where(eq(missions.id, id));
   if (input.assignees) {
@@ -253,9 +257,9 @@ export async function listFieldMissions(tx: Tx, userId: string, label: string): 
   return fieldRows(tx, userId, label, sql`${missions.status} in ('A_FAIRE', 'COMMENCEE')`);
 }
 
-/** Une mission assignée au salarié, même close (l'écran dit alors qu'elle n'est plus ouverte). */
+/** Une mission ouverte assignée au salarié ; close, elle n'est plus lisible (la base le garantit aussi). */
 export async function getFieldMission(tx: Tx, id: string, userId: string, label: string): Promise<FieldMissionDTO | null> {
-  return (await fieldRows(tx, userId, label, sql`${missions.id} = ${id}`))[0] ?? null;
+  return (await fieldRows(tx, userId, label, sql`${missions.id} = ${id} and ${missions.status} in ('A_FAIRE', 'COMMENCEE')`))[0] ?? null;
 }
 
 /* ---------- Remontées ---------- */

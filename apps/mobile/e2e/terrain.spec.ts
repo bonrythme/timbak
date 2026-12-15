@@ -145,3 +145,19 @@ test("Mode Terrain : la mission s'ouvre directement, photo et vocal partent apr�
   await shot(other, "terrain-05-collegue");
   await other.close();
 });
+
+test("quitter la mission pendant les 5 s : la photo part quand même (rien ne se perd en silence)", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  const errors = watchErrors(page);
+  const { headers, karim, missionId } = await adminWithMission(request);
+  await pair(page, karim.code);
+  await expect(page.getByRole("heading", { name: "Salle de bain Martin" })).toBeVisible();
+  await page.getByLabel("Prendre une photo").setInputFiles({ name: "photo.jpg", mimeType: "image/jpeg", buffer: await bigJpeg(page) });
+  await expect(page.getByText("Photo prête")).toBeVisible();
+  await page.getByRole("button", { name: "Retour à la liste" }).click();
+  await expect(page.getByRole("heading", { name: "Mes chantiers" })).toBeVisible();
+  await expect
+    .poll(async () => ((await (await request.get(`${API}/missions/${missionId}/reports`, { headers })).json()) as unknown[]).length, { timeout: 10_000 })
+    .toBe(1);
+  expect(errors).toEqual([]);
+});

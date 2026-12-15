@@ -50,7 +50,8 @@ export function draftFromQuote(quote: QuoteForMission, client: ClientForMission 
   }
   const site = quote.site?.trim() || null;
   const place = site ?? (client ? clientAddress(client) : null);
-  const title = cut(client ? `Devis ${quote.number} — ${client.name}` : `Devis ${quote.number}`, MAX_TITLE_LENGTH);
+  // Le titre est montré au salarié : jamais le numéro du devis (règle FieldMissionDTO).
+  const title = cut(client?.name.trim() || steps[0] || "Travaux", MAX_TITLE_LENGTH);
   return {
     title,
     clientId: client?.id ?? null,
