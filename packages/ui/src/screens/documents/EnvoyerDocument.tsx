@@ -114,9 +114,9 @@ export function EnvoyerDocument(props: { api: ApiClient; doc: ExternalDocumentDt
           </fieldset>
           <dl className="flex flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-4 text-base">
             <div className="flex justify-between gap-3">
-              <dt className="text-text-muted">{DOC_TEXT.attachment}</dt>
+              <dt className="whitespace-nowrap text-text-muted">{DOC_TEXT.attachment}</dt>
               <dd className="break-all text-right text-text-primary">
-                {draft.attachmentName} <span className="amount text-text-muted">({sizeLabel(draft.byteSize)})</span>
+                {draft.attachmentName} <span className="amount whitespace-nowrap text-text-muted">({sizeLabel(draft.byteSize)})</span>
               </dd>
             </div>
           </dl>
