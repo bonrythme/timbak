@@ -1,6 +1,7 @@
 import type { Db } from "@timbak/db";
 import { DelayedError, Worker, type Job } from "bullmq";
 import type { EmailSender } from "../providers/email.js";
+import type { DepotLinkConfig } from "../folders/depot-link.js";
 import { redisConnection } from "./bull-scheduler.js";
 import { processActionJob, runSweep } from "./process-job.js";
 import { QUEUE_NAME, type ActionJob, type ActionScheduler } from "./scheduler.js";
@@ -14,6 +15,8 @@ export interface WorkerDeps {
   /** Filet de sécurité ; 0 = coupé (tests). */
   sweepEveryMs: number;
   now?: () => Date;
+  /** Réglage du lien de dépôt (T3.3, ADR-042). */
+  depot?: DepotLinkConfig | null;
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
 
@@ -30,7 +33,7 @@ export function startActionWorker(deps: WorkerDeps): { close(): Promise<void> } 
   const worker = new Worker<ActionJob>(
     QUEUE_NAME,
     async (job: Job<ActionJob>, token?: string) => {
-      const result = await processActionJob({ db: deps.db, email: deps.email, now }, job.data);
+      const result = await processActionJob({ db: deps.db, email: deps.email, now, depot: deps.depot ?? null }, job.data);
       if (typeof result === "object") {
         await job.moveToDelayed(result.retryAt.getTime(), token);
         throw new DelayedError();

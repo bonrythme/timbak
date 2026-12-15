@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   adjustPendingAction,
   approvePendingAction,
+  activeFolderLink,
   cancelPendingAction,
   createPendingAction,
   getPendingAction,
@@ -12,11 +13,13 @@ import {
   type OrgContext,
   type PendingActionRow,
   type Role,
+  type Tx,
 } from "@timbak/db";
 import { actionListSchema, adjustRequestSchema, approveRequestSchema, approveResponseSchema, CANCEL_WINDOW_MS, pendingActionDtoSchema, type PendingActionDto } from "@timbak/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { ActionScheduler } from "../actions/scheduler.js";
 import { authOf, type AuthContext } from "../auth/plugin.js";
+import { validLinkUrl, type DepotLinkConfig } from "../folders/depot-link.js";
 
 /**
  * Actions à valider (T1.2, CLAUDE.md §6 niveau 2, ADR-010, ADR-022). Dirigeant uniquement ; la base le garantit
@@ -30,10 +33,12 @@ export interface ActionRoutesDeps {
   db: Db;
   scheduler: ActionScheduler;
   now: () => Date;
+  depot?: DepotLinkConfig | null;
 }
 
-function toDto(row: PendingActionRow): PendingActionDto {
+function toDto(row: PendingActionRow, linkUrl?: string | null): PendingActionDto {
   return pendingActionDtoSchema.parse({
+    ...(row.kind === "DEPOT_EMAIL" ? { linkUrl: linkUrl ?? null } : {}),
     id: row.id,
     kind: row.kind,
     payload: row.payload,
@@ -45,27 +50,56 @@ function toDto(row: PendingActionRow): PendingActionDto {
   });
 }
 
-const STATUS_OF: Record<string, number> = { INTROUVABLE: 404, DEJA_TRAITEE: 409, CONTENU_MODIFIE: 409, TROP_TARD: 409 };
+const STATUS_OF: Record<string, number> = { LIEN_MANQUANT: 400, INTROUVABLE: 404, DEJA_TRAITEE: 409, CONTENU_MODIFIE: 409, TROP_TARD: 409 };
 const refuse = (reply: FastifyReply, reason: string) => reply.code(STATUS_OF[reason] ?? 409).send({ error: reason });
 const idOf = (params: unknown): string | null => {
   const id = (params as { id?: unknown }).id;
   return typeof id === "string" && UUID.test(id) ? id : null;
 };
 
+/**
+ * Adresse du lien de dépôt d'une action `DEPOT_EMAIL` (ADR-042), calculée à la lecture pour le dirigeant seulement.
+ * Ne lève jamais : lien révoqué, renouvelé, expiré, secret changé ou contenu illisible → null (« Ce lien n'est plus
+ * valable », sans bouton [Valider]).
+ */
+async function depotLinkUrl(tx: Tx, row: PendingActionRow, depot: DepotLinkConfig | null | undefined, now: Date): Promise<string | null> {
+  try {
+    const p = row.payload as { folderId?: unknown; linkId?: unknown } | null;
+    if (typeof p?.folderId !== "string" || typeof p.linkId !== "string") return null;
+    const link = await activeFolderLink(tx, p.folderId);
+    return link && link.id === p.linkId ? validLinkUrl(depot, link, now) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function toDtoIn(tx: Tx, row: PendingActionRow, deps: ActionRoutesDeps): Promise<PendingActionDto> {
+  return toDto(row, row.kind === "DEPOT_EMAIL" ? await depotLinkUrl(tx, row, deps.depot, deps.now()) : null);
+}
+
 /** Levée dans la transaction pour l'annuler quand la file ne répond pas. */
 class QueueUnavailable extends Error {}
 
 export function actionRoutes(app: FastifyInstance, deps: ActionRoutesDeps): void {
   app.get("/actions", { config: ADMIN_ONLY }, async (request) => {
-    const list = await withOrgContext(deps.db, ctxOf(authOf(request)), (tx) => listPendingActions(tx, deps.now()));
-    return actionListSchema.parse({ toApprove: list.toApprove.map(toDto), failed: list.failed.map(toDto) });
+    return withOrgContext(deps.db, ctxOf(authOf(request)), async (tx) => {
+      const list = await listPendingActions(tx, deps.now());
+      const toApprove = [];
+      for (const row of list.toApprove) toApprove.push(await toDtoIn(tx, row, deps));
+      const failed = [];
+      for (const row of list.failed) failed.push(await toDtoIn(tx, row, deps));
+      return actionListSchema.parse({ toApprove, failed });
+    });
   });
 
   app.get("/actions/:id", { config: ADMIN_ONLY }, async (request, reply) => {
     const id = idOf(request.params);
     if (!id) return refuse(reply, "INTROUVABLE");
-    const row = await withOrgContext(deps.db, ctxOf(authOf(request)), (tx) => getPendingAction(tx, id));
-    return row ? toDto(row) : refuse(reply, "INTROUVABLE");
+    const dto = await withOrgContext(deps.db, ctxOf(authOf(request)), async (tx) => {
+      const row = await getPendingAction(tx, id);
+      return row ? toDtoIn(tx, row, deps) : null;
+    });
+    return dto ?? refuse(reply, "INTROUVABLE");
   });
 
   app.post("/actions/:id/approve", { config: ADMIN_ONLY }, async (request, reply) => {
@@ -124,8 +158,11 @@ export function actionRoutes(app: FastifyInstance, deps: ActionRoutesDeps): void
     const body = adjustRequestSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
     const auth = authOf(request);
-    const res = await withOrgContext(deps.db, ctxOf(auth), (tx) => adjustPendingAction(tx, { id, userId: auth.userId, subject: body.data.subject, text: body.data.text }));
-    return res.ok ? toDto(res.row) : refuse(reply, res.reason);
+    const res = await withOrgContext(deps.db, ctxOf(auth), async (tx) => {
+      const out = await adjustPendingAction(tx, { id, userId: auth.userId, subject: body.data.subject, text: body.data.text });
+      return out.ok ? { ok: true as const, dto: await toDtoIn(tx, out.row, deps) } : out;
+    });
+    return res.ok ? res.dto : refuse(reply, res.reason);
   });
 
   /** Une action qui n'est pas partie peut être préparée à nouveau : nouvelle action, à valider elle aussi. */

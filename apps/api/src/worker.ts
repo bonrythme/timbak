@@ -19,6 +19,7 @@ const worker = startActionWorker({
   redisUrl: config.redisUrl,
   scheduler,
   sweepEveryMs: 60_000,
+  depot: config.depot,
   log: (event, fields) => console.log(JSON.stringify({ worker: event, ...fields })),
 });
 // Factures électroniques (T2.4 étape 3a, ADR-032) : lecture toutes les 15 minutes et envois de statuts.

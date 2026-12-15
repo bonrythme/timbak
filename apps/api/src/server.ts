@@ -109,7 +109,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   onboardingRoutes(app, { db: deps.db, directory: deps.directory, now, memoryImport: Boolean(deps.documentReader) });
   memoryImportRoutes(app, { db: deps.db, reader: deps.documentReader ?? null, now });
   signatureRoutes(app, { db: deps.db, now });
-  actionRoutes(app, { db: deps.db, scheduler: deps.scheduler, now });
+  actionRoutes(app, { db: deps.db, scheduler: deps.scheduler, now, depot: deps.depot ?? null });
   aiBudgetRoutes(app, { db: deps.db, now });
   catalogRoutes(app, { db: deps.db, now });
   quoteRoutes(app, { db: deps.db, now, buildPdf: buildQuotePdf });

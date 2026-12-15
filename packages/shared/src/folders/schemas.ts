@@ -165,3 +165,25 @@ export type PieceDecisionRequest = z.infer<typeof pieceDecisionRequestSchema>;
 /** Lien recalculé pour le dirigeant seulement (« Copier le lien »). */
 export const folderLinkDtoSchema = z.object({ url: z.string(), expiresAt: z.string() }).strict();
 export type FolderLinkDto = z.infer<typeof folderLinkDtoSchema>;
+
+/** Email du lien de dépôt proposé au dirigeant (modèle fixe, adresse de la fiche client). */
+export const depotEmailDraftSchema = z
+  .object({
+    to: z.string(),
+    toName: z.string().nullable(),
+    subject: z.string(),
+    text: z.string(),
+    pieces: z.array(z.object({ id: z.uuid(), label: z.string() }).strict()),
+  })
+  .strict();
+export type DepotEmailDraft = z.infer<typeof depotEmailDraftSchema>;
+export const depotEmailRequestSchema = z
+  .object({
+    to: z.email().max(254),
+    subject: z.string().min(1).max(200),
+    text: z.string().min(1).max(20_000),
+    /** Enregistrer l'adresse sur la fiche du client. */
+    saveEmailOnClient: z.boolean(),
+  })
+  .strict();
+export type DepotEmailRequest = z.infer<typeof depotEmailRequestSchema>;

@@ -1,10 +1,12 @@
 import {
   claimPendingAction,
+  depotSendState,
   finishPendingAction,
   getInvoicePdf,
   getQuotePdf,
   organizations,
   readVersionFile,
+  recordDepotEmailed,
   recordDocumentEmailed,
   recordInvoiceEmailed,
   recordInvoiceReminded,
@@ -17,6 +19,7 @@ import {
 } from "@timbak/db";
 import { parseActionPayload } from "@timbak/shared";
 import { eq } from "drizzle-orm";
+import { validLinkUrl, type DepotLinkConfig } from "../folders/depot-link.js";
 import type { EmailSender } from "../providers/email.js";
 import { executeAction, type ExecutionContext } from "./executors.js";
 import type { ActionJob, ActionScheduler } from "./scheduler.js";
@@ -25,6 +28,8 @@ export interface ProcessDeps {
   db: Db;
   email: EmailSender;
   now: () => Date;
+  /** Réglage du lien de dépôt (T3.3) : sans lui, un envoi de lien échoue sans rien envoyer. */
+  depot?: DepotLinkConfig | null;
 }
 
 /**
@@ -53,7 +58,12 @@ export async function processActionJob(deps: ProcessDeps, job: ActionJob): Promi
   const loadInvoicePdf = (invoiceId: string) => withOrgContext(deps.db, system, (tx) => getInvoicePdf(tx, invoiceId));
   const loadReminderState = (invoiceId: string) => withOrgContext(deps.db, system, (tx) => reminderGuardState(tx, invoiceId));
   const loadDocumentFile = (documentId: string, seq: number) => withOrgContext(deps.db, system, (tx) => readVersionFile(tx, documentId, seq));
-  const result = await executeAction(action.kind, action.payload, { email: deps.email, loadQuotePdf, loadInvoicePdf, loadReminderState, loadDocumentFile }, claim.context);
+  const loadDepotState = (folderId: string) =>
+    withOrgContext(deps.db, system, async (tx) => {
+      const s = await depotSendState(tx, folderId);
+      return s ? { archived: s.archived, linkId: s.link?.id ?? null, url: validLinkUrl(deps.depot, s.link, deps.now()), openPieceIds: s.openPieceIds } : null;
+    });
+  const result = await executeAction(action.kind, action.payload, { email: deps.email, loadQuotePdf, loadInvoicePdf, loadReminderState, loadDocumentFile, loadDepotState }, claim.context);
   await withOrgContext(deps.db, system, async (tx) => {
     await finishPendingAction(tx, { id: job.actionId, outcome: result.ok ? null : result.outcome });
     if (result.ok && action.kind === "QUOTE_EMAIL") {
@@ -71,6 +81,10 @@ export async function processActionJob(deps: ProcessDeps, job: ActionJob): Promi
     if (result.ok && action.kind === "DOCUMENT_EMAIL") {
       const p = parseActionPayload("DOCUMENT_EMAIL", action.payload);
       if (p.ok) await recordDocumentEmailed(tx, { documentId: p.payload.documentId, userId: action.approvedBy, sha256: p.payload.sha256 });
+    }
+    if (result.ok && action.kind === "DEPOT_EMAIL") {
+      const p = parseActionPayload("DEPOT_EMAIL", action.payload);
+      if (p.ok) await recordDepotEmailed(tx, { folderId: p.payload.folderId, userId: action.approvedBy, now: deps.now() });
     }
   });
   return result.ok ? "DONE" : "FAILED";

@@ -6,6 +6,8 @@ import {
   createFolderLink,
   createPieceList,
   decidePiece,
+  getDepotEmailDraft,
+  prepareDepotEmail,
   eraseFile,
   getFolder,
   listFolders,
@@ -27,7 +29,10 @@ import {
   type Tx,
 } from "@timbak/db";
 import {
+  depotEmailDraftSchema,
+  depotEmailRequestSchema,
   FOLDER_LIMITS,
+  linkMarkCount,
   folderDtoSchema,
   folderLinkDtoSchema,
   folderListItemDtoSchema,
@@ -41,7 +46,7 @@ import {
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
-import { linkToken, linkUrl, tokenHash, type DepotLinkConfig } from "../folders/depot-link.js";
+import { linkToken, linkUrl, tokenHash, validLinkUrl, type DepotLinkConfig } from "../folders/depot-link.js";
 
 /**
  * Dossiers administratifs (T3.3 étape 2, ADR-042) : routes du dirigeant seulement (le salarié reçoit 403, sa base
@@ -56,6 +61,16 @@ export interface FolderDeps {
   db: Db;
   now: () => Date;
   depot: DepotLinkConfig | null;
+}
+
+/** Levée dans une transaction pour l'annuler et renvoyer un refus. */
+class Refused extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(code);
+  }
 }
 
 const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" };
@@ -270,21 +285,23 @@ export function folderRoutes(app: FastifyInstance, deps: FolderDeps): void {
 
   // ——— Lien de dépôt ———
 
+  /** Nouveau lien (l'ancien est révoqué). Pas de page au nom de n'importe qui : raison sociale et SIRET obligatoires (ADR-021). */
+  const newLink = async (tx: Tx, depot: DepotLinkConfig, folderId: string, by: string, now: Date): Promise<{ error: string; status: number } | { id: string; expiresAt: Date }> => {
+    const [org] = await tx.select({ legalName: organizations.legalName, siret: organizations.siret }).from(organizations);
+    if (!org?.legalName || !org.siret) return { status: 412, error: "IDENTITE_MANQUANTE" };
+    const linkId = crypto.randomUUID();
+    const expiresAt = new Date(now.getTime() + FOLDER_LIMITS.linkDays * 86_400_000);
+    const c = await createFolderLink(tx, { folderId, linkId, tokenSha256: tokenHash(linkToken(depot.secret, linkId)), keyVersion: depot.keyVersion, expiresAt, by, now });
+    if ("error" in c) return { status: c.error === "INTROUVABLE" ? 404 : 409, error: c.error };
+    return { id: linkId, expiresAt };
+  };
+
   app.post<{ Params: { id: string } }>("/folders/:id/link", { config: ADMIN_ONLY }, async (req, reply) => {
     if (!deps.depot) return refuse(reply, 409, "LIEN_INDISPONIBLE");
     const depot = deps.depot;
     const a = authOf(req);
     const now = deps.now();
-    const r = await run(a, async (tx): Promise<{ error: string; status: number } | { expiresAt: Date }> => {
-      // Pas de page au nom de n'importe qui : raison sociale et SIRET obligatoires (inscription manuelle, ADR-021).
-      const [org] = await tx.select({ legalName: organizations.legalName, siret: organizations.siret }).from(organizations);
-      if (!org?.legalName || !org.siret) return { status: 412, error: "IDENTITE_MANQUANTE" };
-      const linkId = crypto.randomUUID();
-      const expiresAt = new Date(now.getTime() + FOLDER_LIMITS.linkDays * 86_400_000);
-      const c = await createFolderLink(tx, { folderId: req.params.id, linkId, tokenSha256: tokenHash(linkToken(depot.secret, linkId)), keyVersion: depot.keyVersion, expiresAt, by: a.userId, now });
-      if ("error" in c) return { status: c.error === "INTROUVABLE" ? 404 : 409, error: c.error };
-      return { expiresAt };
-    });
+    const r = await run(a, (tx) => newLink(tx, depot, req.params.id, a.userId, now));
     if ("error" in r) return refuse(reply, r.status, r.error);
     return reply.code(201).send({ expiresAt: r.expiresAt.toISOString() });
   });
@@ -313,5 +330,51 @@ export function folderRoutes(app: FastifyInstance, deps: FolderDeps): void {
     });
     if ("error" in r) return refuse(reply, r.status, r.error);
     return folderLinkDtoSchema.parse({ url: r.url, expiresAt: r.expiresAt.toISOString() });
+  });
+
+  // ——— Envoi du lien par email (niveau 2) ———
+
+  const DRAFT_STATUS: Record<string, number> = { INTROUVABLE: 404, DOSSIER_RANGE: 409, RIEN_A_DEMANDER: 409, ENVOI_EN_COURS: 409, LIEN_MANQUANT: 400 };
+
+  /** Texte proposé : modèle fixe, adresse de la fiche client, pièces encore à demander, repère du lien. */
+  app.get<{ Params: { id: string } }>("/folders/:id/email-draft", { config: ADMIN_ONLY }, async (req, reply) => {
+    const a = authOf(req);
+    const r = await run(a, (tx) => getDepotEmailDraft(tx, req.params.id, a.userId));
+    if ("error" in r) return refuse(reply, DRAFT_STATUS[r.error] ?? 409, r.error);
+    return depotEmailDraftSchema.parse(r);
+  });
+
+  /**
+   * Prépare l'envoi du lien (action à valider, puis 5 s d'annulation). Le lien actif est réutilisé s'il est encore
+   * valable ; sinon un nouveau lien est créé dans la même transaction.
+   */
+  app.post<{ Params: { id: string } }>("/folders/:id/email", { config: ADMIN_ONLY }, async (req, reply) => {
+    if (!deps.depot) return refuse(reply, 409, "LIEN_INDISPONIBLE");
+    const depot = deps.depot;
+    const body = depotEmailRequestSchema.safeParse(req.body);
+    if (!body.success) return refuse(reply, 400, "DONNEES_INVALIDES");
+    if (linkMarkCount(body.data.text) !== 1) return refuse(reply, 400, "LIEN_MANQUANT");
+    const a = authOf(req);
+    const now = deps.now();
+    const r = await run(a, async (tx): Promise<{ status: number; error: string } | { actionId: string; payloadSha256: string }> => {
+      const draft = await getDepotEmailDraft(tx, req.params.id, a.userId);
+      if ("error" in draft) return { status: DRAFT_STATUS[draft.error] ?? 409, error: draft.error };
+      const active = await activeFolderLink(tx, req.params.id);
+      let linkId = active && validLinkUrl(depot, active, now) ? active.id : null;
+      if (!linkId) {
+        const created = await newLink(tx, depot, req.params.id, a.userId, now);
+        if ("error" in created) return created;
+        linkId = created.id;
+      }
+      const p = await prepareDepotEmail(tx, { orgId: a.orgId, userId: a.userId, folderId: req.params.id, linkId, variant: "LIEN", req: body.data });
+      // Refus après la création d'un lien : tout est annulé (un envoi déjà validé garde son lien).
+      if ("error" in p) throw new Refused(DRAFT_STATUS[p.error] ?? 409, p.error);
+      return p;
+    }).catch((e: unknown) => {
+      if (e instanceof Refused) return { status: e.status, error: e.code };
+      throw e;
+    });
+    if ("error" in r) return refuse(reply, r.status, r.error);
+    return reply.code(201).send({ actionId: r.actionId, payloadSha256: r.payloadSha256 });
   });
 }

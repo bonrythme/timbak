@@ -1,4 +1,4 @@
-import { formatCents, invoiceAttachmentName, quoteAttachmentName, type ActionList, type PendingActionDto } from "@timbak/shared";
+import { formatCents, invoiceAttachmentName, LINK_MARK, quoteAttachmentName, type ActionList, type PendingActionDto } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Card } from "../../components/shadcn/card.js";
@@ -14,7 +14,13 @@ export function actionLabel(a: PendingActionDto): string {
   if (a.kind === "INVOICE_REMINDER")
     return `Relance ${a.payload.step}/3 · Facture ${a.payload.invoiceNumber} à ${a.payload.toName ?? a.payload.to} — ${formatCents(a.payload.balanceCents)} restant`;
   if (a.kind === "DOCUMENT_EMAIL") return `Document signé à ${a.payload.toName ?? a.payload.to} — ${a.payload.fileName}`;
+  if (a.kind === "DEPOT_EMAIL") return `${a.payload.variant === "RELANCE" ? "Rappel des pièces" : "Lien de dépôt"} à ${a.payload.toName ?? a.payload.to} — ${a.payload.subject}`;
   return `Email à ${a.payload.toName ?? a.payload.to} — ${a.payload.subject}`;
+}
+
+/** Texte exact qui partira : pour un lien de dépôt, le repère est remplacé par l'adresse du lien (ADR-042). */
+export function shownText(a: PendingActionDto): string {
+  return a.kind === "DEPOT_EMAIL" && a.linkUrl ? a.payload.text.replace(LINK_MARK, a.linkUrl) : a.payload.text;
 }
 
 /** Liste « À valider » : les actions en délai d'annulation sont dans le bandeau, pas ici. */
@@ -64,6 +70,8 @@ export function ActionsListe(props: { api: ApiClient; refreshKey: number; onOpen
             </p>
           ) : a.kind === "DOCUMENT_EMAIL" ? (
             <p className="text-base text-text-muted">Pièce jointe : {a.payload.fileName}. Pour réessayer, ouvrez le document et choisissez « Envoyer ».</p>
+          ) : a.kind === "DEPOT_EMAIL" ? (
+            <p className="text-base text-text-muted">Pour réessayer, ouvrez le dossier et choisissez « Envoyer le lien ».</p>
           ) : a.kind === "INVOICE_REMINDER" ? (
             <p className="text-base text-text-muted">{reminderRetryText(a.outcome)}</p>
           ) : (

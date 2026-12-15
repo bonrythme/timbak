@@ -1,4 +1,4 @@
-import type { PendingActionDto } from "@timbak/shared";
+import { LINK_MARK, linkMarkCount, type PendingActionDto } from "@timbak/shared";
 import { useState, type FormEvent } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Field, Notice, PrimaryButton, Screen, SecondaryButton } from "../../components/ui.js";
@@ -11,6 +11,10 @@ export function AjusterEmail(props: { api: ApiClient; action: PendingActionDto; 
 
   async function save(e: FormEvent) {
     e.preventDefault();
+    if (props.action.kind === "DEPOT_EMAIL" && linkMarkCount(text) !== 1) {
+      setError(`Gardez ${LINK_MARK} une seule fois dans le texte : il sera remplacé par l'adresse du lien.`);
+      return;
+    }
     try {
       await props.api.adjustAction(props.action.id, subject, text);
       props.onSaved();
@@ -34,6 +38,7 @@ export function AjusterEmail(props: { api: ApiClient; action: PendingActionDto; 
             className="rounded-[16px] border border-[var(--border-card)] bg-chrome-surface p-4 text-base text-text-primary outline-none focus:border-accent-primary"
           />
         </label>
+        {props.action.kind === "DEPOT_EMAIL" && <p className="text-base text-text-muted">{LINK_MARK} sera remplacé par l'adresse du lien au moment de l'envoi.</p>}
         {error && <Notice tone="warning">{error}</Notice>}
         <PrimaryButton>Enregistrer</PrimaryButton>
       </form>

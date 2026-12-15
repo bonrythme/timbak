@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LINK_MARK } from "../folders/depot-email.js";
 import { ACTION_STATUSES } from "./transitions.js";
 
 /** Délai d'annulation après « Valider » (CLAUDE.md §6, ADR-010). Unique constante, jamais réglable. */
@@ -8,7 +9,7 @@ export const STUCK_EXECUTING_MS = 600_000;
 /** Une action validée dont le réveil n'est pas venu depuis plus longtemps est replanifiée. */
 export const LOST_WAKEUP_MS = 60_000;
 
-export const ACTION_KINDS = ["EMAIL", "QUOTE_EMAIL", "INVOICE_EMAIL", "INVOICE_REMINDER", "DOCUMENT_EMAIL"] as const;
+export const ACTION_KINDS = ["EMAIL", "QUOTE_EMAIL", "INVOICE_EMAIL", "INVOICE_REMINDER", "DOCUMENT_EMAIL", "DEPOT_EMAIL"] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
 export const ACTION_OUTCOMES = ["REFUSE", "ERREUR", "INCERTAIN"] as const;
 export type ActionOutcome = (typeof ACTION_OUTCOMES)[number];
@@ -133,8 +134,33 @@ export const documentEmailPayloadSchema = z
   .strict();
 export type DocumentEmailPayload = z.infer<typeof documentEmailPayloadSchema>;
 
+/** Nombre de repères `[lien du dossier]` dans un texte (exactement un attendu). */
+export function linkMarkCount(text: string): number {
+  return text.split(LINK_MARK).length - 1;
+}
+
+/**
+ * Envoi du lien de dépôt d'un dossier (T3.3 étape 2, ADR-042). Exception à ADR-022 : le texte garde le repère
+ * `[lien du dossier]`, remplacé par l'adresse seulement à l'envoi (et à l'écran du dirigeant) ; l'adresse n'est
+ * jamais écrite en base. `linkId` et `pieceIds` sont figés et revérifiés par l'exécuteur. Jamais proposé à l'IA.
+ */
+export const depotEmailPayloadSchema = z
+  .object({
+    folderId: z.uuid(),
+    linkId: z.uuid(),
+    variant: z.enum(["LIEN", "RELANCE"]),
+    step: z.union([z.literal(1), z.literal(2)]).optional(),
+    pieceIds: z.array(z.uuid()).min(1).max(30),
+    to: z.email().max(254),
+    toName: line(100).optional(),
+    subject: emailSubjectSchema,
+    text: emailTextSchema.refine((v) => linkMarkCount(v) === 1, "repère du lien manquant"),
+  })
+  .strict();
+export type DepotEmailPayload = z.infer<typeof depotEmailPayloadSchema>;
+
 /** Types d'action dont le dirigeant peut ajuster l'objet et le texte. */
-export const ADJUSTABLE_KINDS = ["EMAIL", "INVOICE_REMINDER"] as const satisfies readonly ActionKind[];
+export const ADJUSTABLE_KINDS = ["EMAIL", "INVOICE_REMINDER", "DEPOT_EMAIL"] as const satisfies readonly ActionKind[];
 
 export const actionPayloadSchemas = {
   EMAIL: emailPayloadSchema,
@@ -142,6 +168,7 @@ export const actionPayloadSchemas = {
   INVOICE_EMAIL: invoiceEmailPayloadSchema,
   INVOICE_REMINDER: invoiceReminderPayloadSchema,
   DOCUMENT_EMAIL: documentEmailPayloadSchema,
+  DEPOT_EMAIL: depotEmailPayloadSchema,
 } as const satisfies Record<ActionKind, z.ZodType>;
 export type ActionPayloadOf<K extends ActionKind> = z.infer<(typeof actionPayloadSchemas)[K]>;
 export type ActionPayload = ActionPayloadOf<ActionKind>;
@@ -161,6 +188,8 @@ export const pendingActionDtoSchema = z.discriminatedUnion("kind", [
   z.object({ ...actionDtoBase, kind: z.literal("INVOICE_EMAIL"), payload: invoiceEmailPayloadSchema }).strict(),
   z.object({ ...actionDtoBase, kind: z.literal("INVOICE_REMINDER"), payload: invoiceReminderPayloadSchema }).strict(),
   z.object({ ...actionDtoBase, kind: z.literal("DOCUMENT_EMAIL"), payload: documentEmailPayloadSchema }).strict(),
+  /** `linkUrl` : adresse du lien calculée à la lecture ; null = lien plus valable (pas de bouton [Valider]). */
+  z.object({ ...actionDtoBase, kind: z.literal("DEPOT_EMAIL"), payload: depotEmailPayloadSchema, linkUrl: z.string().nullable() }).strict(),
 ]);
 export type PendingActionDto = z.infer<typeof pendingActionDtoSchema>;
 
@@ -169,5 +198,5 @@ export type ActionList = z.infer<typeof actionListSchema>;
 export const approveRequestSchema = z.object({ payloadSha256: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
 export const approveResponseSchema = z.object({ executeAt: z.string() }).strict();
 export const adjustRequestSchema = z.object({ subject: emailSubjectSchema, text: emailTextSchema }).strict();
-export const ACTION_ERRORS = ["CONTENU_MODIFIE", "DEJA_TRAITEE", "TROP_TARD", "ENVOI_INDISPONIBLE", "INTROUVABLE"] as const;
+export const ACTION_ERRORS = ["CONTENU_MODIFIE", "DEJA_TRAITEE", "TROP_TARD", "ENVOI_INDISPONIBLE", "INTROUVABLE", "LIEN_MANQUANT"] as const;
 export type ActionError = (typeof ACTION_ERRORS)[number];
