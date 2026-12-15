@@ -114,7 +114,8 @@ test("signer un PDF importé : pose, annuler, signer, télécharger, envoyer, re
   const sent = (await sentQuoteEmails()).at(-1)!;
   expect(sent.to).toBe("client@exemple.fr");
   expect(sent.attachments).toEqual([{ name: "Contrat de prestation - signé.pdf", sha256: sha(signedBytes) }]);
-  await expect(page.getByText(/^Envoyé/)).toBeVisible({ timeout: 15_000 });
+  // Le statut « Envoyé » et le message « Envoyé. » peuvent être visibles en même temps.
+  await expect(page.getByText(/^Envoyé/).first()).toBeVisible({ timeout: 15_000 });
 
   // Quitter l'écran pendant le bandeau : rien n'est posé.
   await page.getByRole("button", { name: "Signer à un autre endroit" }).click();
