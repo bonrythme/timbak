@@ -24,6 +24,8 @@ export function DossierFiche(props: {
   refreshKey: number;
   notice?: string | null;
   sendPending: boolean;
+  /** Téléphone : pas de téléchargement (comme les autres écrans). */
+  canDownload?: boolean;
   onPiece: (folder: FolderDto, pieceId: string) => void;
   onSend: (folder: FolderDto) => void;
   onCompleteCompany: () => void;
@@ -307,7 +309,7 @@ export function DossierFiche(props: {
             {FOLDER_TEXT.addFolderPiece}
           </Button>
         )}
-        {f.pieces.some((p) => p.status !== "RETIREE" && p.files.some((x) => !x.erased)) && (
+        {props.canDownload !== false && f.pieces.some((p) => p.status !== "RETIREE" && p.files.some((x) => !x.erased && !x.setAside)) && (
           <Button variant="secondary" onClick={() => void downloadZip()} disabled={busy}>
             {FOLDER_TEXT.downloadZip}
           </Button>

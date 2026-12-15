@@ -166,6 +166,7 @@ const ERRORS: Record<string, string> = {
   PAS_DIRIGEANT: "Seul le dirigeant peut faire ceci.",
   PAS_UNE_PHOTO: "Seule une photo peut être rangée dans le dossier.",
   EFFACEE: "Cette photo a été effacée.",
+  FICHIER_REMPLACE: "Ce fichier a été remplacé : signez le plus récent.",
 };
 /** Message d'un refus du serveur pour les dossiers, `null` si le code n'est pas propre aux dossiers. */
 export const folderErrorText = (code: string): string | null => ERRORS[code] ?? null;
@@ -176,6 +177,7 @@ const SIGNED: Record<string, string> = {
   PAS_DE_PLACE: `Pas de place dans le dossier : ${SIGNED_ELSEWHERE}`,
   DOSSIER_RANGE: `Dossier rangé : ${SIGNED_ELSEWHERE}`,
   PIECE_RETIREE: `Pièce retirée du dossier : ${SIGNED_ELSEWHERE}`,
+  FICHIER_REMPLACE: `La pièce a changé depuis (refaite ou remplacée) : ${SIGNED_ELSEWHERE}`,
 };
 /** Message après la signature d'une pièce : où se trouve la version signée. */
 export const signedPieceText = (outcome: string | undefined): string => (outcome ? (SIGNED[outcome] ?? "Document signé.") : "Document signé.");

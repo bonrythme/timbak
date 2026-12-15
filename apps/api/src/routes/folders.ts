@@ -10,6 +10,7 @@ import {
   getDepotEmailDraft,
   prepareDepotEmail,
   eraseFile,
+  existingSignCopy,
   getFolder,
   listFolders,
   listPieceLists,
@@ -289,10 +290,14 @@ export function folderRoutes(app: FastifyInstance, deps: FolderDeps): void {
       const f = await getFolder(tx, req.params.id);
       const piece = f?.pieces.find((p) => p.files.some((x) => x.id === req.params.fileId));
       if (!f || !piece || piece.status === "RETIREE") return { status: 404, error: "INTROUVABLE" };
+      if (f.archivedAt) return { status: 409, error: "DOSSIER_RANGE" };
       const file = await readFolderFile(tx, f.id, req.params.fileId, store);
       if (!file) return { status: 404, error: "INTROUVABLE" };
       if (!file.content) return { status: 410, error: "FICHIER_EFFACE" };
       if (file.mime !== "application/pdf") return { status: 400, error: "FORMAT_REFUSE" };
+      if (piece.files.find((x) => x.id === req.params.fileId)?.supersededAt) return { status: 409, error: "FICHIER_REMPLACE" };
+      const already = await existingSignCopy(tx, req.params.fileId);
+      if (already) return { documentId: already };
       const inspected = await inspectExternalPdf(file.content);
       if (!inspected.ok) return { status: inspected.reason === "TROP_GROS" ? 413 : 400, error: inspected.reason };
       const c = await createExternalDocument(tx, {

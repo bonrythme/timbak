@@ -419,3 +419,14 @@ export async function folderWithLink(request: APIRequestContext): Promise<{ head
   return { headers, folderId, url };
 }
 
+
+/** Base locale : un petit PDF reçu dans une pièce (comme un dépôt du client), pour les écrans du dirigeant. */
+export function seedFolderFile(pieceId: string): void {
+  const pdf = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+  const hex = pdf.toString("hex");
+  const sql = `with f as (insert into folder_files (organization_id, piece_id, seq, source, mime, byte_size, sha256, ai_status)
+    select organization_id, id, 1, 'CLIENT', 'application/pdf', ${pdf.length}, encode(sha256('\\x${hex}'::bytea), 'hex'), 'SAUTEE' from folder_pieces where id = '${pieceId}' returning id, organization_id)
+    insert into folder_file_contents (file_id, organization_id, content) select id, organization_id, '\\x${hex}'::bytea from f;
+    update folder_pieces set status = 'RECUE' where id = '${pieceId}';`;
+  execFileSync("psql", [process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak", "-v", "ON_ERROR_STOP=1", "-c", sql], { encoding: "utf8" });
+}

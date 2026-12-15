@@ -83,5 +83,8 @@ describe("photo du terrain rangée dans le dossier", () => {
     expect((await req(none.t, "GET", `/folders?missionId=${none.missionId}`, none.a.token)).json()).toEqual([]);
     expect((await fileTo(none, none.reportId, s.folder!.pieces[0]!.id)).statusCode).toBe(404);
     expect((await fileTo(s, s.reportId, s.folder!.pieces[0]!.id, s.f.token)).statusCode).toBe(403);
+    // Autre entreprise : ni sa mission, ni sa photo, ni sa pièce.
+    expect((await fileTo(s, s.reportId, s.folder!.pieces[0]!.id, other.a.token)).statusCode).toBe(404);
+    expect((await req(other.t, "GET", `/folders?missionId=${s.missionId}`, other.a.token)).json()).toEqual([]);
   });
 });

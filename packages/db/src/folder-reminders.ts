@@ -1,6 +1,6 @@
 import { localDate, reminderDue, type Territory } from "@timbak/shared";
 import { and, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import { getDepotEmailDraft, prepareDepotEmail } from "./folder-email.js";
+import { getDepotEmailDraft, prepareDepotEmail, withdrawStaleRelances } from "./folder-email.js";
 import type { Tx } from "./org-context.js";
 import { clients } from "./schema/index.js";
 import { folderLinks, folderPieces, folders } from "./schema/folders.js";
@@ -38,6 +38,11 @@ async function stepsDone(tx: Tx, folderIds: readonly string[]): Promise<Map<stri
 
 /** Prépare les relances dues aujourd'hui (`today` = date locale du territoire). */
 export async function prepareFolderReminders(tx: Tx, today: string, territory: Territory = "FR_METRO", now: Date = new Date()): Promise<{ prepared: number }> {
+  // Relances en attente devenues fausses (pièces, lien, dossier) : retirées avant de calculer ce qui est dû.
+  const waiting = await tx.execute<{ folder_id: string }>(sql`
+    select distinct payload->>'folderId' as folder_id from pending_actions
+    where organization_id = ${ORG} and kind = 'DEPOT_EMAIL' and status = 'PENDING_APPROVAL' and payload->>'variant' = 'RELANCE'`);
+  for (const w of waiting) await withdrawStaleRelances(tx, w.folder_id, now);
   const rows = await tx
     .selectDistinct({ id: folders.id, firstShared: folders.firstLinkSharedAt, linkId: folderLinks.id, email: clients.email })
     .from(folders)

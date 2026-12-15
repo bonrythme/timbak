@@ -117,7 +117,15 @@ export async function appendSignedVersion(
   await tx.update(externalDocuments).set({ state: "SIGNE", updatedAt: i.now }).where(eq(externalDocuments.id, i.documentId));
   await tx.insert(auditLogs).values({ organizationId: ORG, userId: i.by, action: "EXTERNAL_DOCUMENT_SIGNED", entityType: "EXTERNAL_DOCUMENT", entityId: i.documentId, sha256: hash, baseSha256: base.sha256, at: i.now });
   // Pièce d'un dossier administratif : la version signée y revient, dans la même transaction (tâche 12).
-  const folder = doc.folderFileId ? await addSignedPieceFile(tx, { folderFileId: doc.folderFileId, bytes: signed.pdf, now: i.now, store: new PostgresFolderStore() }) : null;
+  // Ce que ce document a mis en dernier dans la pièce : l'original, puis sa dernière version signée (qu'elle remplace).
+  let folder: SignedPieceOutcome | null = null;
+  if (doc.folderFileId) {
+    const [prev] = await tx
+      .select({ sha256: externalDocumentVersions.sha256 })
+      .from(externalDocumentVersions)
+      .where(and(eq(externalDocumentVersions.documentId, i.documentId), eq(externalDocumentVersions.seq, latestSeq)));
+    folder = await addSignedPieceFile(tx, { folderFileId: doc.folderFileId, placedSha256: prev!.sha256, bytes: signed.pdf, now: i.now, store: new PostgresFolderStore() });
+  }
   return { seq, sha256: hash, baseSha256: base.sha256, folder };
 }
 

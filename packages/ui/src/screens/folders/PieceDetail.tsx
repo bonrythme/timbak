@@ -66,7 +66,7 @@ function Apercu(props: { api: ApiClient; folderId: string; file: FolderFileDto; 
  * Une pièce du dossier (T3.3 étape 2) : aperçu, avis de l'assistant (simple avis), [Accepter] principal,
  * [Faire refaire] + explication, versions. « Effacer ce fichier » : dirigeant seul, après confirmation.
  */
-export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId: string; onChanged: (notice: string) => void; onSign: (documentId: string) => void; onBack: () => void }) {
+export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId: string; onChanged: (notice: string) => void; onSign: (documentId: string) => void; onBack: () => void; canDownload?: boolean }) {
   const [f, setF] = useState<FolderDto>(props.folder);
   const piece = f.pieces.find((p) => p.id === props.pieceId);
   const files = piece?.files ?? [];
@@ -220,10 +220,12 @@ export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId:
           )}
           {!file.erased && (
             <div className="flex flex-wrap gap-2">
-              <Button variant="link" className="w-auto px-2" onClick={() => void download(file)}>
-                {FOLDER_TEXT.download}
-              </Button>
-              {file.mime === "application/pdf" && piece.status !== "RETIREE" && (
+              {props.canDownload !== false && (
+                <Button variant="link" className="w-auto px-2" onClick={() => void download(file)}>
+                  {FOLDER_TEXT.download}
+                </Button>
+              )}
+              {file.mime === "application/pdf" && piece.status !== "RETIREE" && !file.setAside && !f.archived && (
                 <Button variant="link" className="w-auto px-2" disabled={busy} onClick={() => void sign(file)}>
                   {FOLDER_TEXT.signPiece}
                 </Button>

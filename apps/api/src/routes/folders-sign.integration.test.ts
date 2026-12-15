@@ -138,4 +138,45 @@ describe("signer une pièce du dossier", () => {
     const signed = await req(t, "POST", `/documents/${doc.id}/sign`, s2.token, { baseSeq: 0, expectedSha256: v.sha256, expectedLatestSeq: 0, placements: [block] });
     expect(signed.json()).toMatchObject({ seq: 1, folder: "DOSSIER_RANGE" });
   });
+
+  it("relecture Fable : re-signer le même document remplace sa version précédente ; après « Faire refaire », rien ne revient dans la pièce", async () => {
+    const t = testServer(app.db);
+    const s = await setup(t);
+    const fileId = await put(s.orgId, s.pieceId, await pdf());
+    const first = await signPiece(t, s.token, s.folder.id, fileId);
+    expect(first.signed!.json()).toMatchObject({ seq: 1, folder: "AJOUTE" });
+    // Même document signé à nouveau depuis « Documents signés » : la version précédente est remplacée, pas empilée.
+    const sign2 = await req(t, "POST", `/documents/${first.doc.id}/sign`, s.token, { baseSeq: 1, expectedSha256: first.signed!.json().sha256, expectedLatestSeq: 1, placements: [block] });
+    expect(sign2.json()).toMatchObject({ seq: 2, folder: "AJOUTE" });
+    expect((await files(s.pieceId)).map((r) => [r.source, r.superseded])).toEqual([
+      ["DIRIGEANT", true],
+      ["SIGNATURE", true],
+      ["SIGNATURE", false],
+    ]);
+    // Le dirigeant fait refaire la pièce, puis re-signe le même document : la demande au client reste.
+    expect((await req(t, "POST", `/folders/${s.folder.id}/pieces/${s.pieceId}/decision`, s.token, { decision: "REFAIRE", reason: "Signature du client manquante" })).statusCode).toBe(200);
+    const sign3 = await req(t, "POST", `/documents/${first.doc.id}/sign`, s.token, { baseSeq: 2, expectedSha256: sign2.json().sha256, expectedLatestSeq: 2, placements: [block] });
+    expect(sign3.json()).toMatchObject({ seq: 3, folder: "FICHIER_REMPLACE" });
+    const [p] = await owner.db.execute<{ status: string; reason: string }>(sql`select status, redo_reason as reason from folder_pieces where id = ${s.pieceId}`);
+    expect(p).toEqual({ status: "A_REFAIRE", reason: "Signature du client manquante" });
+    expect((await files(s.pieceId)).filter((r) => !r.superseded)).toHaveLength(0);
+  });
+
+  it("relecture Fable : deux clics sur « Signer ce document » = un seul document ; fichier mis de côté → 409 ; salarié 403 ; autre entreprise 404", async () => {
+    const t = testServer(app.db);
+    const s = await setup(t);
+    const fileId = await put(s.orgId, s.pieceId, await pdf());
+    const a = await req(t, "POST", `/folders/${s.folder.id}/files/${fileId}/sign`, s.token);
+    const b = await req(t, "POST", `/folders/${s.folder.id}/files/${fileId}/sign`, s.token);
+    expect([a.statusCode, b.statusCode, b.json().documentId]).toEqual([201, 201, a.json().documentId]);
+    await put(s.orgId, s.pieceId, await pdf((d) => void d.setTitle("v2")));
+    await owner.db.execute(sql`update folder_files set superseded_at = now() where id = ${fileId}`);
+    const old = await req(t, "POST", `/folders/${s.folder.id}/files/${fileId}/sign`, s.token);
+    expect([old.statusCode, old.json()]).toEqual([409, { error: "FICHIER_REMPLACE" }]);
+    const code = (await req(t, "POST", "/team/field-users", s.token, { displayName: "Léa" })).json().code as string;
+    const field = (await t.server.inject({ method: "POST", url: "/auth/pair", payload: { code } })).json().token as string;
+    expect((await req(t, "POST", `/folders/${s.folder.id}/files/${fileId}/sign`, field)).statusCode).toBe(403);
+    const other = await setup(t);
+    expect((await req(t, "POST", `/folders/${s.folder.id}/files/${fileId}/sign`, other.token)).statusCode).toBe(404);
+  });
 });

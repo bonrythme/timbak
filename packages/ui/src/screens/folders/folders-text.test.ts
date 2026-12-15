@@ -75,6 +75,7 @@ describe("textes des dossiers administratifs", () => {
     ];
     expect(photoTargets(folders).map((t) => t.pieceId)).toEqual(["1", "3", "6"]);
     expect(photoTargets(folders)[0]).toEqual({ folderId: "f1", folderTitle: "Pose", pieceId: "1", label: "P1" });
+    expect(signedPieceText("FICHIER_REMPLACE")).toBe("La pièce a changé depuis (refaite ou remplacée) : le document signé est dans « Documents signés ».");
     expect(filedPhotoText("Photo après travaux")).toBe("Photo rangée dans « Photo après travaux ».");
     expect(folderErrorText("PAS_UNE_PHOTO")).toBe("Seule une photo peut être rangée dans le dossier.");
     expect(folderErrorText("EFFACEE")).toBe("Cette photo a été effacée.");

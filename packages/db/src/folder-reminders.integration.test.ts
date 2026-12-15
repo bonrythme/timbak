@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prepareFolderReminders } from "./folder-reminders.js";
-import { addPiece, openFolder } from "./folders.js";
+import { addPiece, archiveFolder, openFolder, removePiece, revokeFolderLink } from "./folders.js";
 import { withOrgContext, type ContextRole } from "./org-context.js";
 import { rejectPendingAction } from "./pending-actions.js";
 import { appDb, ownerDb, seedOrg, type SeededOrg } from "./test-helpers.js";
@@ -125,5 +125,37 @@ describe("relances des dossiers incomplets (T3.3 tâche 10)", () => {
     await withOrgContext(owner.db, { orgId: A.orgId, role: "SYSTEM" }, (tx) => prepareFolderReminders(tx, "2026-05-07", "FR_METRO", new Date()));
     expect(await reminders(fa.folderId)).toHaveLength(1);
     expect(await reminders(fb.folderId)).toHaveLength(0);
+  });
+
+  it("relecture Fable : relance en attente devenue fausse (pièces changées, lien coupé, dossier rangé) → retirée ; le passage suivant la refait juste", async () => {
+    const f = await folder(A, { sharedOn: "2026-06-01" });
+    const p2 = await as(A, "ADMIN", (tx) => addPiece(tx, f.folderId, { label: "RIB", instructions: "", accept: "LES_DEUX", checks: ["LISIBLE"] }));
+    if ("error" in p2) throw new Error(p2.error);
+    await run("2026-06-04");
+    expect((await reminders(f.folderId)).map((x) => x.status)).toEqual(["PENDING_APPROVAL"]);
+    expect((await as(A, "ADMIN", (tx) => removePiece(tx, p2.id)))).toEqual({ ok: true });
+    expect((await reminders(f.folderId)).map((x) => x.status)).toEqual(["REJECTED"]);
+    await run("2026-06-04");
+    const [, again] = await reminders(f.folderId);
+    expect(again).toMatchObject({ status: "PENDING_APPROVAL", step: 1 });
+    const [pl] = await owner.db.execute<{ ids: string[] }>(sql`select payload->'pieceIds' as ids from pending_actions where id = ${again!.id}`);
+    expect(pl!.ids).toEqual([f.pieceId]);
+    await as(A, "ADMIN", (tx) => revokeFolderLink(tx, f.folderId, new Date()));
+    expect((await reminders(f.folderId)).filter((x) => x.status === "PENDING_APPROVAL")).toHaveLength(0);
+
+    const g = await folder(A, { sharedOn: "2026-06-01" });
+    await run("2026-06-04");
+    await as(A, "ADMIN", (tx) => archiveFolder(tx, g.folderId, new Date()));
+    expect((await reminders(g.folderId)).map((x) => x.status)).toEqual(["REJECTED"]);
+  });
+
+  it("La Réunion : J+3 compté en dates locales (partagé à 22:00 UTC = le lendemain à La Réunion)", async () => {
+    const f = await folder(A, { sharedOn: "2026-07-01" });
+    await owner.db.execute(sql`update folders set first_link_shared_at = '2026-07-01T22:00:00Z' where id = ${f.folderId}`);
+    const runRe = (today: string) => as(A, "SYSTEM", (tx) => prepareFolderReminders(tx, today, "REUNION", new Date()));
+    await runRe("2026-07-04");
+    expect(await reminders(f.folderId)).toHaveLength(0);
+    await runRe("2026-07-05");
+    expect((await reminders(f.folderId)).map((x) => x.step)).toEqual([1]);
   });
 });

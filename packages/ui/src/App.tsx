@@ -1174,6 +1174,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
         <DossierFiche
           key={view.id}
           api={api}
+          canDownload={canDownload}
           id={view.id}
           refreshKey={refreshKey}
           notice={view.notice ?? null}
@@ -1189,6 +1190,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
         <PieceDetail
           key={view.pieceId}
           api={api}
+          canDownload={canDownload}
           folder={view.folder}
           pieceId={view.pieceId}
           onChanged={(notice) => setView({ name: "dossier", id: view.folder.id, notice })}
