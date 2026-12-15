@@ -164,6 +164,8 @@ const ERRORS: Record<string, string> = {
   LISTE_INTROUVABLE: "Cette liste de pièces n'existe plus.",
   CLIENT_INTROUVABLE: "Ce client n'existe plus.",
   PAS_DIRIGEANT: "Seul le dirigeant peut faire ceci.",
+  PAS_UNE_PHOTO: "Seule une photo peut être rangée dans le dossier.",
+  EFFACEE: "Cette photo a été effacée.",
 };
 /** Message d'un refus du serveur pour les dossiers, `null` si le code n'est pas propre aux dossiers. */
 export const folderErrorText = (code: string): string | null => ERRORS[code] ?? null;
@@ -177,3 +179,18 @@ const SIGNED: Record<string, string> = {
 };
 /** Message après la signature d'une pièce : où se trouve la version signée. */
 export const signedPieceText = (outcome: string | undefined): string => (outcome ? (SIGNED[outcome] ?? "Document signé.") : "Document signé.");
+
+/** Pièces où ranger une photo du terrain : dossier pas rangé, pièce encore ouverte qui accepte une photo. */
+export function photoTargets(
+  folders: { id: string; title: string; archived: boolean; pieces: { id: string; label: string; accept: PieceAccept; status: PieceStatus }[] }[],
+): { folderId: string; folderTitle: string; pieceId: string; label: string }[] {
+  return folders
+    .filter((f) => !f.archived)
+    .flatMap((f) =>
+      f.pieces
+        .filter((p) => p.accept !== "PDF" && p.status !== "ACCEPTEE" && p.status !== "RETIREE")
+        .map((p) => ({ folderId: f.id, folderTitle: f.title, pieceId: p.id, label: p.label })),
+    );
+}
+/** Confirmation après le rangement d'une photo du terrain. */
+export const filedPhotoText = (label: string) => `Photo rangée dans « ${label} ».`;

@@ -16,6 +16,8 @@ import {
   type PieceStatus,
 } from "@timbak/shared";
 import type { FolderStore } from "./folder-store.js";
+import type { MediaStore } from "./media-store.js";
+import { reportMeta } from "./missions.js";
 import { withOrgContext, type Db, type Tx } from "./org-context.js";
 import { catalogItems } from "./schema/catalog.js";
 import { folderFiles, folderLinks, folderPieces, folders, pieceListCatalog, pieceListItems, pieceLists } from "./schema/folders.js";
@@ -601,12 +603,12 @@ export interface FolderListItem {
   piecesAccepted: number;
 }
 
-export async function listFolders(tx: Tx, o: { archived: boolean; clientId?: string }): Promise<FolderListItem[]> {
+export async function listFolders(tx: Tx, o: { archived: boolean; clientId?: string; missionId?: string }): Promise<FolderListItem[]> {
   const rows = await tx
     .select({ id: folders.id, title: folders.title, clientName: clients.name, openedAt: folders.openedAt, archivedAt: folders.archivedAt })
     .from(folders)
     .innerJoin(clients, eq(clients.id, folders.clientId))
-    .where(and(o.archived ? isNotNull(folders.archivedAt) : isNull(folders.archivedAt), o.clientId && isUuid(o.clientId) ? eq(folders.clientId, o.clientId) : undefined))
+    .where(and(o.archived ? isNotNull(folders.archivedAt) : isNull(folders.archivedAt), o.clientId && isUuid(o.clientId) ? eq(folders.clientId, o.clientId) : undefined, o.missionId && isUuid(o.missionId) ? eq(folders.missionId, o.missionId) : undefined))
     .orderBy(desc(folders.openedAt))
     .limit(200);
   if (rows.length === 0) return [];
@@ -735,6 +737,30 @@ export async function resolveDepotLink(db: Db, tokenSha256: string): Promise<Dep
   const r = rows[0];
   if (!r) return null;
   return { orgId: r.organization_id, folderId: r.folder_id, linkId: r.link_id, companyName: r.company_name, folderTitle: r.folder_title, pieces: r.pieces.map((p) => ({ ...p, files: Number(p.files) })) };
+}
+
+export type FileFieldPhotoError = AddPieceFileError | "INTROUVABLE" | "PAS_UNE_PHOTO" | "EFFACEE";
+
+/**
+ * Range une photo du terrain dans une pièce du dossier de SA mission (T3.3 PR 2b, tâche 13, ADR-042) : octets copiés
+ * à l'identique (MediaStore → FolderStore), source TERRAIN, puis mêmes règles que tout ajout (`addPieceFile`).
+ * Une pièce d'un dossier qui n'est pas relié à cette mission est introuvable.
+ */
+export async function fileFieldPhoto(
+  tx: Tx,
+  i: { missionId: string; reportId: string; pieceId: string; now: Date; media: MediaStore; store: FolderStore; limits?: FolderLimitsOverride },
+): Promise<{ fileId: string; seq: number; aiStatus: AiStatus } | { error: FileFieldPhotoError }> {
+  const meta = await reportMeta(tx, i.missionId, i.reportId);
+  if (!meta) return { error: "INTROUVABLE" };
+  if (meta.kind !== "PHOTO" || meta.mime !== "image/jpeg") return { error: "PAS_UNE_PHOTO" };
+  const p = await pieceOf(tx, i.pieceId);
+  if (!p) return { error: "INTROUVABLE" };
+  const [f] = await tx.select({ missionId: folders.missionId }).from(folders).where(eq(folders.id, p.folderId));
+  if (!f || f.missionId !== i.missionId) return { error: "INTROUVABLE" };
+  if (meta.purgedAt) return { error: "EFFACEE" };
+  const bytes = await i.media.get(tx, meta.id);
+  if (!bytes) return { error: "EFFACEE" };
+  return addPieceFile(tx, { pieceId: p.id, linkId: null, source: "TERRAIN", mime: "image/jpeg", bytes, now: i.now, store: i.store, ...(i.limits ? { limits: i.limits } : {}) });
 }
 
 /** Dépôt du client : écrit sous `SYSTEM` dans l'entreprise du lien, tout revérifié par `addPieceFile` sous verrou. */

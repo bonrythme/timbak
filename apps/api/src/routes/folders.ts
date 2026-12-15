@@ -63,7 +63,7 @@ import type { FolderEnqueue } from "../folders/jobs.js";
 const ADMIN_ONLY: { access: "auth"; roles: Role[] } = { access: "auth", roles: ["ADMIN"] };
 const ctxOf = (a: AuthContext): OrgContext => ({ orgId: a.orgId, userId: a.userId, role: a.role });
 const store = new PostgresFolderStore();
-const listQuerySchema = z.object({ archived: z.enum(["0", "1"]).optional(), clientId: z.uuid().optional() }).strict();
+const listQuerySchema = z.object({ archived: z.enum(["0", "1"]).optional(), clientId: z.uuid().optional(), missionId: z.uuid().optional() }).strict();
 
 export interface FolderDeps {
   db: Db;
@@ -214,7 +214,7 @@ export function folderRoutes(app: FastifyInstance, deps: FolderDeps): void {
   app.get("/folders", { config: ADMIN_ONLY }, async (req, reply) => {
     const q = listQuerySchema.safeParse(req.query);
     if (!q.success) return refuse(reply, 400, "DONNEES_INVALIDES");
-    const rows = await run(authOf(req), (tx) => listFolders(tx, { archived: q.data.archived === "1", ...(q.data.clientId ? { clientId: q.data.clientId } : {}) }));
+    const rows = await run(authOf(req), (tx) => listFolders(tx, { archived: q.data.archived === "1", ...(q.data.clientId ? { clientId: q.data.clientId } : {}), ...(q.data.missionId ? { missionId: q.data.missionId } : {}) }));
     return rows.map((r) =>
       folderListItemDtoSchema.parse({ id: r.id, title: r.title, clientName: r.clientName, state: r.state, openedAt: r.openedAt.toISOString(), archived: r.archivedAt !== null, piecesAsked: r.piecesAsked, piecesAccepted: r.piecesAccepted }),
     );

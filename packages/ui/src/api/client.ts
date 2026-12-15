@@ -334,7 +334,9 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     createPieceList: (w: PieceListWrite) => call<{ id: string }>("POST", "/piece-lists", w),
     updatePieceList: (id: string, w: PieceListWrite) => call<{ ok: true }>("PUT", `/piece-lists/${id}`, w),
     archivePieceList: (id: string) => call<{ ok: true }>("POST", `/piece-lists/${id}/archive`, {}),
-    folders: (archived = false, clientId?: string) => call<FolderListItemDto[]>("GET", `/folders?archived=${archived ? "1" : "0"}${clientId ? `&clientId=${clientId}` : ""}`),
+    folders: (archived = false, clientId?: string, missionId?: string) =>
+      call<FolderListItemDto[]>("GET", `/folders?archived=${archived ? "1" : "0"}${clientId ? `&clientId=${clientId}` : ""}${missionId ? `&missionId=${missionId}` : ""}`),
+    fileReportToFolder: (missionId: string, reportId: string, pieceId: string) => call<{ fileId: string }>("POST", `/missions/${missionId}/reports/${reportId}/file-to-folder`, { pieceId }),
     folder: (id: string) => call<FolderDto>("GET", `/folders/${id}`),
     openFolder: (req: FolderOpenRequest) => call<FolderDto>("POST", "/folders", req),
     addFolderPiece: (id: string, item: PieceItem) => call<{ id: string }>("POST", `/folders/${id}/pieces`, item),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FOLDER_TEXT, aiLabel, signedPieceText, fileSourceLabel, folderErrorText, folderStateLabel, pieceStatusLabel } from "./folders-text.js";
+import { FOLDER_TEXT, photoTargets, filedPhotoText, aiLabel, signedPieceText, fileSourceLabel, folderErrorText, folderStateLabel, pieceStatusLabel } from "./folders-text.js";
 
 const FORBIDDEN = /\b(OCR|Factur-X|XFA|DSP2|BIC|RLS|EBE|BFR|SIG|LLM|IA|transcription|conforme|token|jeton|hash|empreinte|HMAC)\b/i;
 
@@ -65,5 +65,18 @@ describe("textes des dossiers administratifs", () => {
     ];
     for (const t of all) expect(t).not.toMatch(FORBIDDEN);
     expect(Object.values(FOLDER_TEXT).join(" ")).not.toMatch(/Dossiers? primes?/i);
+  });
+
+  it("photo du terrain : seules les pièces ouvertes qui prennent une photo, dans un dossier pas rangé", () => {
+    const piece = (id: string, accept: "PHOTO" | "PDF" | "LES_DEUX", status: "A_DEPOSER" | "RECUE" | "A_REFAIRE" | "ACCEPTEE" | "RETIREE") => ({ id, label: `P${id}`, accept, status });
+    const folders = [
+      { id: "f1", title: "Pose", archived: false, pieces: [piece("1", "PHOTO", "A_DEPOSER"), piece("2", "PDF", "A_DEPOSER"), piece("3", "LES_DEUX", "RECUE"), piece("4", "PHOTO", "ACCEPTEE"), piece("5", "PHOTO", "RETIREE"), piece("6", "LES_DEUX", "A_REFAIRE")] },
+      { id: "f2", title: "Ancien", archived: true, pieces: [piece("7", "PHOTO", "A_DEPOSER")] },
+    ];
+    expect(photoTargets(folders).map((t) => t.pieceId)).toEqual(["1", "3", "6"]);
+    expect(photoTargets(folders)[0]).toEqual({ folderId: "f1", folderTitle: "Pose", pieceId: "1", label: "P1" });
+    expect(filedPhotoText("Photo après travaux")).toBe("Photo rangée dans « Photo après travaux ».");
+    expect(folderErrorText("PAS_UNE_PHOTO")).toBe("Seule une photo peut être rangée dans le dossier.");
+    expect(folderErrorText("EFFACEE")).toBe("Cette photo a été effacée.");
   });
 });

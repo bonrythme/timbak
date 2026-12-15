@@ -2,6 +2,9 @@ import {
   applyStatusSuggestion,
   changeStatus,
   decideSuggestion,
+  fileFieldPhoto,
+  PostgresFolderStore,
+  type FileFieldPhotoError,
   retryTranscript,
   type DecideError,
   createMission,
@@ -27,6 +30,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
 import type { FieldEnqueue } from "../field-ai/jobs.js";
+import type { FolderEnqueue } from "../folders/jobs.js";
 
 /*
  * Missions, côté dirigeant (T3.1, ADR-038) : liste, fiche, création (aussi depuis un devis accepté), statut,
@@ -48,6 +52,20 @@ const applyBody = z.object({ action: z.enum(["MARQUER_TERMINEE", "MARQUER_COMMEN
 const listQuery = z.object({ state: z.enum(["OPEN", "CLOSED"]) }).strict();
 
 const STATUS: Record<MissionError, number> = { INTROUVABLE: 404, FERMEE: 409, TRANSITION_INTERDITE: 409, SALARIE_INVALIDE: 400, LIEN_INVALIDE: 400 };
+const fileBody = z.object({ pieceId: z.uuid() }).strict();
+const FILE_STATUS: Record<FileFieldPhotoError, number> = {
+  INTROUVABLE: 404,
+  PIECE_INTROUVABLE: 404,
+  LIEN_INVALIDE: 404,
+  PAS_UNE_PHOTO: 400,
+  FORMAT_REFUSE: 400,
+  EFFACEE: 410,
+  PIECE_FERMEE: 409,
+  TROP_DE_FICHIERS: 409,
+  DOSSIER_PLEIN: 409,
+  PLACE_PLEINE: 409,
+  TROP_DE_DEPOTS: 429,
+};
 const bad = (reply: FastifyReply) => reply.code(400).send({ error: "DONNEES_INVALIDES" });
 
 /** Erreur métier remontée hors de la transaction : tout ce qui a été écrit avant est annulé. */
@@ -63,10 +81,13 @@ export interface MissionsDeps {
   store?: MediaStore;
   /** File « terrain » (T3.2 étape 2) : relancer un vocal dont la mise par écrit a échoué. */
   fieldEnqueue?: FieldEnqueue | null;
+  /** File « dossiers » (T3.3) : avis automatique sur la photo rangée dans une pièce. */
+  folderEnqueue?: FolderEnqueue | null;
 }
 
 export function missionRoutes(app: FastifyInstance, deps: MissionsDeps): void {
   const store = deps.store ?? new PostgresMediaStore();
+  const folderStore = new PostgresFolderStore();
   const run = <T>(auth: AuthContext, fn: (tx: Tx) => Promise<T>) => withOrgContext<T>(deps.db, ctxOf(auth), fn);
   /** Exécute une écriture ; une erreur métier annule la transaction et devient une réponse (null : réponse envoyée). */
   const write = async <T extends object>(reply: FastifyReply, auth: AuthContext, fn: (tx: Tx) => Promise<T | { error: MissionError }>): Promise<T | null> => {
@@ -165,6 +186,18 @@ export function missionRoutes(app: FastifyInstance, deps: MissionsDeps): void {
     if (!r) return reply.code(404).send({ error: "INTROUVABLE" });
     if (r.purgedAt || !("bytes" in r) || !r.bytes) return reply.code(410).send({ error: "EFFACEE" });
     return reply.header("content-type", r.mime).header("cache-control", "private, no-store").header("x-content-type-options", "nosniff").send(r.bytes);
+  });
+
+  /* ---------- Photo du terrain rangée dans le dossier administratif de la mission (T3.3 PR 2b, ADR-042) ---------- */
+  app.post("/missions/:id/reports/:reportId/file-to-folder", { config: MISSIONS_ADMIN_ONLY }, async (request, reply) => {
+    const p = reportParams.safeParse(request.params);
+    const body = fileBody.safeParse(request.body);
+    if (!p.success || !body.success) return bad(reply);
+    const auth = authOf(request);
+    const r = await run(auth, (tx) => fileFieldPhoto(tx, { missionId: p.data.id, reportId: p.data.reportId, pieceId: body.data.pieceId, now: deps.now(), media: store, store: folderStore }));
+    if ("error" in r) return reply.code(FILE_STATUS[r.error]).send({ error: r.error === "PIECE_INTROUVABLE" || r.error === "LIEN_INVALIDE" ? "INTROUVABLE" : r.error });
+    if (r.aiStatus === "A_FAIRE") await deps.folderEnqueue?.({ orgId: auth.orgId, fileId: r.fileId }).catch(() => request.log.warn({ code: "AVIS_NON_PROGRAMME" }, "avis non programmé"));
+    return reply.code(201).send({ fileId: r.fileId });
   });
 
   /* ---------- Cartes à valider (T3.2 étape 2, ADR-040) : dirigeant seul ; rien ne s'exécute sans son clic ---------- */
