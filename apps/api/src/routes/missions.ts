@@ -1,5 +1,9 @@
 import {
+  applyStatusSuggestion,
   changeStatus,
+  decideSuggestion,
+  retryTranscript,
+  type DecideError,
   createMission,
   getMission,
   listMissions,
@@ -17,10 +21,12 @@ import {
   type Role,
   type Tx,
 } from "@timbak/db";
-import { adminMissionSchema, adminReportSchema, assigneesSchema, draftFromQuote, missionInputSchema, statusChangeSchema } from "@timbak/shared";
+import { adminMissionSchema, adminReportSchema, suggestionSchema, assigneesSchema, draftFromQuote, missionInputSchema, statusChangeSchema } from "@timbak/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
+import type { FieldEnqueue } from "../field-ai/jobs.js";
 
 /*
  * Missions, côté dirigeant (T3.1, ADR-038) : liste, fiche, création (aussi depuis un devis accepté), statut,
@@ -30,6 +36,15 @@ export const MISSIONS_ADMIN_ONLY: { access: "auth"; roles: Role[] } = { access: 
 const ctxOf = (a: AuthContext): OrgContext => ({ orgId: a.orgId, userId: a.userId, role: a.role });
 const idParams = z.object({ id: z.uuid() }).strict();
 const reportParams = z.object({ id: z.uuid(), reportId: z.uuid() }).strict();
+const suggestionParams = z.object({ id: z.uuid(), sid: z.uuid() }).strict();
+const DECIDE_STATUS: Record<DecideError, number> = { INTROUVABLE: 404, DEJA_DECIDEE: 409, STATUT_IMPOSSIBLE: 409 };
+
+class DecideAbort extends Error {
+  constructor(readonly code: DecideError) {
+    super(code);
+  }
+}
+const applyBody = z.object({ action: z.enum(["MARQUER_TERMINEE", "MARQUER_COMMENCEE", "NOTER"]) }).strict();
 const listQuery = z.object({ state: z.enum(["OPEN", "CLOSED"]) }).strict();
 
 const STATUS: Record<MissionError, number> = { INTROUVABLE: 404, FERMEE: 409, TRANSITION_INTERDITE: 409, SALARIE_INVALIDE: 400, LIEN_INVALIDE: 400 };
@@ -46,6 +61,8 @@ export interface MissionsDeps {
   db: Db;
   now: () => Date;
   store?: MediaStore;
+  /** File « terrain » (T3.2 étape 2) : relancer un vocal dont la mise par écrit a échoué. */
+  fieldEnqueue?: FieldEnqueue | null;
 }
 
 export function missionRoutes(app: FastifyInstance, deps: MissionsDeps): void {
@@ -149,4 +166,70 @@ export function missionRoutes(app: FastifyInstance, deps: MissionsDeps): void {
     if (r.purgedAt || !("bytes" in r) || !r.bytes) return reply.code(410).send({ error: "EFFACEE" });
     return reply.header("content-type", r.mime).header("cache-control", "private, no-store").header("x-content-type-options", "nosniff").send(r.bytes);
   });
+
+  /* ---------- Cartes à valider (T3.2 étape 2, ADR-040) : dirigeant seul ; rien ne s'exécute sans son clic ---------- */
+
+  const decide = async <T>(reply: FastifyReply, auth: AuthContext, fn: (tx: Tx) => Promise<T | { error: DecideError }>): Promise<T | null> => {
+    try {
+      return await run(auth, async (tx) => {
+        const r = await fn(tx);
+        if (r && typeof r === "object" && "error" in r) throw new DecideAbort(r.error);
+        return r as T;
+      });
+    } catch (e) {
+      if (e instanceof DecideAbort) {
+        await reply.code(DECIDE_STATUS[e.code]).send({ error: e.code });
+        return null;
+      }
+      throw e;
+    }
+  };
+
+  /** Bouton principal de la carte. Statut : changement de la mission et décision dans la même transaction. */
+  app.post("/missions/:id/suggestions/:sid/apply", { config: MISSIONS_ADMIN_ONLY }, async (request, reply) => {
+    const p = suggestionParams.safeParse(request.params);
+    if (!p.success) return bad(reply);
+    // L'écran envoie ce qu'il a affiché (revue I1) : « Marquer … » change le statut, « Noter » jamais.
+    const body = applyBody.safeParse(request.body);
+    if (!body.success) return bad(reply);
+    const action = body.data.action;
+    const auth = authOf(request);
+    const r = await decide(reply, auth, async (tx) => {
+      if (action !== "NOTER") return applyStatusSuggestion(tx, p.data.id, p.data.sid, action === "MARQUER_TERMINEE" ? "TERMINEE" : "COMMENCEE", auth.userId, deps.now());
+      const s = await decideSuggestion(tx, p.data.id, p.data.sid, "FAITE", auth.userId, deps.now());
+      return "error" in s ? s : { mission: null, suggestion: s };
+    });
+    if (r === null) return reply;
+    return { mission: r.mission ? adminMissionSchema.parse(r.mission) : null, suggestion: suggestionSchema.parse(r.suggestion) };
+  });
+
+  app.post("/missions/:id/suggestions/:sid/dismiss", { config: MISSIONS_ADMIN_ONLY }, async (request, reply) => {
+    const p = suggestionParams.safeParse(request.params);
+    if (!p.success) return bad(reply);
+    const auth = authOf(request);
+    const r = await decide(reply, auth, (tx) => decideSuggestion(tx, p.data.id, p.data.sid, "ECARTEE", auth.userId, deps.now()));
+    if (r === null) return reply;
+    return suggestionSchema.parse(r);
+  });
+
+  /** « Réessayer » : une fois par vocal, verrouillé en base ; le vocal doit être celui de la mission de l'adresse. */
+  app.post("/missions/:id/reports/:reportId/transcript/retry", { config: MISSIONS_ADMIN_ONLY }, async (request, reply) => {
+    const p = reportParams.safeParse(request.params);
+    if (!p.success) return bad(reply);
+    const auth = authOf(request);
+    // Contrôle de visibilité sous le rôle du dirigeant, puis écriture par la tâche de fond (seule à écrire dans cette table).
+    const seen = await run(auth, (tx) => reportMeta(tx, p.data.id, p.data.reportId));
+    if (!seen) return reply.code(404).send({ error: "INTROUVABLE" });
+    const r = await withOrgContext(deps.db, { orgId: auth.orgId, role: "SYSTEM" }, (tx) => retryTranscript(tx, p.data.id, p.data.reportId, deps.now()));
+    if (r === "INTROUVABLE") return reply.code(404).send({ error: r });
+    if (r !== "RELANCE") return reply.code(409).send({ error: r });
+    try {
+      await deps.fieldEnqueue?.transcribe(auth.orgId, p.data.reportId);
+    } catch {
+      // File injoignable : le rattrapage (5 min) reprendra le vocal.
+      request.log.warn({ reportId: p.data.reportId }, "terrain : file injoignable à la relance");
+    }
+    return reply.code(202).send({ status: "RELANCE" });
+  });
+
 }

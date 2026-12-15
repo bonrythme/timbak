@@ -100,7 +100,7 @@ type View =
   | { name: "reprendre" }
   | { name: "devis" }
   | { name: "devis-brouillon"; quote: QuoteDetailDto | null; local?: LocalDraft | null; fromDictation?: FromDictation }
-  | { name: "devis-dictee" }
+  | { name: "devis-dictee"; initialText?: string; back?: View }
   | { name: "devis-apercu"; id: string }
   | { name: "devis-signe"; quote: QuoteDetailDto; result?: AcceptResultDto | null }
   | { name: "devis-envoi"; quote: QuoteDetailDto; initial: QuoteEmailForm | null }
@@ -789,6 +789,18 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           {...(!canDownload && offline
             ? { capture: (m: AdminMissionDTO) => <CaptureButtons offline={offline} missionId={m.id} closedNotice={missionTexts(pack).closedNotice} offsetMs={api.clockOffset} onSent={() => setRefreshKey((k) => k + 1)} /> }
             : {})}
+          onPrepareQuote={(text) => setView({ name: "devis-dictee", initialText: text, back: { name: "mission", id: view.id } })}
+          onOpenItem={(itemId) =>
+            void api.catalog().then(
+              (items) => {
+                const item = items.find((i) => i.id === itemId);
+                if (item) setView({ name: "fiche", item });
+                else flash("Cet article n'est plus dans votre catalogue.", "info");
+              },
+              (e: unknown) => flash(errorMessage(e), "info"),
+            )
+          }
+          onInvoice={async (quoteId) => setView({ name: "facture-brouillon", invoice: await api.invoiceFromQuote(quoteId) })}
           onBack={() => setView({ name: "missions" })}
         />
       );
@@ -997,7 +1009,10 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     case "devis-dictee":
       return (
         <DicterDevis
+          key={view.initialText ?? ""}
           api={api}
+          {...(view.initialText !== undefined ? { initialText: view.initialText } : {})}
+          {...(view.back ? { backLabel: "Retour" } : {})}
           onDrafted={(quoteId, fromDictation) =>
             void api.quote(quoteId).then(
               (quote) => setView({ name: "devis-brouillon", quote, local: null, fromDictation }),
@@ -1005,7 +1020,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
             )
           }
           onManual={() => void newQuote().catch((e: unknown) => flash(errorMessage(e), "info"))}
-          onBack={() => setView({ name: "devis" })}
+          onBack={() => setView(view.back ?? { name: "devis" })}
         />
       );
     case "reglages-devis":

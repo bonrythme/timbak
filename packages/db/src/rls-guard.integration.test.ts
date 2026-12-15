@@ -167,6 +167,25 @@ describe("garde-fou RLS", () => {
     expect(pol.map((x) => x.cmd)).toEqual(["SELECT"]);
   });
 
+  it("la liste des entreprises du passage « terrain » appartient à timbak_jobs, fixe son search_path ; timbak_jobs ne fait que lire (T3.2, ADR-040)", async () => {
+    const rows = await owner.db.execute<{ fn: string; owner: string; definer: boolean; config: string[] | null }>(sql`
+      select p.proname as fn, pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig as config
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'fieldjobs_private' order by p.proname`);
+    expect(rows.map((r) => r.fn)).toEqual(["orgs_with_vocal_work"]);
+    for (const r of rows) {
+      expect({ owner: r.owner, definer: r.definer, searchPath: r.config?.some((c) => c.startsWith("search_path=")) }).toEqual({ owner: "timbak_jobs", definer: true, searchPath: true });
+    }
+    const pub = await owner.db.execute<{ ok: boolean }>(sql`select has_function_privilege('public', 'fieldjobs_private.orgs_with_vocal_work(timestamptz)', 'EXECUTE') as ok`);
+    expect(pub[0]?.ok).toBe(false);
+    for (const t of ["field_reports", "field_report_transcripts"]) {
+      const grants = await owner.db.execute<{ p: string }>(sql`
+        select privilege_type as p from information_schema.role_table_grants where grantee = 'timbak_jobs' and table_name = ${t}`);
+      expect(grants.map((g) => g.p)).toEqual(["SELECT"]);
+      const pol = await owner.db.execute<{ cmd: string; name: string }>(sql`select cmd, policyname as name from pg_policies where tablename = ${t} and 'timbak_jobs' = any(roles)`);
+      expect(pol.map((x) => `${x.name}:${x.cmd}`)).toEqual(["jobs_definer:SELECT"]);
+    }
+  });
+
   it("le nom et le métier pour le salarié : fonction de timbak_field_profile, qui ne lit que 2 colonnes (T3.1, ADR-038)", async () => {
     const rows = await owner.db.execute<{ fn: string; owner: string; definer: boolean; config: string[] | null }>(sql`
       select p.proname as fn, pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig as config

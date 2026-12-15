@@ -1,11 +1,18 @@
-import { reopenTarget, type AdminMissionDTO, type AdminReportDTO, type MissionStatus, type TradePack } from "@timbak/shared";
-import { useEffect, useState, type ReactNode } from "react";
+import { reopenTarget, spokenBy, transcriptLine, type AdminMissionDTO, type AdminReportDTO, type CardPrimary, type MissionStatus, type SuggestionDTO, type TradePack } from "@timbak/shared";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { BandeauAnnuler, type Scheduled } from "../../components/BandeauAnnuler.js";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { offlineBanner, readThrough, useRefreshWhenOnline, type OfflineSession } from "../../offline/session.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { durationLabel, missionStatusLabel, missionTexts, scheduledLabel } from "./missions-label.js";
+import { prefilledQuoteText, suggestionTag, undoLabel } from "./report-text.js";
+import { SuggestionCard } from "./SuggestionCard.js";
+
+/** Relecture du fil tant qu'un vocal attend d'être mis par écrit (toutes les 5 s, 10 min au plus). */
+const POLL_MS = 5000;
+const POLL_MAX = 120;
 
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
@@ -33,7 +40,8 @@ function ReportMedia(props: { api: ApiClient; missionId: string; report: AdminRe
       if (made) URL.revokeObjectURL(made);
     };
   }, [props.api, props.missionId, props.report.id, props.report.purged]);
-  if (gone) return <p className="text-base text-text-muted">Fichier effacé</p>;
+  // Vocal effacé à 90 jours avec son texte gardé : la mention vient sous le texte (« Vocal effacé (90 jours), texte gardé »).
+  if (gone) return props.report.kind === "VOCAL" && props.report.transcript?.status === "FAITE" ? null : <p className="text-base text-text-muted">Fichier effacé</p>;
   if (!url) return <p className="text-base text-text-muted">Chargement…</p>;
   if (props.report.kind === "VOCAL") return <audio controls src={url} className="w-full" aria-label={`Vocal de ${props.report.authorName}`} />;
   return (
@@ -47,7 +55,22 @@ function ReportMedia(props: { api: ApiClient; missionId: string; report: AdminRe
  * Fiche d'une mission (T3.1) : infos, salariés, statut (À faire → Commencé → Terminé, ou Annulé ; Rouvrir) et
  * fil des remontées du plus récent au plus ancien, groupé par jour. Rien n'est modifiable ni supprimable dans le fil.
  */
-export function FicheMission(props: { api: ApiClient; offline?: OfflineSession | null; pack: TradePack | null; id: string; refreshKey: number; capture?: (m: AdminMissionDTO) => ReactNode; onEdit: (m: AdminMissionDTO) => void; onBack: () => void }) {
+export function FicheMission(props: {
+  api: ApiClient;
+  offline?: OfflineSession | null;
+  pack: TradePack | null;
+  id: string;
+  refreshKey: number;
+  capture?: (m: AdminMissionDTO) => ReactNode;
+  onEdit: (m: AdminMissionDTO) => void;
+  onBack: () => void;
+  /** T3.2 étape 2 : « Préparer un devis » ouvre la dictée avec ce texte. */
+  onPrepareQuote?: (text: string) => void;
+  /** « Voir l'article » d'une carte « Manque : … ». */
+  onOpenItem?: (itemId: string) => void;
+  /** « Préparer la facture » d'une mission terminée reliée à un devis accepté non facturé. */
+  onInvoice?: (quoteId: string) => Promise<void>;
+}) {
   const t = missionTexts(props.pack);
   const [m, setM] = useState<AdminMissionDTO | null>(null);
   const [reports, setReports] = useState<AdminReportDTO[]>([]);
@@ -56,6 +79,22 @@ export function FicheMission(props: { api: ApiClient; offline?: OfflineSession |
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cachedAt, setCachedAt] = useState<number | null>(null);
   const refresh = useRefreshWhenOnline(cachedAt !== null);
+  const [deciding, setDeciding] = useState<string | null>(null);
+  const [scheduled, setScheduled] = useState<(Scheduled & { sid: string; to: "COMMENCEE" | "TERMINEE" })[]>([]);
+  const latest = useRef(scheduled);
+  latest.current = scheduled;
+  // Quitter la fiche pendant les 5 s n'annule rien (comme les prises du Mode Terrain) : seul [Annuler] annule.
+  const leave = useRef({ api: props.api, id: props.id });
+  leave.current = { api: props.api, id: props.id };
+  useEffect(
+    () => () => {
+      for (const j of latest.current) void leave.current.api.applySuggestion(leave.current.id, j.sid, j.to === "TERMINEE" ? "MARQUER_TERMINEE" : "MARQUER_COMMENCEE").catch(() => undefined);
+      latest.current = [];
+    },
+    [],
+  );
+  const [invoiceable, setInvoiceable] = useState(false);
+  const [polls, setPolls] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -72,6 +111,96 @@ export function FicheMission(props: { api: ApiClient; offline?: OfflineSession |
       alive = false;
     };
   }, [props.api, props.offline, props.id, props.refreshKey, refresh]);
+
+  // Un vocal tout juste reçu est mis par écrit en tâche de fond : le fil est relu jusqu'à ce que ce soit fait.
+  const waiting = reports.some((r) => r.transcript?.status === "EN_ATTENTE");
+  useEffect(() => {
+    if (!waiting || polls >= POLL_MAX) return;
+    const t = setTimeout(() => {
+      void props.api
+        .missionReports(props.id)
+        .then((rr) => setReports(rr))
+        .catch(() => undefined)
+        .finally(() => setPolls((n) => n + 1));
+    }, POLL_MS);
+    return () => clearTimeout(t);
+  }, [waiting, polls, props.api, props.id]);
+
+  // Mission terminée reliée à un devis accepté pas encore facturé : lien « Préparer la facture ».
+  const quoteId = m?.quoteId ?? null;
+  const done = m?.status === "TERMINEE";
+  useEffect(() => {
+    setInvoiceable(false);
+    if (!done || !quoteId || !props.onInvoice) return;
+    let alive = true;
+    props.api
+      .quote(quoteId)
+      .then((q) => alive && setInvoiceable(q.status === "ACCEPTE" && q.invoice === null))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [done, quoteId, props.api, props.onInvoice]);
+
+  function setSuggestion(s: SuggestionDTO) {
+    setReports((rr) => rr.map((r) => (r.suggestion?.id === s.id ? { ...r, suggestion: s } : r)));
+  }
+
+  async function apply(sid: string, action: "MARQUER_TERMINEE" | "MARQUER_COMMENCEE" | "NOTER"): Promise<SuggestionDTO | null> {
+    setDeciding(sid);
+    setError(null);
+    try {
+      const r = await props.api.applySuggestion(props.id, sid, action);
+      if (r.mission) setM(r.mission);
+      setSuggestion(r.suggestion);
+      return r.suggestion;
+    } catch (e) {
+      setError(errorMessage(e, "missions"));
+      // Carte déjà traitée ailleurs, ou statut changé entre-temps : on relit le fil.
+      props.api.missionReports(props.id).then(setReports, () => undefined);
+      return null;
+    } finally {
+      setDeciding(null);
+    }
+  }
+
+  async function onPrimary(s: SuggestionDTO, primary: CardPrimary) {
+    if (primary === "MARQUER_TERMINEE" || primary === "MARQUER_COMMENCEE") {
+      // Bandeau [Annuler] de 5 s (CLAUDE.md § 7) : rien n'est enregistré avant la fin du délai.
+      const to = primary === "MARQUER_TERMINEE" ? "TERMINEE" : "COMMENCEE";
+      setScheduled((l) => [...l, { id: `carte-${s.id}`, sid: s.id, to, deadline: Date.now() + 5000, label: undoLabel(to, t.feminine) }]);
+      return;
+    }
+    const applied = await apply(s.id, "NOTER");
+    if (!applied) return;
+    if (primary === "VOIR_ARTICLE" && s.catalogItemId) props.onOpenItem?.(s.catalogItemId);
+    if (primary === "PREPARER_DEVIS") props.onPrepareQuote?.(prefilledQuoteText(s.summary, m?.clientName ?? null));
+  }
+
+  async function dismiss(sid: string) {
+    setDeciding(sid);
+    setError(null);
+    try {
+      setSuggestion(await props.api.dismissSuggestion(props.id, sid));
+    } catch (e) {
+      setError(errorMessage(e, "missions"));
+      props.api.missionReports(props.id).then(setReports, () => undefined);
+    } finally {
+      setDeciding(null);
+    }
+  }
+
+  async function retry(reportId: string) {
+    setError(null);
+    try {
+      await props.api.retryTranscript(props.id, reportId);
+      setReports((rr) => rr.map((r) => (r.id === reportId && r.transcript ? { ...r, transcript: { status: "EN_ATTENTE", text: null, canRetry: false } } : r)));
+      setPolls(0);
+    } catch (e) {
+      setError(errorMessage(e, "missions"));
+      props.api.missionReports(props.id).then(setReports, () => undefined);
+    }
+  }
 
   async function go(to: MissionStatus) {
     setBusy(true);
@@ -148,6 +277,22 @@ export function FicheMission(props: { api: ApiClient; offline?: OfflineSession |
                     {r.kind === "PHOTO" ? "Photo" : <>Vocal <span className="amount">{durationLabel(r.durationMs)}</span></>} · {r.authorName} · <span className="amount">{timeOf(r.capturedAt)}</span>
                   </span>
                   <ReportMedia api={props.api} missionId={m.id} report={r} />
+                  <ReportText
+                    report={r}
+                    onRetry={() => void retry(r.id)}
+                  />
+                  {r.suggestion && suggestionTag(r.suggestion) && <span className="self-start rounded-full border border-status-success/50 px-3 text-base text-status-success">{suggestionTag(r.suggestion)}</span>}
+                  {r.suggestion?.state === "PROPOSEE" && !scheduled.some((x) => x.sid === r.suggestion?.id) && (
+                    <SuggestionCard
+                      suggestion={r.suggestion}
+                      missionStatus={m.status}
+                      authorName={r.authorName}
+                      feminine={t.feminine}
+                      busy={deciding !== null}
+                      onPrimary={(p) => r.suggestion && void onPrimary(r.suggestion, p)}
+                      onDismiss={() => r.suggestion && void dismiss(r.suggestion.id)}
+                    />
+                  )}
                 </li>
               ))}
             </ul>
@@ -197,11 +342,64 @@ export function FicheMission(props: { api: ApiClient; offline?: OfflineSession |
             </Button>
           </>
         )}
+        {invoiceable && m.quoteId && props.onInvoice && (
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() => {
+              const q = m.quoteId;
+              if (!q || !props.onInvoice) return;
+              setBusy(true);
+              props.onInvoice(q).catch((e: unknown) => {
+                setError(errorMessage(e, "facture"));
+                setBusy(false);
+              });
+            }}
+          >
+            Préparer la facture
+          </Button>
+        )}
         <Button variant="secondary" onClick={props.onBack}>
           Retour à {t.list.toLowerCase()}
         </Button>
       </BottomActions>
+      <BandeauAnnuler
+        scheduled={scheduled}
+        message={null}
+        onCancel={(id) => setScheduled((l) => l.filter((x) => x.id !== id))}
+        onElapsed={(id) => {
+          const job = latest.current.find((x) => x.id === id);
+          if (!job) return;
+          latest.current = latest.current.filter((x) => x.id !== id);
+          setScheduled((l) => l.filter((x) => x.id !== id));
+          void apply(job.sid, job.to === "TERMINEE" ? "MARQUER_TERMINEE" : "MARQUER_COMMENCEE");
+        }}
+      />
     </StepScreen>
+  );
+}
+
+/** Ce qu'a dit le salarié sous son vocal (jamais le mot technique) ; [Réessayer] une seule fois après un échec. */
+function ReportText(props: { report: AdminReportDTO; onRetry: () => void }) {
+  const line = transcriptLine(props.report.transcript, props.report.purged);
+  if (!line) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      {line.kind === "texte" ? (
+        <>
+          <p className="text-base text-text-muted">{spokenBy(props.report.authorName).heading}</p>
+          <p className="whitespace-pre-line text-base text-text-primary">{line.text}</p>
+        </>
+      ) : (
+        <p className="text-base text-text-body">{line.text}</p>
+      )}
+      {"note" in line && line.note && <p className="text-base text-text-muted">{line.note}</p>}
+      {line.kind === "echec" && line.retry && (
+        <Button variant="secondary" className="self-start" onClick={props.onRetry}>
+          Réessayer
+        </Button>
+      )}
+    </div>
   );
 }
 

@@ -18,3 +18,4 @@ export * from "./reminders.js";
 export * from "./analytics.js";
 export * from "./expenses.js";
 export * from "./missions.js";
+export * from "./field-ai.js";

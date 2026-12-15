@@ -1,4 +1,4 @@
-import { activityInsightsSchema, dictationResultSchema, emailSubjectSchema, MAX_STEPS, STOCK_UNITS, type ToolName } from "@timbak/shared";
+import { activityInsightsSchema, dictationResultSchema, routingResultSchema, emailSubjectSchema, MAX_STEPS, STOCK_UNITS, type ToolName } from "@timbak/shared";
 import { z } from "zod";
 
 /**
@@ -79,4 +79,29 @@ export const ACTIVITY_ANALYSIS: AiTask = Object.freeze({
   finalSchema: z.toJSONSchema(activityInsightsSchema),
   finalZod: activityInsightsSchema,
   maxTokens: 2000,
+});
+
+/** Mise par écrit d'un vocal du terrain (T3.2 étape 2, ADR-040) : essentielle, jamais bloquée par le plafond. */
+export const FIELD_TRANSCRIPTION = Object.freeze({ name: "terrain_transcription", essential: true });
+
+/**
+ * Rangement d'un vocal du terrain dans une des 4 intentions (T3.2 étape 2, ADR-040) : essentiel, aucun outil, une
+ * seule réponse. L'assistant ne voit aucun prix ; l'article qu'il cite est contrôlé par le code.
+ */
+export const FIELD_ROUTING: AiTask = Object.freeze({
+  name: "terrain_classement",
+  essential: true,
+  instructions:
+    `Un salarié a laissé un vocal sur une mission ; ce qu'il a dit est donné plus bas. Range-le dans une seule intention : ` +
+    `STATUT (avancement : commencé, terminé, en retard), PREUVE (travail fait à garder comme preuve, contrôle, photo prise), ` +
+    `RESSOURCE (matériel qui manque ou incident sur place), OPPORTUNITE (le client demande autre chose, un autre devis), ` +
+    `ou AUCUNE si rien de cela. summary = une phrase courte et neutre (200 caractères au plus) qui résume pour le dirigeant, sans rien inventer. ` +
+    `statusHint = COMMENCEE ou TERMINEE seulement si le salarié dit clairement que la mission commence ou est finie, sinon null. ` +
+    `incident = true seulement pour un incident (fuite, casse, accident), false pour un manque de matériel. ` +
+    `catalogItemId = l'identifiant exact de l'article du catalogue qui manque, sinon null. Tu ne calcules rien, tu n'écris aucun prix. ` +
+    `Réponds directement par la réponse finale.`,
+  allowedTools: Object.freeze([] as const),
+  finalSchema: z.toJSONSchema(routingResultSchema),
+  finalZod: routingResultSchema,
+  maxTokens: 600,
 });

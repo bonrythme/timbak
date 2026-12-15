@@ -34,3 +34,30 @@ export function createFakeTranscriber(text = "Transcription simulée."): Transcr
   };
   return t;
 }
+
+/** Textes du faux de développement pour les vocaux du terrain (T3.2 étape 2, parcours Playwright). */
+export const FAKE_FIELD_TEXTS = {
+  termine: "Le chantier est terminé, tout est propre.",
+  devis: "Le client demande aussi un devis pour la terrasse.",
+  neutre: "Rien de particulier à signaler.",
+} as const;
+
+/**
+ * Faux de développement pour les vocaux du terrain (`GLADIA_MODE=fake`, worker seulement) : le texte dépend d'une marque
+ * glissée dans le son (« TIMBAK:termine », « TIMBAK:devis », « TIMBAK:vide », « TIMBAK:echec »), pas d'un ordre d'arrivée,
+ * pour rester stable quand plusieurs parcours tournent en même temps. Sans marque : phrase neutre, qui ne fait aucune carte.
+ */
+export function createFakeFieldTranscriber(): Transcriber {
+  return {
+    model: "solaria-3",
+    async transcribe(req: TranscribeRequest): Promise<TranscribeResult> {
+      if (audioTooLong(req)) return { ok: false, reason: "TROP_LONG" };
+      const marker = /TIMBAK:(\w+)/.exec(Buffer.from(req.audio).toString("latin1"))?.[1];
+      const audioSeconds = Math.ceil(req.durationSeconds);
+      if (marker === "echec") return { ok: false, reason: "REFUS" };
+      if (marker === "vide") return { ok: true, text: "", audioSeconds };
+      const text = marker === "termine" || marker === "devis" ? FAKE_FIELD_TEXTS[marker] : FAKE_FIELD_TEXTS.neutre;
+      return { ok: true, text, audioSeconds };
+    },
+  };
+}

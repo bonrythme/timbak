@@ -72,6 +72,7 @@ import type {
   TradePack,
   AdminMissionDTO,
   AdminReportDTO,
+  SuggestionDTO,
   FieldMissionDTO,
   FieldReportDTO,
   MissionDraft,
@@ -266,6 +267,12 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     missionStatus: (id: string, to: MissionStatus) => call<AdminMissionDTO>("POST", `/missions/${id}/status`, { to }),
     missionDraft: (quoteId: string) => call<MissionDraft>("GET", `/quotes/${quoteId}/mission-draft`),
     missionReports: (id: string) => call<AdminReportDTO[]>("GET", `/missions/${id}/reports`),
+    // T3.2 étape 2 : carte à valider sous un vocal, relance unique de la mise par écrit.
+    /** L'action est celle que la carte affichait : « Marquer … » change le statut, « NOTER » jamais. */
+    applySuggestion: (missionId: string, sid: string, action: "MARQUER_TERMINEE" | "MARQUER_COMMENCEE" | "NOTER") =>
+      call<{ mission: AdminMissionDTO | null; suggestion: SuggestionDTO }>("POST", `/missions/${missionId}/suggestions/${sid}/apply`, { action }),
+    dismissSuggestion: (missionId: string, sid: string) => call<SuggestionDTO>("POST", `/missions/${missionId}/suggestions/${sid}/dismiss`, {}),
+    retryTranscript: (missionId: string, reportId: string) => call<{ status: "RELANCE" }>("POST", `/missions/${missionId}/reports/${reportId}/transcript/retry`, {}),
     /** Fichier d'une remontée ; null si absent ou effacé. */
     reportContent: (missionId: string, reportId: string) => blob(`/missions/${missionId}/reports/${reportId}/content`).catch((e: unknown) => (e instanceof ApiError && e.status === 410 ? null : Promise.reject(e))),
     // Mode Terrain (T3.1) : salarié.
@@ -501,6 +508,10 @@ const MISSION_MESSAGES: Record<string, string> = {
   PHOTO_TROP_GRANDE: "Photo trop grande.",
   FICHIER_INVALIDE: "Ce fichier n'a pas pu être envoyé.",
   TROP_D_ENVOIS: "Trop d'envois d'un coup, réessayez dans un moment.",
+  DEJA_DECIDEE: "Cette carte a déjà été traitée. La fiche est à jour.",
+  STATUT_IMPOSSIBLE: "Ce changement n'est plus possible : la fiche a changé entre-temps.",
+  DEJA_RELANCE: "Un nouvel essai a déjà été demandé pour ce vocal.",
+  PAS_EN_ECHEC: "Ce vocal est déjà en cours ou mis par écrit.",
 };
 
 /** Ma banque (T2.4 étape 2) : un message par refus, sans mot technique. */

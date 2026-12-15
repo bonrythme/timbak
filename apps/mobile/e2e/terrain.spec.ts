@@ -123,6 +123,15 @@ test("Mode Terrain : la mission s'ouvre directement, photo et vocal partent apr�
   await expect(page.getByRole("region", { name: "Envoyé aujourd'hui" }).getByText(/✓ Vocal 0:0\d/)).toBeVisible({ timeout: 10_000 });
   await shot(page, "terrain-03-envoye");
 
+  // T3.2 étape 2 : le vocal est mis par écrit et rangé pour le dirigeant seulement ; le salarié n'en voit rien.
+  const fieldHeaders = { authorization: `Bearer ${await page.evaluate(() => window.localStorage.getItem("timbak.session"))}` };
+  const fieldMissionId = ((await (await request.get(`${API}/field/missions`, { headers: fieldHeaders })).json()) as { id: string }[])[0]!.id;
+  expect((await request.get(`${API}/missions/${fieldMissionId}/reports`, { headers: fieldHeaders })).status()).toBe(403);
+  await page.waitForTimeout(3000);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Salle de bain Martin" })).toBeVisible();
+  expect(await page.locator("main").innerText()).not.toMatch(/Ce qu'a dit|Ce qui a été dit|Mise par écrit|Rien de particulier|d'après le vocal|Écarter/);
+
   const text = await page.locator("main").innerText();
   expect(text).not.toContain("€");
   expect(text).not.toMatch(FORBIDDEN_WORDS);
