@@ -24,6 +24,8 @@ export function DossierFiche(props: {
   refreshKey: number;
   notice?: string | null;
   sendPending: boolean;
+  /** Téléphone : pas de téléchargement (comme les autres écrans). */
+  canDownload?: boolean;
   onPiece: (folder: FolderDto, pieceId: string) => void;
   onSend: (folder: FolderDto) => void;
   onCompleteCompany: () => void;
@@ -35,6 +37,7 @@ export function DossierFiche(props: {
   const [copied, setCopied] = useState<string | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [confirmNewLink, setConfirmNewLink] = useState(false);
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [adding, setAdding] = useState<PieceItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [again, setAgain] = useState(0);
@@ -81,6 +84,29 @@ export function DossierFiche(props: {
       setAgain((n) => n + 1);
     } catch (e) {
       setError({ text: errText(e), identity: codeOf(e) === "IDENTITE_MANQUANTE" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Archive pour le dossier du client ou le comptable : pièces retenues + récapitulatif. */
+  async function downloadZip() {
+    if (!f) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const b = await props.api.folderZip(f.id);
+      if (!b) return setError({ text: errorMessage(null), identity: false });
+      const url = URL.createObjectURL(b);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Dossier - ${f.title}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setNotice(FOLDER_TEXT.zipDone);
+    } catch (e) {
+      setError({ text: errText(e), identity: false });
     } finally {
       setBusy(false);
     }
@@ -145,6 +171,11 @@ export function DossierFiche(props: {
           )}
           {!f.clientHasEmail && f.firstLinkSharedAt === null && <p className="text-text-muted">{FOLDER_TEXT.noEmail}</p>}
           {copied && <Input readOnly value={copied} aria-label="Lien de votre client" onFocus={(e) => e.currentTarget.select()} />}
+          {linkLive && !confirmRevoke && (
+            <Button variant="link" className="w-auto self-start px-0" disabled={busy} onClick={() => setConfirmRevoke(true)}>
+              {FOLDER_TEXT.revokeLink}
+            </Button>
+          )}
         </section>
       )}
 
@@ -228,6 +259,18 @@ export function DossierFiche(props: {
         </div>
       )}
 
+      {confirmRevoke && (
+        <div className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
+          <p className="text-base text-text-primary">{FOLDER_TEXT.revokeConfirm}</p>
+          <Button variant="secondary" disabled={busy} onClick={() => void act(() => props.api.revokeFolderLink(f.id), FOLDER_TEXT.linkRevoked).then(() => { setConfirmRevoke(false); setCopied(null); })}>
+            {FOLDER_TEXT.revokeYes}
+          </Button>
+          <Button variant="link" onClick={() => setConfirmRevoke(false)}>
+            {FOLDER_TEXT.back}
+          </Button>
+        </div>
+      )}
+
       {confirmArchive && (
         <div className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
           <p className="text-base text-text-primary">{FOLDER_TEXT.archiveConfirm}</p>
@@ -264,6 +307,11 @@ export function DossierFiche(props: {
         {!f.archived && !adding && pieces.length < FOLDER_LIMITS.piecesMax && (
           <Button variant="secondary" onClick={() => setAdding({ label: "", instructions: "", accept: "LES_DEUX", checks: ["LISIBLE"] })} disabled={busy}>
             {FOLDER_TEXT.addFolderPiece}
+          </Button>
+        )}
+        {props.canDownload !== false && f.pieces.some((p) => p.status !== "RETIREE" && p.files.some((x) => !x.erased && !x.setAside)) && (
+          <Button variant="secondary" onClick={() => void downloadZip()} disabled={busy}>
+            {FOLDER_TEXT.downloadZip}
           </Button>
         )}
         {!f.archived && !confirmArchive && (

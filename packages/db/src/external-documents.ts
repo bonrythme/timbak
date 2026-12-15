@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, ilike, isNotNull, isNull, max, sql } from "drizzle-orm";
 import { EXTERNAL_DOC_LIMITS, type ExternalDocumentDto, type ExternalDocumentListItemDto, type Placement } from "@timbak/shared";
+import { PostgresFolderStore } from "./folder-store.js";
+import { addSignedPieceFile, type SignedPieceOutcome } from "./folders.js";
 import type { Tx } from "./org-context.js";
 import { externalDocumentFiles, externalDocumentVersions, externalDocuments } from "./schema/external-documents.js";
 import { auditLogs, clients } from "./schema/quotes.js";
@@ -32,6 +34,8 @@ export interface NewExternalDocument {
   hasPriorSignature: boolean;
   by: string;
   now: Date;
+  /** Copie d'un fichier de pièce (dossiers administratifs, tâche 12) : la version signée y reviendra. */
+  folderFileId?: string;
   /** Tests : plafond réduit. */
   quotaBytes?: number;
 }
@@ -48,7 +52,7 @@ export async function createExternalDocument(tx: Tx, d: NewExternalDocument): Pr
   }
   const [doc] = await tx
     .insert(externalDocuments)
-    .values({ organizationId: ORG, title: d.title, clientId: d.clientId, pageCount: d.pageCount, hasPriorSignature: d.hasPriorSignature, createdBy: d.by, createdAt: d.now, updatedAt: d.now })
+    .values({ organizationId: ORG, title: d.title, clientId: d.clientId, pageCount: d.pageCount, hasPriorSignature: d.hasPriorSignature, folderFileId: d.folderFileId ?? null, createdBy: d.by, createdAt: d.now, updatedAt: d.now })
     .returning({ id: externalDocuments.id });
   const [v] = await tx
     .insert(externalDocumentVersions)
@@ -79,9 +83,12 @@ export interface SignVersionInput {
  * version doit être celle que l'écran connaissait (double clic, second onglet, même en recommençant depuis l'original),
  * et la base est la dernière version ou l'original. Journal avec les deux empreintes (ADR-016).
  */
-export async function appendSignedVersion(tx: Tx, i: SignVersionInput): Promise<{ seq: number; sha256: string; baseSha256: string } | { error: SignError }> {
+export async function appendSignedVersion(
+  tx: Tx,
+  i: SignVersionInput,
+): Promise<{ seq: number; sha256: string; baseSha256: string; folder: SignedPieceOutcome | null } | { error: SignError }> {
   if (!UUID.test(i.documentId)) return { error: "INTROUVABLE" };
-  const [doc] = await tx.select({ id: externalDocuments.id }).from(externalDocuments).where(eq(externalDocuments.id, i.documentId)).for("update");
+  const [doc] = await tx.select({ id: externalDocuments.id, folderFileId: externalDocuments.folderFileId }).from(externalDocuments).where(eq(externalDocuments.id, i.documentId)).for("update");
   if (!doc) return { error: "INTROUVABLE" };
   const [latest] = await tx.select({ seq: max(externalDocumentVersions.seq) }).from(externalDocumentVersions).where(eq(externalDocumentVersions.documentId, i.documentId));
   const latestSeq = latest?.seq ?? 0;
@@ -109,7 +116,17 @@ export async function appendSignedVersion(tx: Tx, i: SignVersionInput): Promise<
   await tx.insert(externalDocumentFiles).values({ versionId: v!.id, organizationId: ORG, content: Buffer.from(signed.pdf) });
   await tx.update(externalDocuments).set({ state: "SIGNE", updatedAt: i.now }).where(eq(externalDocuments.id, i.documentId));
   await tx.insert(auditLogs).values({ organizationId: ORG, userId: i.by, action: "EXTERNAL_DOCUMENT_SIGNED", entityType: "EXTERNAL_DOCUMENT", entityId: i.documentId, sha256: hash, baseSha256: base.sha256, at: i.now });
-  return { seq, sha256: hash, baseSha256: base.sha256 };
+  // Pièce d'un dossier administratif : la version signée y revient, dans la même transaction (tâche 12).
+  // Ce que ce document a mis en dernier dans la pièce : l'original, puis sa dernière version signée (qu'elle remplace).
+  let folder: SignedPieceOutcome | null = null;
+  if (doc.folderFileId) {
+    const [prev] = await tx
+      .select({ sha256: externalDocumentVersions.sha256 })
+      .from(externalDocumentVersions)
+      .where(and(eq(externalDocumentVersions.documentId, i.documentId), eq(externalDocumentVersions.seq, latestSeq)));
+    folder = await addSignedPieceFile(tx, { folderFileId: doc.folderFileId, placedSha256: prev!.sha256, bytes: signed.pdf, now: i.now, store: new PostgresFolderStore() });
+  }
+  return { seq, sha256: hash, baseSha256: base.sha256, folder };
 }
 
 const listColumns = {

@@ -9,6 +9,8 @@ import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { durationLabel, missionStatusLabel, missionTexts, scheduledLabel } from "./missions-label.js";
 import { prefilledQuoteText, suggestionTag, undoLabel } from "./report-text.js";
 import { SuggestionCard } from "./SuggestionCard.js";
+import { RangerPhoto, type PhotoTarget } from "./RangerPhoto.js";
+import { photoTargets } from "../folders/folders-text.js";
 
 /** Relecture du fil tant qu'un vocal attend d'être mis par écrit (toutes les 5 s, 10 min au plus). */
 const POLL_MS = 5000;
@@ -98,6 +100,8 @@ export function FicheMission(props: {
   );
   const [invoiceable, setInvoiceable] = useState(false);
   const [polls, setPolls] = useState(0);
+  const [targets, setTargets] = useState<PhotoTarget[]>([]);
+  const [filed, setFiled] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -128,6 +132,22 @@ export function FicheMission(props: {
     }, POLL_MS);
     return () => clearTimeout(t);
   }, [waiting, polls, props.api, props.id]);
+
+  // T3.3 PR 2b : pièces du dossier administratif de cette mission où ranger une photo du terrain (aucune : pas de bouton).
+  const hasPhoto = reports.some((r) => r.kind === "PHOTO" && !r.purged);
+  const missionId = m?.id ?? null;
+  useEffect(() => {
+    if (!missionId || !hasPhoto || !props.onOpenFolder) return;
+    let alive = true;
+    props.api
+      .folders(false, undefined, missionId)
+      .then((list) => Promise.all(list.map((f) => props.api.folder(f.id))))
+      .then((full) => alive && setTargets(photoTargets(full)))
+      .catch(() => alive && setTargets([]));
+    return () => {
+      alive = false;
+    };
+  }, [missionId, hasPhoto, filed, props.api, props.onOpenFolder, props.refreshKey]);
 
   // Mission terminée reliée à un devis accepté pas encore facturé : lien « Préparer la facture ».
   const quoteId = m?.quoteId ?? null;
@@ -284,6 +304,7 @@ export function FicheMission(props: {
                     {r.kind === "PHOTO" ? "Photo" : <>Vocal <span className="amount">{durationLabel(r.durationMs)}</span></>} · {r.authorName} · <span className="amount">{timeOf(r.capturedAt)}</span>
                   </span>
                   <ReportMedia api={props.api} missionId={m.id} report={r} />
+                  {r.kind === "PHOTO" && !r.purged && <RangerPhoto api={props.api} missionId={m.id} reportId={r.id} targets={targets} onFiled={() => setFiled((n) => n + 1)} />}
                   <ReportText
                     report={r}
                     onRetry={() => void retry(r.id)}

@@ -201,4 +201,25 @@ describe("routes des dossiers (dirigeant)", () => {
     await owner.db.execute(sql`update folder_files set ai_status = 'FAITE' where id = ${fileId}`);
     expect((await req(t, "POST", `/folders/${folder.id}/files/${fileId}/recheck`, a.token)).json()).toEqual({ error: "DEJA_RECONTROLE" });
   });
+
+  it("export ZIP (tâche 11) : récapitulatif + fichiers aux octets identiques ; salarié 403 ; autre entreprise 404", async () => {
+    const t = testServer(app.db, new Date(), { depot: DEPOT });
+    const { a, folder } = await setup(t);
+    expect((await req(t, "POST", `/folders/${folder.id}/link`, a.token)).statusCode).toBe(201);
+    const f1 = await depositAs(a.orgId, folder.id, folder.pieces[0].id);
+    const res = await req(t, "GET", `/folders/${folder.id}/zip`, a.token);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toBe("application/zip");
+    expect(res.headers["cache-control"]).toBe("private, no-store");
+    expect(res.headers["content-disposition"]).toMatch(/^attachment; filename="Dossier - Aide renovation\.zip"; filename\*=UTF-8''Dossier%20-%20Aide%20r%C3%A9novation\.zip$/);
+    const z = res.rawPayload;
+    const names = [...z.toString("latin1").matchAll(/PK\x01\x02[\s\S]{42}([\s\S]*?)(?=PK\x01\x02|PK\x05\x06)/g)].map((m) => Buffer.from(m[1]!, "latin1").toString("utf8"));
+    expect(names).toEqual(["Récapitulatif.pdf", "01 - Facture.jpg"]);
+    const [orig] = await owner.db.execute<{ content: Buffer }>(sql`select content from folder_file_contents where file_id = ${f1}`);
+    expect(z.includes(orig!.content)).toBe(true);
+    const field = await newField(t, a.token);
+    expect((await req(t, "GET", `/folders/${folder.id}/zip`, field)).statusCode).toBe(403);
+    const b = await newAdmin(t);
+    expect((await req(t, "GET", `/folders/${folder.id}/zip`, b.token)).statusCode).toBe(404);
+  });
 });

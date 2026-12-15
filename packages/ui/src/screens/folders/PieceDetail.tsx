@@ -6,12 +6,15 @@ import { Input } from "../../components/shadcn/input.js";
 import { Label } from "../../components/shadcn/label.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { PdfPage, usePdf } from "../documents/PdfPage.js";
+import { importRefusalText } from "../documents/documents-text.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { frDateParis, frTimeParis } from "../quotes/quote-label.js";
 import { ACCEPT_LABEL, FOLDER_TEXT, aiLabel, fileSourceLabel, folderErrorText, pieceStatusLabel } from "./folders-text.js";
 
 const codeOf = (e: unknown) => (typeof e === "object" && e !== null && "code" in e ? String((e as { code: unknown }).code) : "");
 const errText = (e: unknown) => folderErrorText(codeOf(e)) ?? errorMessage(e);
+/** Refus de la copie à signer : mêmes mots qu'à l'import d'un document (étape 1). */
+const IMPORT_CODES = new Set(["PAS_UN_PDF", "PDF_ILLISIBLE", "PDF_PROTEGE", "FORMULAIRE_DYNAMIQUE", "TROP_DE_PAGES", "TROP_GROS", "PLACE_PLEINE"]);
 const EXT: Record<FolderFileDto["mime"], string> = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" };
 
 /** Nom de fichier propre pour un téléchargement : lettres, chiffres et tirets. */
@@ -63,7 +66,7 @@ function Apercu(props: { api: ApiClient; folderId: string; file: FolderFileDto; 
  * Une pièce du dossier (T3.3 étape 2) : aperçu, avis de l'assistant (simple avis), [Accepter] principal,
  * [Faire refaire] + explication, versions. « Effacer ce fichier » : dirigeant seul, après confirmation.
  */
-export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId: string; onChanged: (notice: string) => void; onBack: () => void }) {
+export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId: string; onChanged: (notice: string) => void; onSign: (documentId: string) => void; onBack: () => void; canDownload?: boolean }) {
   const [f, setF] = useState<FolderDto>(props.folder);
   const piece = f.pieces.find((p) => p.id === props.pieceId);
   const files = piece?.files ?? [];
@@ -137,6 +140,21 @@ export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId:
     }
   }
 
+  /** Signer une pièce PDF : copie dans « Documents signés », puis l'écran de pose habituel (étape 1). */
+  async function sign(file: FolderFileDto) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const r = await props.api.signFolderFile(f.id, file.id);
+      props.onSign(r.documentId);
+    } catch (e) {
+      const code = codeOf(e);
+      setError(IMPORT_CODES.has(code) ? importRefusalText(code as Parameters<typeof importRefusalText>[0]) : errText(e));
+      setBusy(false);
+    }
+  }
+
   function sendRedo(e: FormEvent) {
     e.preventDefault();
     const reason = (redo ?? "").trim();
@@ -158,7 +176,8 @@ export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId:
 
   const status = pieceStatusLabel(piece.status);
   const file = files[Math.min(at, files.length - 1)];
-  const ai = file && !file.erased ? aiLabel(file) : null;
+  // Sa propre version signée n'a pas d'avis automatique.
+  const ai = file && !file.erased && file.source !== "SIGNATURE" ? aiLabel(file) : null;
   const canDecide = !f.archived && piece.status === "RECUE";
   // Une pièce acceptée peut encore être refaite (erreur vue après coup) : jamais une impasse.
   const canRedo = !f.archived && (piece.status === "RECUE" || piece.status === "ACCEPTEE");
@@ -201,9 +220,16 @@ export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId:
           )}
           {!file.erased && (
             <div className="flex flex-wrap gap-2">
-              <Button variant="link" className="w-auto px-2" onClick={() => void download(file)}>
-                {FOLDER_TEXT.download}
-              </Button>
+              {props.canDownload !== false && (
+                <Button variant="link" className="w-auto px-2" onClick={() => void download(file)}>
+                  {FOLDER_TEXT.download}
+                </Button>
+              )}
+              {file.mime === "application/pdf" && piece.status !== "RETIREE" && !file.setAside && !f.archived && (
+                <Button variant="link" className="w-auto px-2" disabled={busy} onClick={() => void sign(file)}>
+                  {FOLDER_TEXT.signPiece}
+                </Button>
+              )}
               {file.canRecheck && !f.archived && (
                 <Button variant="link" className="w-auto px-2" disabled={busy} onClick={() => void act(() => props.api.recheckFolderFile(f.id, file.id), FOLDER_TEXT.rechecked)}>
                   {FOLDER_TEXT.recheck}

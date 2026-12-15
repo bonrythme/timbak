@@ -9,6 +9,7 @@ Faits vérifiés sur la documentation officielle le 13/12/2026 ; la revérifier 
 - [ ] Facultatif, recommandé : demander la **rétention zéro** au support (motif : données d'entreprises clientes). Elle ne couvre que les appels sans état (c'est notre cas).
 - [ ] Clé dans `MISTRAL_API_KEY` et modèle dans `MISTRAL_MODEL` (fichier `.env` du serveur). Le modèle doit avoir un tarif dans `packages/shared/src/ai/prices.ts` ; le serveur vérifie au démarrage qu'il est servi par `https://api.eu.mistral.ai`.
 - [ ] Import de factures (ADR-024) : `MISTRAL_OCR_MODEL=mistral-ocr-4-1`. Au démarrage, si ce modèle n'est pas servi par l'adresse européenne, le journal l'indique et le bouton d'import reste caché (les 3 questions marchent toujours). Disponibilité en Europe non confirmée au 13/12/2026 : à vérifier au premier démarrage. Les PDF sont envoyés en ligne (jamais via l'API Files) et ne sont jamais conservés par Timbak.
+- [ ] Dossiers administratifs (ADR-042) : vérifier que `MISTRAL_MODEL` **lit les photos avec la réponse imposée** sur `https://api.eu.mistral.ai` (premier essai réel d'une pièce photo). Non confirmé par la documentation au 15/12/2026. En cas de refus, l'avis photo reste « À vérifier par vous » : choisir un modèle qui lit les images et ajouter son tarif.
 - À savoir : l'adresse européenne coûte 10 % de plus (déjà compté) ; la gestion du compte (clés, facturation) peut être traitée hors UE, aucune donnée métier n'y passe (à noter au registre RGPD).
 
 ## Gladia
@@ -16,6 +17,10 @@ Faits vérifiés sur la documentation officielle le 13/12/2026 ; la revérifier 
 - [ ] Settings › Data retention : **désactiver l'entraînement** (activé par défaut sur Free et Self-serve).
 - [ ] Clé dans `GLADIA_API_KEY`.
 - À savoir : le serveur supprime chaque transcription chez Gladia dès qu'elle est lue (`DELETE`) ; sans cela, audio et texte sont gardés 3 semaines.
+
+## Brevo
+- [ ] **Suivi des clics désactivé** pour les emails transactionnels. Le lien de dépôt des dossiers administratifs porte son code après `#` (ADR-042) : si Brevo réécrit les liens pour compter les clics, cette partie peut être perdue et le client arrive sur « Ce lien n'est plus valable ». Vérifié le 15/12/2026 : l'API d'envoi transactionnel n'offre **aucun paramètre** pour couper le suivi des clics (seul `contactPixelTrackingConsent` règle le pixel d'ouverture) ; d'après le forum Brevo (2024), la coupure se demande au support (offre Entreprise). Sources : https://community.brevo.com/t/no-way-to-disable-by-option-tracking-in-transactional-e-mail/201 et https://developers.brevo.com/changelog/2026/7/21.md . À revérifier avant la mise en ligne.
+- [ ] **Tester un vrai email** de lien de dépôt (adresse de test) : ouvrir le lien depuis la boîte de réception sur téléphone et ordinateur, la page doit montrer le dossier. Si le `#` est perdu et que le suivi ne peut pas être coupé : prévenir Nicolas avant toute mise en ligne (repli possible : « Copier le lien » par SMS, qui ne passe pas par Brevo).
 
 ## Changement de prix
 Ajouter une **nouvelle version** dans `packages/shared/src/ai/prices.ts` (jamais modifier une version existante), avec la source et la date, puis la passer en `CURRENT_PRICE_VERSION`.

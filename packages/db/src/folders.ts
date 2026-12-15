@@ -15,7 +15,10 @@ import {
   type PieceListWrite,
   type PieceStatus,
 } from "@timbak/shared";
+import { withdrawStaleRelances } from "./folder-email.js";
 import type { FolderStore } from "./folder-store.js";
+import type { MediaStore } from "./media-store.js";
+import { reportMeta } from "./missions.js";
 import { withOrgContext, type Db, type Tx } from "./org-context.js";
 import { catalogItems } from "./schema/catalog.js";
 import { folderFiles, folderLinks, folderPieces, folders, pieceListCatalog, pieceListItems, pieceLists } from "./schema/folders.js";
@@ -196,6 +199,7 @@ export async function addPiece(tx: Tx, folderId: string, it: PieceItem): Promise
     .insert(folderPieces)
     .values({ organizationId: ORG, folderId, position: (r?.max ?? 0) + 1, label: it.label, instructions: it.instructions, accept: it.accept, checks: it.checks })
     .returning({ id: folderPieces.id });
+  await withdrawStaleRelances(tx, folderId);
   return { id: p!.id };
 }
 
@@ -207,6 +211,7 @@ export async function removePiece(tx: Tx, pieceId: string): Promise<{ ok: true }
   if (!f) return { error: "INTROUVABLE" };
   if (f.archivedAt) return { error: "DOSSIER_RANGE" };
   await tx.update(folderPieces).set({ status: "RETIREE", acceptedThroughSeq: null }).where(eq(folderPieces.id, pieceId));
+  await withdrawStaleRelances(tx, p.folderId);
   return { ok: true };
 }
 
@@ -217,6 +222,7 @@ export async function archiveFolder(tx: Tx, folderId: string, now: Date): Promis
   if (!f) return { error: "INTROUVABLE" };
   if (!f.archivedAt) await tx.update(folders).set({ archivedAt: now }).where(eq(folders.id, folderId));
   await tx.update(folderLinks).set({ revokedAt: now }).where(and(eq(folderLinks.folderId, folderId), isNull(folderLinks.revokedAt)));
+  await withdrawStaleRelances(tx, folderId, now);
   return { ok: true };
 }
 
@@ -267,6 +273,7 @@ export async function decidePiece(tx: Tx, pieceId: string, d: PieceDecision, o: 
     .set({ status: "A_REFAIRE", redoReason: d.refaire, decidedBy: o.by, decidedAt: o.now, acceptedThroughSeq: null })
     .where(eq(folderPieces.id, pieceId));
   await tx.insert(auditLogs).values({ organizationId: ORG, userId: o.by, action: "PIECE_REDO", entityType: "FOLDER_PIECE", entityId: pieceId, at: o.now });
+  await withdrawStaleRelances(tx, p.folderId, o.now);
   return { ok: true };
 }
 
@@ -387,7 +394,80 @@ export async function addPieceFile(tx: Tx, i: AddPieceFileInput): Promise<{ file
   await i.store.put(tx, file!.id, i.bytes);
   if (p.status !== "RECUE") await tx.update(folderPieces).set({ status: "RECUE", redoReason: p.status === "A_REFAIRE" ? p.redoReason : null }).where(eq(folderPieces.id, p.id));
   if (!skip) await tx.update(folders).set({ checksUsed: sql`${folders.checksUsed} + 1` }).where(eq(folders.id, f.id));
+  await withdrawStaleRelances(tx, f.id, i.now);
   return { fileId: file!.id, seq, aiStatus };
+}
+
+// ——— Version signée d'une pièce (tâche 12) ———
+
+/**
+ * Où est allée la version signée d'une pièce : dans la pièce, ou nulle part (elle reste dans « Documents signés »).
+ * `FICHIER_REMPLACE` : le fichier que ce document avait mis dans la pièce n'y est plus actif (refait, remplacé, effacé).
+ */
+export type SignedPieceOutcome = "AJOUTE" | "PAS_DE_PLACE" | "DOSSIER_RANGE" | "PIECE_RETIREE" | "FICHIER_REMPLACE";
+
+/**
+ * Ajoute la version signée d'un fichier de pièce (source SIGNATURE, pas d'avis automatique) dans la transaction de la
+ * signature. Elle REMPLACE le fichier que ce document a mis en dernier dans la pièce (`placedSha256` : l'original à la
+ * 1re signature, sa version signée précédente ensuite), relu sous verrou : s'il n'est plus actif (pièce refaite,
+ * fichier remplacé ou effacé), rien ne revient dans la pièce. Pièce acceptée : l'acceptation couvre la version signée.
+ * Jamais d'erreur : la signature reste faite, hors du dossier, et le résultat le dit.
+ */
+export async function addSignedPieceFile(
+  tx: Tx,
+  i: { folderFileId: string; placedSha256: string; bytes: Uint8Array; now: Date; store: FolderStore; limits?: FolderLimitsOverride },
+): Promise<SignedPieceOutcome> {
+  const lim = { ...FOLDER_LIMITS, ...i.limits };
+  const [src] = await tx.select({ pieceId: folderFiles.pieceId }).from(folderFiles).where(eq(folderFiles.id, i.folderFileId));
+  if (!src) return "PIECE_RETIREE";
+  const p0 = await pieceOf(tx, src.pieceId);
+  if (!p0) return "PIECE_RETIREE";
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('folder_files:' || ${ORG}::text, 0))`);
+  const f = await lockFolder(tx, p0.folderId);
+  if (!f || f.archivedAt) return "DOSSIER_RANGE";
+  const p = (await pieceOf(tx, src.pieceId))!;
+  if (p.status === "RETIREE") return "PIECE_RETIREE";
+  const [target] = await tx
+    .select({ id: folderFiles.id })
+    .from(folderFiles)
+    .where(and(eq(folderFiles.pieceId, p.id), eq(folderFiles.sha256, i.placedSha256), active))
+    .orderBy(desc(folderFiles.seq))
+    .limit(1);
+  if (!target) return "FICHIER_REMPLACE";
+  const [pc] = await tx
+    .select({
+      active: sql<number>`count(*) filter (where ${folderFiles.supersededAt} is null and ${folderFiles.purgedAt} is null)::int`,
+      max: sql<number>`coalesce(max(${folderFiles.seq}), 0)::int`,
+    })
+    .from(folderFiles)
+    .where(eq(folderFiles.pieceId, p.id));
+  if ((pc?.active ?? 0) >= lim.filesPerPiece) return "PAS_DE_PLACE";
+  const [fq] = await tx
+    .select({ n: sql<number>`coalesce(sum(${folderFiles.byteSize}), 0)::bigint` })
+    .from(folderFiles)
+    .innerJoin(folderPieces, eq(folderPieces.id, folderFiles.pieceId))
+    .where(and(eq(folderPieces.folderId, f.id), isNull(folderFiles.purgedAt)));
+  if (Number(fq?.n ?? 0) + i.bytes.length > lim.folderQuotaBytes) return "PAS_DE_PLACE";
+  const [oq] = await tx.select({ n: sql<number>`coalesce(sum(${folderFiles.byteSize}), 0)::bigint` }).from(folderFiles).where(isNull(folderFiles.purgedAt));
+  if (Number(oq?.n ?? 0) + i.bytes.length > lim.orgQuotaBytes) return "PAS_DE_PLACE";
+  const seq = (pc?.max ?? 0) + 1;
+  const [file] = await tx
+    .insert(folderFiles)
+    .values({ organizationId: ORG, pieceId: p.id, seq, source: "SIGNATURE", mime: "application/pdf", byteSize: i.bytes.length, sha256: sha256(i.bytes), linkId: null, receivedAt: i.now, aiStatus: "SAUTEE" })
+    .returning({ id: folderFiles.id });
+  await i.store.put(tx, file!.id, Buffer.from(i.bytes));
+  await tx.update(folderFiles).set({ supersededAt: i.now }).where(eq(folderFiles.id, target.id));
+  if (p.status === "ACCEPTEE") await tx.update(folderPieces).set({ acceptedThroughSeq: seq }).where(eq(folderPieces.id, p.id));
+  else if (p.status !== "RECUE") await tx.update(folderPieces).set({ status: "RECUE" }).where(eq(folderPieces.id, p.id));
+  return "AJOUTE";
+}
+
+/** Document « à signer » déjà créé pour ce fichier de pièce (deux clics sur « Signer ce document » = un seul document). */
+export async function existingSignCopy(tx: Tx, folderFileId: string): Promise<string | null> {
+  if (!isUuid(folderFileId)) return null;
+  const rows = await tx.execute<{ id: string }>(sql`
+    select id from external_documents where folder_file_id = ${folderFileId} and archived_at is null order by created_at desc limit 1`);
+  return rows[0]?.id ?? null;
 }
 
 // ——— Effacement d'un fichier ———
@@ -424,6 +504,7 @@ export async function eraseFile(db: Db, who: { orgId: string; userId: string }, 
       if ((left?.n ?? 0) === 0) await tx.update(folderPieces).set({ status: p.redoReason ? "A_REFAIRE" : "A_DEPOSER" }).where(eq(folderPieces.id, p.id));
     }
     await tx.insert(auditLogs).values({ organizationId: ORG, userId: who.userId, action: "FOLDER_FILE_ERASED", entityType: "FOLDER_FILE", entityId: fileId, sha256: file!.sha256, at: now });
+    await withdrawStaleRelances(tx, p0.folderId, now);
     return { ok: true as const };
   });
 }
@@ -552,12 +633,12 @@ export interface FolderListItem {
   piecesAccepted: number;
 }
 
-export async function listFolders(tx: Tx, o: { archived: boolean; clientId?: string }): Promise<FolderListItem[]> {
+export async function listFolders(tx: Tx, o: { archived: boolean; clientId?: string; missionId?: string }): Promise<FolderListItem[]> {
   const rows = await tx
     .select({ id: folders.id, title: folders.title, clientName: clients.name, openedAt: folders.openedAt, archivedAt: folders.archivedAt })
     .from(folders)
     .innerJoin(clients, eq(clients.id, folders.clientId))
-    .where(and(o.archived ? isNotNull(folders.archivedAt) : isNull(folders.archivedAt), o.clientId && isUuid(o.clientId) ? eq(folders.clientId, o.clientId) : undefined))
+    .where(and(o.archived ? isNotNull(folders.archivedAt) : isNull(folders.archivedAt), o.clientId && isUuid(o.clientId) ? eq(folders.clientId, o.clientId) : undefined, o.missionId && isUuid(o.missionId) ? eq(folders.missionId, o.missionId) : undefined))
     .orderBy(desc(folders.openedAt))
     .limit(200);
   if (rows.length === 0) return [];
@@ -601,6 +682,7 @@ export async function createFolderLink(tx: Tx, l: NewFolderLink): Promise<{ ok: 
     expiresAt: l.expiresAt,
     createdBy: l.by,
   });
+  await withdrawStaleRelances(tx, l.folderId, l.now);
   return { ok: true };
 }
 
@@ -609,6 +691,7 @@ export async function revokeFolderLink(tx: Tx, folderId: string, now: Date): Pro
   const f = await lockFolder(tx, folderId);
   if (!f) return { error: "INTROUVABLE" };
   await tx.update(folderLinks).set({ revokedAt: now }).where(and(eq(folderLinks.folderId, folderId), isNull(folderLinks.revokedAt)));
+  await withdrawStaleRelances(tx, folderId, now);
   return { ok: true };
 }
 
@@ -686,6 +769,30 @@ export async function resolveDepotLink(db: Db, tokenSha256: string): Promise<Dep
   const r = rows[0];
   if (!r) return null;
   return { orgId: r.organization_id, folderId: r.folder_id, linkId: r.link_id, companyName: r.company_name, folderTitle: r.folder_title, pieces: r.pieces.map((p) => ({ ...p, files: Number(p.files) })) };
+}
+
+export type FileFieldPhotoError = AddPieceFileError | "INTROUVABLE" | "PAS_UNE_PHOTO" | "EFFACEE";
+
+/**
+ * Range une photo du terrain dans une pièce du dossier de SA mission (T3.3 PR 2b, tâche 13, ADR-042) : octets copiés
+ * à l'identique (MediaStore → FolderStore), source TERRAIN, puis mêmes règles que tout ajout (`addPieceFile`).
+ * Une pièce d'un dossier qui n'est pas relié à cette mission est introuvable.
+ */
+export async function fileFieldPhoto(
+  tx: Tx,
+  i: { missionId: string; reportId: string; pieceId: string; now: Date; media: MediaStore; store: FolderStore; limits?: FolderLimitsOverride },
+): Promise<{ fileId: string; seq: number; aiStatus: AiStatus } | { error: FileFieldPhotoError }> {
+  const meta = await reportMeta(tx, i.missionId, i.reportId);
+  if (!meta) return { error: "INTROUVABLE" };
+  if (meta.kind !== "PHOTO" || meta.mime !== "image/jpeg") return { error: "PAS_UNE_PHOTO" };
+  const p = await pieceOf(tx, i.pieceId);
+  if (!p) return { error: "INTROUVABLE" };
+  const [f] = await tx.select({ missionId: folders.missionId }).from(folders).where(eq(folders.id, p.folderId));
+  if (!f || f.missionId !== i.missionId) return { error: "INTROUVABLE" };
+  if (meta.purgedAt) return { error: "EFFACEE" };
+  const bytes = await i.media.get(tx, meta.id);
+  if (!bytes) return { error: "EFFACEE" };
+  return addPieceFile(tx, { pieceId: p.id, linkId: null, source: "TERRAIN", mime: "image/jpeg", bytes, now: i.now, store: i.store, ...(i.limits ? { limits: i.limits } : {}) });
 }
 
 /** Dépôt du client : écrit sous `SYSTEM` dans l'entreprise du lien, tout revérifié par `addPieceFile` sous verrou. */

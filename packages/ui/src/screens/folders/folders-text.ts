@@ -53,10 +53,14 @@ export const FOLDER_TEXT = {
   removedPieces: "Pièces retirées",
   newLinkDone: "Nouveau lien créé : l'ancien ne marche plus.",
   revokeLink: "Couper le lien",
+  revokeConfirm: "Couper le lien ? Votre client ne pourra plus déposer. Le dossier reste ouvert.",
+  revokeYes: "Oui, couper le lien",
   linkRevoked: "Lien coupé : votre client ne peut plus déposer.",
   linkUntil: "Lien valable jusqu'au",
   noLink: "Pas encore de lien pour votre client.",
   addFolderPiece: "Ajouter une pièce",
+  downloadZip: "Télécharger le dossier",
+  zipDone: "Dossier téléchargé : les pièces et un récapitulatif.",
   archive: "Ranger",
   archiveConfirm: "Ranger ce dossier ? Le lien sera coupé et les rappels s'arrêteront.",
   archiveYes: "Oui, ranger",
@@ -84,6 +88,7 @@ export const FOLDER_TEXT = {
   erasedFile: "Fichier effacé",
   setAside: "Mis de côté",
   download: "Télécharger",
+  signPiece: "Signer ce document",
   removeFromFolder: "Retirer cette pièce du dossier",
   removed: "Pièce retirée du dossier.",
   removeConfirm: "Retirer cette pièce du dossier ? Votre client ne la verra plus. Ses fichiers restent gardés ici.",
@@ -159,6 +164,35 @@ const ERRORS: Record<string, string> = {
   LISTE_INTROUVABLE: "Cette liste de pièces n'existe plus.",
   CLIENT_INTROUVABLE: "Ce client n'existe plus.",
   PAS_DIRIGEANT: "Seul le dirigeant peut faire ceci.",
+  PAS_UNE_PHOTO: "Seule une photo peut être rangée dans le dossier.",
+  EFFACEE: "Cette photo a été effacée.",
+  FICHIER_REMPLACE: "Ce fichier a été remplacé : signez le plus récent.",
 };
 /** Message d'un refus du serveur pour les dossiers, `null` si le code n'est pas propre aux dossiers. */
 export const folderErrorText = (code: string): string | null => ERRORS[code] ?? null;
+
+const SIGNED_ELSEWHERE = "le document signé est dans « Documents signés ».";
+const SIGNED: Record<string, string> = {
+  AJOUTE: "Document signé : la version signée est dans la pièce.",
+  PAS_DE_PLACE: `Pas de place dans le dossier : ${SIGNED_ELSEWHERE}`,
+  DOSSIER_RANGE: `Dossier rangé : ${SIGNED_ELSEWHERE}`,
+  PIECE_RETIREE: `Pièce retirée du dossier : ${SIGNED_ELSEWHERE}`,
+  FICHIER_REMPLACE: `La pièce a changé depuis (refaite ou remplacée) : ${SIGNED_ELSEWHERE}`,
+};
+/** Message après la signature d'une pièce : où se trouve la version signée. */
+export const signedPieceText = (outcome: string | undefined): string => (outcome ? (SIGNED[outcome] ?? "Document signé.") : "Document signé.");
+
+/** Pièces où ranger une photo du terrain : dossier pas rangé, pièce encore ouverte qui accepte une photo. */
+export function photoTargets(
+  folders: { id: string; title: string; archived: boolean; pieces: { id: string; label: string; accept: PieceAccept; status: PieceStatus }[] }[],
+): { folderId: string; folderTitle: string; pieceId: string; label: string }[] {
+  return folders
+    .filter((f) => !f.archived)
+    .flatMap((f) =>
+      f.pieces
+        .filter((p) => p.accept !== "PDF" && p.status !== "ACCEPTEE" && p.status !== "RETIREE")
+        .map((p) => ({ folderId: f.id, folderTitle: f.title, pieceId: p.id, label: p.label })),
+    );
+}
+/** Confirmation après le rangement d'une photo du terrain. */
+export const filedPhotoText = (label: string) => `Photo rangée dans « ${label} ».`;

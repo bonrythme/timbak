@@ -11,6 +11,7 @@
     "dev:action": "tsx scripts/dev-action.ts",
     "dev:ia": "tsx scripts/dev-ia.ts",
     "dev:relances": "tsx scripts/dev-relances.ts",
+    "dev:relances-dossiers": "tsx scripts/dev-relances-dossiers.ts",
     "dev:purge-vocaux": "tsx scripts/dev-purge-vocaux.ts"
   },
   "dependencies": {

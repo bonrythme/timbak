@@ -3,6 +3,7 @@ import { appDb, ownerDb } from "@timbak/db/testing";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { processActionJob } from "../actions/process-job.js";
+import { runFolderReminderPass } from "../folders/reminder-pass.js";
 import { testServer } from "../test-support.js";
 
 /* T3.3 étape 2 (ADR-042) — envoi du lien de dépôt par email (niveau 2) : repère en base, URL seulement à l'envoi. */
@@ -164,5 +165,34 @@ describe("envoi du lien de dépôt", () => {
     const s = await setup(off);
     const r2 = await prepare(off, s.token, s.folder.id);
     expect([r2.statusCode, r2.json()]).toEqual([409, { error: "LIEN_INDISPONIBLE" }]);
+  });
+
+  it("relances (tâche 10) : rien à 07:59, une relance à 08:00 heure locale ; lien seulement copié suffit ; validée après le dépôt de toutes les pièces → rien ne part", async () => {
+    const t = testServer(app.db, new Date("2026-12-15T10:00:00Z"), { depot: DEPOT });
+    const { token, orgId, folder } = await setup(t);
+    // Lien seulement copié (pour un SMS) : c'est le premier partage, les relances partent de là.
+    expect((await req(t, "POST", `/folders/${folder.id}/link`, token, {})).statusCode).toBeLessThan(300);
+    expect((await req(t, "GET", `/folders/${folder.id}/link`, token)).statusCode).toBe(200);
+    const [shared] = await owner.db.execute<{ s: boolean }>(sql`select first_link_shared_at is not null as s from folders where id = ${folder.id}`);
+    expect(shared!.s).toBe(true);
+    await owner.db.execute(sql`update folders set first_link_shared_at = '2026-12-12T10:00:00Z' where id = ${folder.id}`);
+    const pass = (at: string) => runFolderReminderPass({ db: app.db, now: () => new Date(at), orgs: async () => [orgId] });
+    expect(await pass("2026-12-15T06:59:00Z")).toEqual({ orgs: 0, prepared: 0 }); // 07:59 à Paris
+    expect(await pass("2026-12-15T07:00:00Z")).toEqual({ orgs: 1, prepared: 1 }); // 08:00 à Paris
+    expect(await pass("2026-12-15T08:00:00Z")).toEqual({ orgs: 1, prepared: 0 });
+    const [a] = await owner.db.execute<{ id: string; sha: string; step: number; variant: string }>(sql`
+      select id, payload_sha256 as sha, (payload->>'step')::int as step, payload->>'variant' as variant
+      from pending_actions where kind = 'DEPOT_EMAIL' and payload->>'folderId' = ${folder.id}`);
+    expect(a).toMatchObject({ step: 1, variant: "RELANCE" });
+    const listed = (await req(t, "GET", "/actions", token)).json().toApprove.find((x: { id: string }) => x.id === a!.id);
+    expect(listed.payload.subject).toMatch(/^Rappel — pièces à déposer/);
+    // Le client dépose tout avant que le dirigeant valide : la relance ne part pas.
+    await owner.db.execute(sql`update folder_pieces set status = 'RECUE' where folder_id = ${folder.id}`);
+    const before = t.email.sentEmails.length;
+    t.clock.now = new Date("2026-12-15T09:00:00Z");
+    expect(await approveAndRun(t, token, { actionId: a!.id, payloadSha256: a!.sha })).toBe("FAILED");
+    expect(t.email.sentEmails.length).toBe(before);
+    const [row] = await owner.db.execute<{ outcome: string }>(sql`select outcome from pending_actions where id = ${a!.id}`);
+    expect(row!.outcome).toBe("ERREUR");
   });
 });

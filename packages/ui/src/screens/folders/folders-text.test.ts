@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FOLDER_TEXT, aiLabel, fileSourceLabel, folderErrorText, folderStateLabel, pieceStatusLabel } from "./folders-text.js";
+import { FOLDER_TEXT, photoTargets, filedPhotoText, aiLabel, signedPieceText, fileSourceLabel, folderErrorText, folderStateLabel, pieceStatusLabel } from "./folders-text.js";
 
 const FORBIDDEN = /\b(OCR|Factur-X|XFA|DSP2|BIC|RLS|EBE|BFR|SIG|LLM|IA|transcription|conforme|token|jeton|hash|empreinte|HMAC)\b/i;
 
@@ -41,6 +41,19 @@ describe("textes des dossiers administratifs", () => {
     expect(FOLDER_TEXT.newLinkConfirm).toBe("Créer un nouveau lien ? L'ancien lien ne marchera plus.");
     expect(FOLDER_TEXT.removedPieces).toBe("Pièces retirées");
     expect(FOLDER_TEXT.resendLink).toBe("Renvoyer le lien par email");
+    // Ajout de Nicolas (PR 2b) : couper le lien sans ranger le dossier.
+    expect(FOLDER_TEXT.revokeLink).toBe("Couper le lien");
+    expect(FOLDER_TEXT.revokeConfirm).toBe("Couper le lien ? Votre client ne pourra plus déposer. Le dossier reste ouvert.");
+    expect(FOLDER_TEXT.revokeYes).toBe("Oui, couper le lien");
+  });
+
+  it("signer une pièce : où est allée la version signée (tâche 12)", () => {
+    expect(FOLDER_TEXT.signPiece).toBe("Signer ce document");
+    expect(signedPieceText("AJOUTE")).toBe("Document signé : la version signée est dans la pièce.");
+    expect(signedPieceText("PAS_DE_PLACE")).toBe("Pas de place dans le dossier : le document signé est dans « Documents signés ».");
+    expect(signedPieceText("DOSSIER_RANGE")).toBe("Dossier rangé : le document signé est dans « Documents signés ».");
+    expect(signedPieceText("PIECE_RETIREE")).toBe("Pièce retirée du dossier : le document signé est dans « Documents signés ».");
+    expect(signedPieceText(undefined)).toBe("Document signé.");
   });
 
   it("aucun mot technique interdit", () => {
@@ -52,5 +65,19 @@ describe("textes des dossiers administratifs", () => {
     ];
     for (const t of all) expect(t).not.toMatch(FORBIDDEN);
     expect(Object.values(FOLDER_TEXT).join(" ")).not.toMatch(/Dossiers? primes?/i);
+  });
+
+  it("photo du terrain : seules les pièces ouvertes qui prennent une photo, dans un dossier pas rangé", () => {
+    const piece = (id: string, accept: "PHOTO" | "PDF" | "LES_DEUX", status: "A_DEPOSER" | "RECUE" | "A_REFAIRE" | "ACCEPTEE" | "RETIREE") => ({ id, label: `P${id}`, accept, status });
+    const folders = [
+      { id: "f1", title: "Pose", archived: false, pieces: [piece("1", "PHOTO", "A_DEPOSER"), piece("2", "PDF", "A_DEPOSER"), piece("3", "LES_DEUX", "RECUE"), piece("4", "PHOTO", "ACCEPTEE"), piece("5", "PHOTO", "RETIREE"), piece("6", "LES_DEUX", "A_REFAIRE")] },
+      { id: "f2", title: "Ancien", archived: true, pieces: [piece("7", "PHOTO", "A_DEPOSER")] },
+    ];
+    expect(photoTargets(folders).map((t) => t.pieceId)).toEqual(["1", "3", "6"]);
+    expect(photoTargets(folders)[0]).toEqual({ folderId: "f1", folderTitle: "Pose", pieceId: "1", label: "P1" });
+    expect(signedPieceText("FICHIER_REMPLACE")).toBe("La pièce a changé depuis (refaite ou remplacée) : le document signé est dans « Documents signés ».");
+    expect(filedPhotoText("Photo après travaux")).toBe("Photo rangée dans « Photo après travaux ».");
+    expect(folderErrorText("PAS_UNE_PHOTO")).toBe("Seule une photo peut être rangée dans le dossier.");
+    expect(folderErrorText("EFFACEE")).toBe("Cette photo a été effacée.");
   });
 });

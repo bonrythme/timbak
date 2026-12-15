@@ -25,7 +25,8 @@ export function SignerDocument(props: {
   id: string | null;
   base: SignBase;
   onImported: (id: string) => void;
-  onSigned: (id: string) => void;
+  /** `folder` : pièce d'un dossier administratif, où est allée la version signée. */
+  onSigned: (id: string, folder?: string) => void;
   onList: () => void;
   onSignature: () => void;
   onIdentity: () => void;
@@ -140,7 +141,7 @@ function ImportDocument(props: { api: ApiClient; onImported: (id: string) => voi
 
 type Ready = { doc: ExternalDocumentDto; seq: number; sha256: string; latestSeq: number; bytes: Uint8Array };
 
-function PlaceBlocks(props: { api: ApiClient; id: string; base: SignBase; onSigned: (id: string) => void; onSignature: () => void; onIdentity: () => void; onBack: () => void }) {
+function PlaceBlocks(props: { api: ApiClient; id: string; base: SignBase; onSigned: (id: string, folder?: string) => void; onSignature: () => void; onIdentity: () => void; onBack: () => void }) {
   const [ready, setReady] = useState<Ready | null>(null);
   const [reload, setReload] = useState(0);
   const [hasSignature, setHasSignature] = useState<boolean | null>(null);
@@ -216,8 +217,8 @@ function PlaceBlocks(props: { api: ApiClient; id: string; base: SignBase; onSign
     if (!ready) return;
     setBusy(true);
     try {
-      await props.api.signDocument(ready.doc.id, { expectedSha256: ready.sha256, baseSeq: ready.seq, expectedLatestSeq: ready.latestSeq, placements });
-      props.onSigned(ready.doc.id);
+      const r = await props.api.signDocument(ready.doc.id, { expectedSha256: ready.sha256, baseSeq: ready.seq, expectedLatestSeq: ready.latestSeq, placements });
+      props.onSigned(ready.doc.id, r.folder);
     } catch (e) {
       const code = e instanceof ApiError ? e.code : "AUTRE";
       setError({ text: e instanceof ApiError && e.status !== 0 ? signErrorText(code) : errorMessage(e), code });

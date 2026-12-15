@@ -356,6 +356,13 @@ export function reminderPassAfter(adminEmail: string, numbers: readonly string[]
   return JSON.parse(out.trim().split("\n").at(-1)!) as { prepared: number };
 }
 
+/** Recule le premier envoi du lien des dossiers ouverts puis lance le passage des relances de dossiers (base locale, T3.3). */
+export function folderReminderPassAfter(adminEmail: string, days: number): { prepared: number } {
+  const args = ["--filter", "@timbak/api", "--silent", "dev:relances-dossiers", "--", "--email", adminEmail, "--days", String(days)];
+  const out = execFileSync("pnpm", args, { encoding: "utf8", env: { ...process.env, TIMBAK_DEV_SCRIPTS: "1", DATABASE_URL: process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak" } });
+  return JSON.parse(out.trim().split("\n").at(-1)!) as { prepared: number };
+}
+
 /** PDF d'essai écrit à la main (aucune bibliothèque dans l'application) : pages A4, la 2e tournée de 90° si demandé. */
 /** PDF écrit à la main ; `note` ajoute sur la page une annotation (carré rouge dessiné, 300..400 × 400..500 pt) comme en ajoutent les outils « remplir et signer ». */
 export function testPdf(pages: { text: string; rotate?: number; note?: boolean }[]): Buffer {

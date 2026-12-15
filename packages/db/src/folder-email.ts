@@ -1,5 +1,5 @@
 import { depotEmailText, linkMarkCount, type DepotEmailDraft, type DepotEmailRequest } from "@timbak/shared";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Tx } from "./org-context.js";
 import { createPendingAction, rejectPendingAction, withdrawPendingAction } from "./pending-actions.js";
 import { folderLinks, folderPieces, folders } from "./schema/folders.js";
@@ -22,6 +22,39 @@ async function piecesToRequest(tx: Tx, folderId: string) {
     .from(folderPieces)
     .where(and(eq(folderPieces.folderId, folderId), inArray(folderPieces.status, [...OPEN_STATUSES])))
     .orderBy(asc(folderPieces.position));
+}
+
+/**
+ * Relecture Fable (PR 2b) : une relance automatique en attente qui ne dit plus vrai (pièces demandées changées, lien
+ * coupé ou remplacé, dossier rangé ou complet) est retirée tout de suite, sans nom (ne consomme pas l'étape) ; le
+ * passage horaire suivant la refait juste si elle est encore due. Rien ne part sans validation du dirigeant.
+ */
+export async function withdrawStaleRelances(tx: Tx, folderId: string, now: Date = new Date()): Promise<number> {
+  const pending = await tx
+    .select({ id: pendingActions.id, payload: pendingActions.payload })
+    .from(pendingActions)
+    .where(
+      and(
+        eq(pendingActions.kind, "DEPOT_EMAIL"),
+        eq(pendingActions.status, "PENDING_APPROVAL"),
+        sql`${pendingActions.payload}->>'folderId' = ${folderId}`,
+        sql`${pendingActions.payload}->>'variant' = 'RELANCE'`,
+      ),
+    );
+  if (pending.length === 0) return 0;
+  const [f] = await tx.select({ archivedAt: folders.archivedAt }).from(folders).where(eq(folders.id, folderId));
+  const [link] = await tx
+    .select({ id: folderLinks.id })
+    .from(folderLinks)
+    .where(and(eq(folderLinks.folderId, folderId), isNull(folderLinks.revokedAt), gt(folderLinks.expiresAt, now)));
+  const wanted = (await piecesToRequest(tx, folderId)).map((p) => p.id).sort().join(",");
+  let n = 0;
+  for (const a of pending) {
+    const pl = a.payload as { linkId?: string; pieceIds?: string[] };
+    const same = !!f && !f.archivedAt && !!link && pl.linkId === link.id && wanted !== "" && [...(pl.pieceIds ?? [])].sort().join(",") === wanted;
+    if (!same && (await withdrawPendingAction(tx, a.id))) n++;
+  }
+  return n;
 }
 
 function recipientName(name: string | null | undefined): string | undefined {

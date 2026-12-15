@@ -1,6 +1,7 @@
 import {
   activeFolderLink,
   addPiece,
+  createExternalDocument,
   archiveFolder,
   archivePieceList,
   createFolderLink,
@@ -9,12 +10,14 @@ import {
   getDepotEmailDraft,
   prepareDepotEmail,
   eraseFile,
+  existingSignCopy,
   getFolder,
   listFolders,
   listPieceLists,
   markFolderLinkShared,
   openFolder,
   organizations,
+  orgTerritory,
   PostgresFolderStore,
   readFolderFile,
   recheckFile,
@@ -41,8 +44,13 @@ import {
   pieceItemSchema,
   pieceListDtoSchema,
   pieceListWriteSchema,
+  TERRITORY_TIMEZONE,
   type FolderDto,
 } from "@timbak/shared";
+import { folderZipPlan } from "../folders/zip-plan.js";
+import { folderSummaryPdf } from "../pdf/folder-summary.js";
+import { inspectExternalPdf } from "../pdf/sign-external.js";
+import { storeZip, type ZipEntry } from "../zip/store-zip.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
@@ -56,7 +64,7 @@ import type { FolderEnqueue } from "../folders/jobs.js";
 const ADMIN_ONLY: { access: "auth"; roles: Role[] } = { access: "auth", roles: ["ADMIN"] };
 const ctxOf = (a: AuthContext): OrgContext => ({ orgId: a.orgId, userId: a.userId, role: a.role });
 const store = new PostgresFolderStore();
-const listQuerySchema = z.object({ archived: z.enum(["0", "1"]).optional(), clientId: z.uuid().optional() }).strict();
+const listQuerySchema = z.object({ archived: z.enum(["0", "1"]).optional(), clientId: z.uuid().optional(), missionId: z.uuid().optional() }).strict();
 
 export interface FolderDeps {
   db: Db;
@@ -79,6 +87,17 @@ class Refused extends Error {
 const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" };
 
 /** Nom de fichier sûr pour l'en-tête : repli ASCII + forme encodée, rien qui casse l'en-tête. */
+/** Téléchargement de l'archive : nom ASCII de repli + nom UTF-8 (RFC 6266). */
+export function zipDisposition(name: string): string {
+  const clean = name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029"\\/;]/g, " ");
+  const ascii = clean
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9 ._()-]/g, "_");
+  const encoded = encodeURIComponent(clean).replace(/[!'()*~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
 export function fileDisposition(label: string, seq: number, mime: string): string {
   const name = `${label} ${seq}.${EXT[mime] ?? "bin"}`.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029"\\/;]/g, " ");
   const ascii = name
@@ -124,7 +143,7 @@ export function folderDto(f: FolderDetail): FolderDto {
         aiStatus: x.aiStatus,
         aiVerdict: x.aiVerdict,
         aiMotif: x.aiMotif,
-        canRecheck: x.purgedAt === null && (x.aiStatus === "FAITE" || x.aiStatus === "ECHEC" || x.aiStatus === "SAUTEE") && x.aiReruns < 1,
+        canRecheck: x.purgedAt === null && x.source !== "SIGNATURE" && (x.aiStatus === "FAITE" || x.aiStatus === "ECHEC" || x.aiStatus === "SAUTEE") && x.aiReruns < 1,
       })),
     })),
   };
@@ -196,7 +215,7 @@ export function folderRoutes(app: FastifyInstance, deps: FolderDeps): void {
   app.get("/folders", { config: ADMIN_ONLY }, async (req, reply) => {
     const q = listQuerySchema.safeParse(req.query);
     if (!q.success) return refuse(reply, 400, "DONNEES_INVALIDES");
-    const rows = await run(authOf(req), (tx) => listFolders(tx, { archived: q.data.archived === "1", ...(q.data.clientId ? { clientId: q.data.clientId } : {}) }));
+    const rows = await run(authOf(req), (tx) => listFolders(tx, { archived: q.data.archived === "1", ...(q.data.clientId ? { clientId: q.data.clientId } : {}), ...(q.data.missionId ? { missionId: q.data.missionId } : {}) }));
     return rows.map((r) =>
       folderListItemDtoSchema.parse({ id: r.id, title: r.title, clientName: r.clientName, state: r.state, openedAt: r.openedAt.toISOString(), archived: r.archivedAt !== null, piecesAsked: r.piecesAsked, piecesAccepted: r.piecesAccepted }),
     );
@@ -262,6 +281,73 @@ export function folderRoutes(app: FastifyInstance, deps: FolderDeps): void {
       .header("content-disposition", fileDisposition(file.label, file.seq, file.mime))
       .type(file.mime)
       .send(file.content);
+  });
+
+  // Signer une pièce PDF (tâche 12) : copie du fichier dans « Documents signés », mêmes contrôles qu'à l'import.
+  app.post<{ Params: { id: string; fileId: string } }>("/folders/:id/files/:fileId/sign", { config: ADMIN_ONLY }, async (req, reply) => {
+    const a = authOf(req);
+    const r = await run(a, async (tx): Promise<{ status: number; error: string } | { documentId: string }> => {
+      const f = await getFolder(tx, req.params.id);
+      const piece = f?.pieces.find((p) => p.files.some((x) => x.id === req.params.fileId));
+      if (!f || !piece || piece.status === "RETIREE") return { status: 404, error: "INTROUVABLE" };
+      if (f.archivedAt) return { status: 409, error: "DOSSIER_RANGE" };
+      const file = await readFolderFile(tx, f.id, req.params.fileId, store);
+      if (!file) return { status: 404, error: "INTROUVABLE" };
+      if (!file.content) return { status: 410, error: "FICHIER_EFFACE" };
+      if (file.mime !== "application/pdf") return { status: 400, error: "FORMAT_REFUSE" };
+      if (piece.files.find((x) => x.id === req.params.fileId)?.supersededAt) return { status: 409, error: "FICHIER_REMPLACE" };
+      const already = await existingSignCopy(tx, req.params.fileId);
+      if (already) return { documentId: already };
+      const inspected = await inspectExternalPdf(file.content);
+      if (!inspected.ok) return { status: inspected.reason === "TROP_GROS" ? 413 : 400, error: inspected.reason };
+      const c = await createExternalDocument(tx, {
+        title: piece.label.slice(0, 120),
+        clientId: f.clientId,
+        pdf: file.content,
+        pageCount: inspected.pageCount,
+        hasPriorSignature: inspected.hasPriorSignature,
+        folderFileId: req.params.fileId,
+        by: a.userId,
+        now: deps.now(),
+      });
+      if ("error" in c) return { status: c.error === "PLACE_PLEINE" ? 413 : 404, error: c.error };
+      return { documentId: c.id };
+    });
+    if ("error" in r) return refuse(reply, r.status, r.error);
+    return reply.code(201).send(r);
+  });
+
+  // Export pour le dirigeant (tâche 11) : récapitulatif + fichiers retenus, archive « stockage » sans compression.
+  app.get<{ Params: { id: string } }>("/folders/:id/zip", { config: ADMIN_ONLY }, async (req, reply) => {
+    const at = deps.now();
+    const out = await run(authOf(req), async (tx) => {
+      const f = await getFolder(tx, req.params.id);
+      if (!f) return null;
+      const [org] = await tx.select({ name: organizations.name, legalName: organizations.legalName, siret: organizations.siret }).from(organizations);
+      const territory = await orgTerritory(tx);
+      const plan = folderZipPlan(f.pieces, f.title);
+      const files: ZipEntry[] = [];
+      for (const x of plan.files) {
+        const content = await store.get(tx, x.fileId);
+        if (content) files.push({ name: x.name, data: content, date: x.receivedAt });
+      }
+      const summary = await folderSummaryPdf({
+        company: { legalName: org?.legalName || org?.name || "", siret: org?.siret ?? null },
+        title: f.title,
+        clientName: f.clientName,
+        territory,
+        at,
+        rows: plan.summary,
+      });
+      return { zipName: plan.zipName, zip: storeZip([{ name: "Récapitulatif.pdf", data: summary, date: at }, ...files], TERRITORY_TIMEZONE[territory]) };
+    });
+    if (!out) return refuse(reply, 404, "INTROUVABLE");
+    return reply
+      .header("x-content-type-options", "nosniff")
+      .header("cache-control", "private, no-store")
+      .header("content-disposition", zipDisposition(out.zipName))
+      .type("application/zip")
+      .send(out.zip);
   });
 
   app.post<{ Params: { id: string; fileId: string } }>("/folders/:id/files/:fileId/recheck", { config: ADMIN_ONLY }, async (req, reply) => {
