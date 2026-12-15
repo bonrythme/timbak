@@ -18,6 +18,9 @@ import { documentRoutes } from "./routes/documents.js";
 import { folderRoutes } from "./routes/folders.js";
 import { DEPOT_CSP, depotRoutes } from "./routes/depot.js";
 import { agendaFeedRoutes } from "./routes/agenda-feed.js";
+import { planningRoutes } from "./routes/planning.js";
+import type { CalendarEnqueue } from "./calendar/bull-calendar.js";
+import { fakeFetcher, liveFetcher, refreshCalendar } from "./calendar/refresh.js";
 import type { FolderEnqueue } from "./folders/jobs.js";
 import type { DepotLinkConfig } from "./folders/depot-link.js";
 import { quoteDictationRoutes } from "./routes/quote-dictation.js";
@@ -64,6 +67,8 @@ export interface ServerDeps {
   depot?: DepotLinkConfig | null;
   /** Planning (T4.1, ADR-044) : clés des agendas, adresse publique du flux. Absent : clés de développement. */
   agenda?: AgendaConfig;
+  /** Lecture d'un agenda en file (BullMQ). Absent : lecture faite sur place, sans attendre (tests). */
+  calendarEnqueue?: CalendarEnqueue | null;
   /** Avis automatique sur les pièces déposées (T3.3, ADR-042) : absent = pas d'avis. */
   folderEnqueue?: FolderEnqueue | null;
   /** Plafond du ZIP « Pour mon comptable » (ADR-043), 300 Mo par défaut ; réglable pour les tests. */
@@ -192,7 +197,13 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   documentRoutes(app, { db: deps.db, now });
   folderRoutes(app, { db: deps.db, now, depot: deps.depot ?? null, folderEnqueue: deps.folderEnqueue ?? null });
   depotRoutes(app, { db: deps.db, now, depot: deps.depot ?? null, folderEnqueue: deps.folderEnqueue ?? null });
-  agendaFeedRoutes(app, { db: deps.db, now, agenda: deps.agenda ?? loadAgenda({}, false) });
+  const agenda = deps.agenda ?? loadAgenda({}, false);
+  agendaFeedRoutes(app, { db: deps.db, now, agenda });
+  const inlineRefresh: CalendarEnqueue = async (orgId, sourceId) => {
+    const fetcher = agenda.fake ? fakeFetcher(now) : liveFetcher();
+    void refreshCalendar({ db: deps.db, urlKey: agenda.urlKey, fetcher, now }, orgId, sourceId).catch(() => app.log.warn("agenda_lecture_erreur"));
+  };
+  planningRoutes(app, { db: deps.db, now, agenda, calendarEnqueue: deps.calendarEnqueue ?? inlineRefresh });
   quoteDictationRoutes(app, { db: deps.db, now, llm: deps.llm ?? null, transcriber: deps.transcriber ?? null });
 
   return app;
