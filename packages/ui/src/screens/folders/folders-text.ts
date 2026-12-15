@@ -59,6 +59,8 @@ export const FOLDER_TEXT = {
   linkUntil: "Lien valable jusqu'au",
   noLink: "Pas encore de lien pour votre client.",
   addFolderPiece: "Ajouter une pièce",
+  downloadZip: "Télécharger le dossier",
+  zipDone: "Dossier téléchargé : les pièces et un récapitulatif.",
   archive: "Ranger",
   archiveConfirm: "Ranger ce dossier ? Le lien sera coupé et les rappels s'arrêteront.",
   archiveYes: "Oui, ranger",

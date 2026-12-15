@@ -15,6 +15,7 @@ import {
   markFolderLinkShared,
   openFolder,
   organizations,
+  orgTerritory,
   PostgresFolderStore,
   readFolderFile,
   recheckFile,
@@ -41,8 +42,12 @@ import {
   pieceItemSchema,
   pieceListDtoSchema,
   pieceListWriteSchema,
+  TERRITORY_TIMEZONE,
   type FolderDto,
 } from "@timbak/shared";
+import { folderZipPlan } from "../folders/zip-plan.js";
+import { folderSummaryPdf } from "../pdf/folder-summary.js";
+import { storeZip, type ZipEntry } from "../zip/store-zip.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
@@ -79,6 +84,17 @@ class Refused extends Error {
 const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" };
 
 /** Nom de fichier sûr pour l'en-tête : repli ASCII + forme encodée, rien qui casse l'en-tête. */
+/** Téléchargement de l'archive : nom ASCII de repli + nom UTF-8 (RFC 6266). */
+export function zipDisposition(name: string): string {
+  const clean = name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029"\\/;]/g, " ");
+  const ascii = clean
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9 ._()-]/g, "_");
+  const encoded = encodeURIComponent(clean).replace(/[!'()*~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
 export function fileDisposition(label: string, seq: number, mime: string): string {
   const name = `${label} ${seq}.${EXT[mime] ?? "bin"}`.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029"\\/;]/g, " ");
   const ascii = name
@@ -262,6 +278,39 @@ export function folderRoutes(app: FastifyInstance, deps: FolderDeps): void {
       .header("content-disposition", fileDisposition(file.label, file.seq, file.mime))
       .type(file.mime)
       .send(file.content);
+  });
+
+  // Export pour le dirigeant (tâche 11) : récapitulatif + fichiers retenus, archive « stockage » sans compression.
+  app.get<{ Params: { id: string } }>("/folders/:id/zip", { config: ADMIN_ONLY }, async (req, reply) => {
+    const at = deps.now();
+    const out = await run(authOf(req), async (tx) => {
+      const f = await getFolder(tx, req.params.id);
+      if (!f) return null;
+      const [org] = await tx.select({ name: organizations.name, legalName: organizations.legalName, siret: organizations.siret }).from(organizations);
+      const territory = await orgTerritory(tx);
+      const plan = folderZipPlan(f.pieces, f.title);
+      const files: ZipEntry[] = [];
+      for (const x of plan.files) {
+        const content = await store.get(tx, x.fileId);
+        if (content) files.push({ name: x.name, data: content, date: x.receivedAt });
+      }
+      const summary = await folderSummaryPdf({
+        company: { legalName: org?.legalName || org?.name || "", siret: org?.siret ?? null },
+        title: f.title,
+        clientName: f.clientName,
+        territory,
+        at,
+        rows: plan.summary,
+      });
+      return { zipName: plan.zipName, zip: storeZip([{ name: "Récapitulatif.pdf", data: summary, date: at }, ...files], TERRITORY_TIMEZONE[territory]) };
+    });
+    if (!out) return refuse(reply, 404, "INTROUVABLE");
+    return reply
+      .header("x-content-type-options", "nosniff")
+      .header("cache-control", "private, no-store")
+      .header("content-disposition", zipDisposition(out.zipName))
+      .type("application/zip")
+      .send(out.zip);
   });
 
   app.post<{ Params: { id: string; fileId: string } }>("/folders/:id/files/:fileId/recheck", { config: ADMIN_ONLY }, async (req, reply) => {

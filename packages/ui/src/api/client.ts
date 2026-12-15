@@ -341,6 +341,7 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     removeFolderPiece: (id: string, pieceId: string) => call<{ ok: true }>("POST", `/folders/${id}/pieces/${pieceId}/remove`, {}),
     decidePiece: (id: string, pieceId: string, req: PieceDecisionRequest) => call<{ ok: true }>("POST", `/folders/${id}/pieces/${pieceId}/decision`, req),
     folderFile: (id: string, fileId: string) => blob(`/folders/${id}/files/${fileId}`),
+    folderZip: (id: string) => blob(`/folders/${id}/zip`),
     recheckFolderFile: (id: string, fileId: string) => call<{ ok: true }>("POST", `/folders/${id}/files/${fileId}/recheck`, {}),
     eraseFolderFile: (id: string, fileId: string) => call<{ ok: true }>("POST", `/folders/${id}/files/${fileId}/erase`, {}),
     archiveFolder: (id: string) => call<{ ok: true }>("POST", `/folders/${id}/archive`, {}),

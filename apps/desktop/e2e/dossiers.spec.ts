@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, randomSiret, sentEmails, signedQuoteViaApi, signupViaApi, testPdf, watchErrors } from "./support.js";
 
@@ -161,6 +161,15 @@ test("dossier administratif : liste liée, accord du devis, lien envoyé, dépô
   const redo = client.locator("li").filter({ has: client.getByRole("heading", { name: "Photo du compteur à vérifier" }) });
   await expect(redo).toContainText("À refaire : Le compteur doit être entier sur la photo.");
   await expect(client.locator("li").filter({ has: client.getByRole("heading", { name: "Avis d'imposition" }) })).toContainText("Reçue et acceptée");
+
+  // Export du dossier (tâche 11) : une archive avec le récapitulatif et les pièces.
+  const [zip] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Télécharger le dossier" }).click()]);
+  expect(zip.suggestedFilename()).toBe("Dossier - Dossier de pose.zip");
+  const zipBytes = readFileSync((await zip.path())!);
+  expect(zipBytes.subarray(0, 4).toString("latin1")).toBe("PK\x03\x04");
+  expect(zipBytes.includes(Buffer.from("Récapitulatif.pdf"))).toBe(true);
+  expect(zipBytes.includes(Buffer.from("01 - Avis d'imposition.pdf"))).toBe(true);
+  await expect(page.getByText("Dossier téléchargé : les pièces et un récapitulatif.")).toBeVisible();
 
   // Des pièces restent à refaire : le lien peut être renvoyé par email.
   await expect(page.getByRole("button", { name: "Renvoyer le lien par email" })).toBeVisible();

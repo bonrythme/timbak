@@ -87,6 +87,29 @@ export function DossierFiche(props: {
     }
   }
 
+  /** Archive pour le dossier du client ou le comptable : pièces retenues + récapitulatif. */
+  async function downloadZip() {
+    if (!f) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const b = await props.api.folderZip(f.id);
+      if (!b) return setError({ text: errorMessage(null), identity: false });
+      const url = URL.createObjectURL(b);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Dossier - ${f.title}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setNotice(FOLDER_TEXT.zipDone);
+    } catch (e) {
+      setError({ text: errText(e), identity: false });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function addPiece(e: FormEvent) {
     e.preventDefault();
     if (!f || !adding) return;
@@ -282,6 +305,11 @@ export function DossierFiche(props: {
         {!f.archived && !adding && pieces.length < FOLDER_LIMITS.piecesMax && (
           <Button variant="secondary" onClick={() => setAdding({ label: "", instructions: "", accept: "LES_DEUX", checks: ["LISIBLE"] })} disabled={busy}>
             {FOLDER_TEXT.addFolderPiece}
+          </Button>
+        )}
+        {f.pieces.some((p) => p.status !== "RETIREE" && p.files.some((x) => !x.erased)) && (
+          <Button variant="secondary" onClick={() => void downloadZip()} disabled={busy}>
+            {FOLDER_TEXT.downloadZip}
           </Button>
         )}
         {!f.archived && !confirmArchive && (
