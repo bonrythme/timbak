@@ -40,3 +40,20 @@ export function parseSearchQuery(raw: string): ParsedQuery | null {
 export function likePattern(text: string): string {
   return `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
+
+/** Nombre de mots comparés au plus (T4.1, décision de Nicolas). */
+export const SEARCH_MAX_WORDS = 5;
+
+/**
+ * Mots de la saisie, repliés, dans l'ordre : 5 au plus, chaînes vides et doublons retirés. Aucun mot court n'est retiré
+ * (« De La Tour » garde « de » et « la »). Chaque mot doit se trouver dans le même champ (`AND`), dans n'importe quel ordre.
+ */
+export function searchWords(raw: string): string[] {
+  const out: string[] = [];
+  for (const w of foldText(raw).split(/\s+/)) {
+    if (w.length === 0 || out.includes(w)) continue;
+    out.push(w);
+    if (out.length === SEARCH_MAX_WORDS) break;
+  }
+  return out;
+}

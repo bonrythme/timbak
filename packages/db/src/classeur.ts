@@ -4,6 +4,7 @@ import {
   FOLD_FROM,
   FOLD_TO,
   likePattern,
+  searchWords,
   OVERVIEW_PREVIEW,
   SEARCH_GROUPS,
   SEARCH_LIMIT,
@@ -110,10 +111,12 @@ const folded = (col: ReturnType<typeof sql>) => sql`lower(translate(${col}, ${FO
 
 /** Recherche globale : 20 résultats au plus, groupés dans l'ordre de `SEARCH_GROUPS`, groupes vides absents. */
 export async function searchAll(tx: Tx, q: ParsedQuery): Promise<SearchResultDto> {
-  const text = q.text.length >= 2 ? likePattern(q.text) : null;
+  // Mots dans le désordre (T4.1) : chaque mot doit se trouver dans le même champ, `AND` de `LIKE` échappés.
+  const words = q.text.length >= 2 ? searchWords(q.text).map(likePattern) : [];
   const num = q.number ? likePattern(q.number) : null;
   const amount = q.amountCents;
-  const textMatch = (col: ReturnType<typeof sql>) => (text ? sql`${folded(col)} like ${text} escape '\\'` : sql`false`);
+  const textMatch = (col: ReturnType<typeof sql>) =>
+    words.length > 0 ? sql`(${sql.join(words.map((w) => sql`${folded(col)} like ${w} escape '\\'`), sql` and `)})` : sql`false`;
   const numMatch = (col: ReturnType<typeof sql>) => (num ? sql`upper(${col}) like ${num} escape '\\'` : sql`false`);
   /** Numéro égal ou qui finit par la saisie : en tête de son groupe (« 12 » trouve F-2026-0012 avant F-2026-0120). */
   const numFirst = (col: ReturnType<typeof sql>) => (q.number ? sql`(upper(${col}) like ${likeEnd(q.number)} escape '\\') desc,` : sql``);
