@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type BrowserContextOptions, type Page } from "@playwright/test";
 import { API, checkReadable, FORBIDDEN_WORDS, lastCodeFor, uniqueEmail, watchErrors } from "./support.js";
 
 /* T3.1 — Mode Terrain : code d'accès, mission ouverte directement, Photo et Vocal, contraste ≥ 7:1, déconnexion. */
@@ -139,7 +139,7 @@ test("Mode Terrain : la mission s'ouvre directement, photo et vocal partent apr�
   expect(errors.filter((e) => !e.includes("401"))).toEqual([]);
 
   // Une collègue non assignée ne voit rien.
-  const other = await (await browser.newContext({ ...test.info().project.use })).newPage();
+  const other = await (await browser.newContext(test.info().project.use as BrowserContextOptions)).newPage();
   await pair(other, lea.code);
   await expect(other.getByText("Aucun chantier pour vous en ce moment.")).toBeVisible();
   await shot(other, "terrain-05-collegue");
