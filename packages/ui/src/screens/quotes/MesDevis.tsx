@@ -81,6 +81,7 @@ export function MesDevis(props: {
   return (
     <StepScreen step={null} title="Mes devis">
       {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt)}</Message>}
+      {offline.volatile && <Message tone="warning">Hors-ligne indisponible sur cet appareil : sans réseau, un brouillon n'est gardé que tant que l'application reste ouverte.</Message>}
       {error && <Message tone="warning">{error}</Message>}
       {quotes !== null && rows.length === 0 && <p className="text-base text-text-body">Aucun devis pour l'instant. Votre premier devis prend deux minutes.</p>}
       <ul className="flex flex-col gap-2" aria-label="Devis">

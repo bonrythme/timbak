@@ -190,3 +190,18 @@ describe("401 vu ailleurs que par le moteur (revue I6)", () => {
     expect(await raw.cache.get("clients")).toBeNull();
   });
 });
+
+describe("stockage de l'appareil plein ou en panne (revue I4)", () => {
+  it("première écriture refusée (quota) → session en mémoire, l'application reste en ligne", async () => {
+    const { startOfflineSession } = await import("./session.js");
+    const backing = createMemoryOfflineStore();
+    backing.putScope = async () => {
+      throw new DOMException("plein", "QuotaExceededError");
+    };
+    const s = await startOfflineSession({ backing, userId: "u1", organizationId: null, api: fakeApi(async () => worker("u1")), onSession: () => undefined });
+    expect(s.volatile).toBe(true);
+    await s.store.outbox.put({ ...item("x") });
+    expect(await s.store.outbox.count()).toBe(1);
+    s.close();
+  });
+});

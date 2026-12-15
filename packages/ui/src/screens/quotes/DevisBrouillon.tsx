@@ -314,6 +314,7 @@ export function DevisBrouillon(props: {
       <p role="status" className={`text-base ${saveState === "saved" ? "text-text-muted" : "text-status-pending"}`}>
         {saveText}
       </p>
+      {offline.volatile && <Message tone="warning">Hors-ligne indisponible sur cet appareil : sans réseau, un brouillon n'est gardé que tant que l'application reste ouverte.</Message>}
       {notice && <p role="status" className="text-base text-status-pending">{notice}</p>}
       {error && <Message tone="warning">{error}</Message>}
       {props.fromDictation && (

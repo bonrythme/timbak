@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { ApiError, type ApiClient } from "../api/client.js";
 import { createMemoryOfflineStore } from "./memory-store.js";
 import { lockScope, openScope, ScopeLocked, sweepLockedScopes, unlockScope } from "./scopes.js";
-import { OfflineUnavailable, type OfflineStore, type ScopedStore } from "./store.js";
+import type { OfflineStore, ScopedStore } from "./store.js";
 import { createSyncEngine, type SyncEngine } from "./sync.js";
 
 /*
@@ -39,13 +39,14 @@ export async function startOfflineSession(o: {
   let store: ScopedStore;
   try {
     store = await openScope(o.backing, o.userId, o.organizationId);
+    // Rien ne reste « programmé » ou « en cours d'envoi » d'une session précédente (ajustement 1 de Nicolas).
+    await store.outbox.recover();
   } catch (e) {
-    if (!(e instanceof OfflineUnavailable)) throw e;
+    // Verrou après 401 : jamais contourné. Toute autre panne (refus, quota, base abîmée) : on reste en ligne (revue I4).
+    if (e instanceof ScopeLocked) throw e;
     volatile = true;
     store = await openScope(createMemoryOfflineStore(), o.userId, o.organizationId);
   }
-  // Rien ne reste « programmé » ou « en cours d'envoi » d'une session précédente (ajustement 1 de Nicolas).
-  await store.outbox.recover();
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((f) => f());
   let savedOffset = (await store.cache.get<number>(CLOCK_KEY).catch(() => null))?.value ?? null;
