@@ -55,10 +55,18 @@ export function jpegSize(b: Uint8Array): { width: number; height: number } | nul
 const MAX_FUTURE_MS = 10 * 60_000;
 const MAX_PAST_MS = 7 * 24 * 3_600_000;
 
+/** Pourquoi une heure de prise est refusée (T3.2 : codes distincts pour l'appareil), ou null si elle est acceptée. */
+export function capturedAtProblem(iso: string, now: Date): null | "TROP_ANCIENNE" | "HEURE_FUTURE" | "INVALIDE" {
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(iso)) return "INVALIDE";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "INVALIDE";
+  const d = t - now.getTime();
+  if (d > MAX_FUTURE_MS) return "HEURE_FUTURE";
+  if (d < -MAX_PAST_MS) return "TROP_ANCIENNE";
+  return null;
+}
+
 /** Heure de prise acceptée : au plus 10 min dans le futur et 7 jours dans le passé. */
 export function validateCapturedAt(iso: string, now: Date): boolean {
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return false;
-  const d = t - now.getTime();
-  return d <= MAX_FUTURE_MS && d >= -MAX_PAST_MS;
+  return capturedAtProblem(iso, now) === null;
 }
