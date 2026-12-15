@@ -1,4 +1,4 @@
-import type { AdminMissionDTO, MissionDraft, TradePack } from "@timbak/shared";
+import type { AdminMissionDTO, ExternalDocumentDto, MissionDraft, TradePack } from "@timbak/shared";
 import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, ClientDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, StatusRequestBody } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient, errorMessage, type TokenStorage } from "./api/client.js";
@@ -25,6 +25,11 @@ import { DevisBrouillon, type FromDictation } from "./screens/quotes/DevisBrouil
 import { DicterDevis } from "./screens/quotes/DicterDevis.js";
 import { DevisSigne } from "./screens/quotes/DevisSigne.js";
 import { EnvoyerDevis, type QuoteEmailForm } from "./screens/quotes/EnvoyerDevis.js";
+import { DocumentSigne } from "./screens/documents/DocumentSigne.js";
+import { DOC_TEXT } from "./screens/documents/documents-text.js";
+import { EnvoyerDocument } from "./screens/documents/EnvoyerDocument.js";
+import { MesDocuments } from "./screens/documents/MesDocuments.js";
+import { SignerDocument, type SignBase } from "./screens/documents/SignerDocument.js";
 import { MesDevis } from "./screens/quotes/MesDevis.js";
 import { ReglagesDevis } from "./screens/quotes/ReglagesDevis.js";
 import { ClientAPaye } from "./screens/invoices/ClientAPaye.js";
@@ -119,6 +124,10 @@ type View =
   | { name: "terrain-mission"; me: Me; id: string }
   | { name: "missions" }
   | { name: "mission"; id: string }
+  | { name: "documents" }
+  | { name: "document-signer"; id: string | null; base: SignBase }
+  | { name: "document"; id: string; notice?: string | null }
+  | { name: "document-envoi"; doc: ExternalDocumentDto; initial: QuoteEmailForm | null }
   | { name: "mission-form"; draft?: MissionDraft | null; mission?: AdminMissionDTO | null; back: View };
 
 export interface AppProps {
@@ -174,6 +183,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   const quoteEmails = useRef(new Map<string, { quote: QuoteDetailDto; form: QuoteEmailForm }>());
   // Envois de factures et d'avoirs validés (T2.3) : même règle que le devis.
   const invoiceEmails = useRef(new Map<string, { invoice: InvoiceDetailDto; form: QuoteEmailForm }>());
+  /** Envois de documents signés en délai d'annulation (T3.3). */
+  const documentEmails = useRef(new Map<string, { doc: ExternalDocumentDto; form: QuoteEmailForm }>());
   // Statuts de factures reçues (T2.4 étape 3a) : demandés au serveur, qui envoie 5 s plus tard ; [Annuler] les retire.
   const receivedStatuses = useRef(new Map<string, string>());
 
@@ -210,6 +221,12 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       setView((v) => (v.name === "devis-signe" && v.quote.id === quote.id ? { name: "devis-signe", quote: fresh, result } : v));
     });
     setScheduled((list) => [...list, { id, deadline: Date.now() + 5000, label: "Accord programmé" }]);
+  }
+
+  function scheduleDocumentEmail(doc: ExternalDocumentDto, actionId: string, form: QuoteEmailForm) {
+    documentEmails.current.set(actionId, { doc, form });
+    setScheduled((list) => [...list, { id: actionId, deadline: Date.now() + 5000, label: DOC_TEXT.sendScheduled }]);
+    setView({ name: "document", id: doc.id });
   }
 
   function scheduleQuoteEmail(quote: QuoteDetailDto, actionId: string, form: QuoteEmailForm) {
@@ -421,6 +438,19 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       }
       return;
     }
+    const documentEmail = documentEmails.current.get(id);
+    if (documentEmail) {
+      documentEmails.current.delete(id);
+      try {
+        await api.cancelAction(id);
+        await api.rejectAction(id);
+        flash("Envoi annulé : rien n'est parti.", "info");
+        setView({ name: "document-envoi", doc: documentEmail.doc, initial: documentEmail.form });
+      } catch (e) {
+        flash(e instanceof ApiError && e.code === "TROP_TARD" ? "Trop tard, c'est déjà parti." : "Une erreur est survenue. Réessayez.", "info");
+      }
+      return;
+    }
     const receivedId = receivedStatuses.current.get(id);
     if (receivedId) {
       receivedStatuses.current.delete(id);
@@ -469,6 +499,10 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     if (quoteEmail) {
       quoteEmails.current.delete(id);
       refreshQuoteLater(quoteEmail.quote.id, quoteEmail.quote.lastEmail?.at ?? null);
+    }
+    if (documentEmails.current.delete(id)) {
+      // L'envoi part juste après le délai : l'état « Envoyé » est relu un peu plus tard.
+      for (const ms of [2500, 6000]) setTimeout(() => setRefreshKey((n) => n + 1), ms);
     }
     if (receivedStatuses.current.delete(id)) {
       // L'envoi se fait en tâche de fond juste après le délai : l'écran est relu un peu plus tard.
@@ -741,6 +775,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           onExpenses={() => setView({ name: "frais" })}
           missionsLabel={missionTexts(pack).list}
           onMissions={() => setView({ name: "missions" })}
+          onDocuments={() => setView({ name: "document-signer", id: null, base: "latest" })}
           onLogout={() => void askLogout(view)}
         />
       );
@@ -1086,6 +1121,48 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           missionLabel={missionTexts(pack).fromQuote}
           onMission={async (quote) => setView({ name: "mission-form", draft: await api.missionDraft(quote.id), back: { name: "devis-signe", quote } })}
           onBack={() => setView({ name: "devis" })}
+        />
+      );
+    case "documents":
+      return <MesDocuments api={api} refreshKey={refreshKey} onOpen={(id) => setView({ name: "document", id })} onNew={() => setView({ name: "document-signer", id: null, base: "latest" })} onBack={() => void enter()} />;
+    case "document-signer":
+      return (
+        <SignerDocument
+          key={`${view.id ?? "nouveau"}-${view.base}`}
+          api={api}
+          id={view.id}
+          base={view.base}
+          onImported={(id) => setView({ name: "document-signer", id, base: "latest" })}
+          onSigned={(id) => setView({ name: "document", id, notice: DOC_TEXT.done })}
+          onList={() => setView({ name: "documents" })}
+          onSignature={() => api.me().then((me) => setView({ name: "parcours", me, only: "SIGNATURE", then: view }), () => undefined)}
+          onIdentity={() => api.me().then((me) => setView({ name: "parcours", me, only: "IDENTITY", then: view }), () => undefined)}
+          onBack={() => (view.id ? setView({ name: "document", id: view.id }) : void enter())}
+        />
+      );
+    case "document":
+      return (
+        <DocumentSigne
+          key={view.id}
+          api={api}
+          id={view.id}
+          refreshKey={refreshKey}
+          notice={view.notice ?? null}
+          canDownload={canDownload}
+          onSend={(doc) => setView({ name: "document-envoi", doc, initial: null })}
+          onSign={(base) => setView({ name: "document-signer", id: view.id, base })}
+          onBack={() => setView({ name: "documents" })}
+        />
+      );
+    case "document-envoi":
+      return (
+        <EnvoyerDocument
+          key={view.doc.id}
+          api={api}
+          doc={view.doc}
+          initial={view.initial}
+          onScheduled={(actionId, form) => scheduleDocumentEmail(view.doc, actionId, form)}
+          onBack={() => setView({ name: "document", id: view.doc.id })}
         />
       );
     case "devis-envoi":

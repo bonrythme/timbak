@@ -44,18 +44,27 @@ function displayToPdf(g: PageGeometry, dx: number, dy: number): { x: number; y: 
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
-/** Bloc au point cliqué, réduit si la page est trop petite, toujours entièrement dans la zone visible. */
-export function placementBox(g: PageGeometry, p: Placement): PlacedBox {
+/** Cadre du bloc à l'écran (points affichés, origine en haut à gauche) : réduit si la page est trop petite, toujours dans la page. */
+export function ghostBox(view: { width: number; height: number }, p: Placement): { left: number; top: number; width: number; height: number } {
   const base = BLOCK_BASE[p.kind];
-  const view = displaySize(g);
-  const want = BLOCK_SIZES[p.size];
-  const scale = Math.min(want, view.width / base.width, view.height / base.height);
+  const scale = Math.min(BLOCK_SIZES[p.size], view.width / base.width, view.height / base.height);
   const width = base.width * scale;
   const height = base.height * scale;
   const cx = clamp(p.x * view.width, width / 2, view.width - width / 2);
   const cy = clamp(p.y * view.height, height / 2, view.height - height / 2);
+  return { left: cx - width / 2, top: cy - height / 2, width, height };
+}
+
+/** Bloc au point cliqué, même cadre que le fantôme de l'écran, converti dans les coordonnées du PDF. */
+export function placementBox(g: PageGeometry, p: Placement): PlacedBox {
+  const b = ghostBox(displaySize(g), p);
   // Coin bas-gauche du bloc à l'écran.
-  return { origin: displayToPdf(g, cx - width / 2, cy + height / 2), width, height, rotation: g.rotation };
+  return { origin: displayToPdf(g, b.left, b.top + b.height), width: b.width, height: b.height, rotation: g.rotation };
+}
+
+/** Un seul bloc par page : le nouveau remplace celui de la même page ; liste rangée par page. */
+export function withPlacement(list: readonly Placement[], p: Placement): Placement[] {
+  return [...list.filter((x) => x.page !== p.page), p].sort((a, b) => a.page - b.page);
 }
 
 /** « Parapher toutes les pages » : un petit paraphe en bas à droite de chaque page qui n'a pas encore de bloc. */

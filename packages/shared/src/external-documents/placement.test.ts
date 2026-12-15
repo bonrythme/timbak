@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLOCK_BASE, BLOCK_SIZES, displaySize, paraphAllPages, placementBox, documentSignRequestSchema, type PageGeometry, type Placement } from "./index.js";
+import { BLOCK_BASE, BLOCK_SIZES, displaySize, ghostBox, withPlacement, paraphAllPages, placementBox, documentSignRequestSchema, type PageGeometry, type Placement } from "./index.js";
 
 const A4: PageGeometry = { box: { x: 0, y: 0, width: 595, height: 842 }, rotation: 0 };
 const at = (x: number, y: number, o: Partial<Placement> = {}): Placement => ({ page: 1, x, y, size: "NORMAL", kind: "COMPLET", ...o });
@@ -82,5 +82,22 @@ describe("placement du bloc de signature (T3.3)", () => {
     const p = paraphAllPages(3, [at(0.5, 0.8, { page: 2 })]);
     expect(p.map((x) => x.page)).toEqual([1, 3]);
     expect(p[0]).toEqual({ page: 1, x: 0.9, y: 0.94, size: "PETIT", kind: "PARAPHE" });
+  });
+});
+
+describe("cadre fantôme à l'écran", () => {
+  it("même taille et même bornage que le bloc posé, en points affichés depuis le haut", () => {
+    const g: PageGeometry = { box: { x: 0, y: 0, width: 595, height: 842 }, rotation: 0 };
+    const p = { page: 1, x: 0.99, y: 0.99, size: "NORMAL", kind: "COMPLET" } as const;
+    const b = placementBox(g, p);
+    const ghost = ghostBox(displaySize(g), p);
+    expect(ghost).toEqual({ left: b.origin.x, top: 842 - b.origin.y - b.height, width: b.width, height: b.height });
+    expect(ghost.left + ghost.width).toBeCloseTo(595);
+  });
+  it("un seul bloc par page : le nouveau remplace l'ancien de la même page, l'ordre des pages est gardé", () => {
+    const a = { page: 2, x: 0.1, y: 0.1, size: "NORMAL", kind: "COMPLET" } as const;
+    const b = { page: 1, x: 0.5, y: 0.5, size: "PETIT", kind: "PARAPHE" } as const;
+    const c = { page: 2, x: 0.8, y: 0.8, size: "GRAND", kind: "COMPLET" } as const;
+    expect(withPlacement(withPlacement([a], b), c)).toEqual([b, c]);
   });
 });
