@@ -61,7 +61,8 @@ import { missionTexts } from "./screens/missions/missions-label.js";
 import { createIndexedDbOfflineStore } from "./offline/indexeddb-store.js";
 import { bootOffline, FIELD_MISSIONS_KEY, fieldMissionKey, logoutEverywhere, ME_KEY, onUnauthorized, openFor, readThrough, type OfflineSession } from "./offline/session.js";
 import { ConfirmerDeconnexion } from "./screens/ConfirmerDeconnexion.js";
-import type { OfflineStore } from "./offline/store.js";
+import type { LocalDraft, OfflineStore } from "./offline/store.js";
+import { saveLocalDraft } from "./offline/drafts.js";
 import { CaptureButtons } from "./screens/terrain/CaptureButtons.js";
 import { MesChantiersTerrain } from "./screens/terrain/MesChantiersTerrain.js";
 import { MissionTerrain } from "./screens/terrain/MissionTerrain.js";
@@ -98,7 +99,7 @@ type View =
   | { name: "historique"; item: CatalogItemAdminDto }
   | { name: "reprendre" }
   | { name: "devis" }
-  | { name: "devis-brouillon"; quote: QuoteDetailDto; fromDictation?: FromDictation }
+  | { name: "devis-brouillon"; quote: QuoteDetailDto | null; local?: LocalDraft | null; fromDictation?: FromDictation }
   | { name: "devis-dictee" }
   | { name: "devis-apercu"; id: string }
   | { name: "devis-signe"; quote: QuoteDetailDto; result?: AcceptResultDto | null }
@@ -348,19 +349,35 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     }
   }
 
+  /** T3.2 (§ 6) : un nouveau devis naît sur l'appareil, puis part au serveur (même hors ligne). */
   async function newQuote() {
-    const settings = await api.quoteSettings();
-    const quote = await api.createQuote({ clientId: null, site: null, note: null, validityDays: settings.validityDays, depositBp: settings.depositBp, lines: [] });
-    setView({ name: "devis-brouillon", quote });
+    const session = offlineRef.current;
+    if (!session) throw new Error("Session pas prête.");
+    const { value: settings } = await readThrough(session, "quote-settings", () => api.quoteSettings());
+    const local = await saveLocalDraft(
+      session.store,
+      { localDraftId: crypto.randomUUID(), quoteId: null, baseEditedAt: null, input: { clientId: null, site: null, note: null, validityDays: settings.validityDays, depositBp: settings.depositBp, lines: [] } },
+      Date.now(),
+    );
+    session.notify();
+    session.engine.kick();
+    setView({ name: "devis-brouillon", quote: null, local });
   }
 
   async function openQuote(id: string) {
     try {
-      const quote = await api.quote(id);
-      setView(quote.status === "BROUILLON" ? { name: "devis-brouillon", quote } : { name: "devis-signe", quote });
+      const session = offlineRef.current;
+      const quote = session ? (await readThrough(session, `quote:${id}`, () => api.quote(id))).value : await api.quote(id);
+      const local = session ? ((await session.store.drafts.list()).find((d) => d.quoteId === id) ?? null) : null;
+      setView(quote.status === "BROUILLON" || local?.dirty ? { name: "devis-brouillon", quote, local } : { name: "devis-signe", quote });
     } catch (e) {
       flash(errorMessage(e), "info");
     }
+  }
+
+  /** Brouillon de l'appareil pas encore sur le serveur (ou en copie) : ouvert tel quel. */
+  function openLocalDraft(local: LocalDraft) {
+    setView({ name: "devis-brouillon", quote: null, local });
   }
 
   function isPending(id: string): boolean {
@@ -605,6 +622,18 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     if (me.role !== "ADMIN") {
       const list = await readThrough(session, FIELD_MISSIONS_KEY, () => api.fieldMissions()).catch(() => null);
       for (const m of list?.value ?? []) await readThrough(session, fieldMissionKey(m.id), () => api.fieldMission(m.id)).catch(() => null);
+      return;
+    }
+    // § 6.5 : ce qu'il faut pour reprendre un brouillon de devis sans réseau.
+    await Promise.all([
+      readThrough(session, "clients", () => api.clients()),
+      readThrough(session, "vat", () => api.vatCategories()),
+      readThrough(session, "catalog", () => api.catalog()),
+      readThrough(session, "quote-settings", () => api.quoteSettings()),
+    ]).catch(() => null);
+    const quotes = await readThrough(session, "quotes", () => api.quotes()).catch(() => null);
+    for (const q of (quotes?.value ?? []).filter((q) => q.status === "BROUILLON").slice(0, 20)) {
+      await readThrough(session, `quote:${q.id}`, () => api.quote(q.id)).catch(() => null);
     }
   }
 
@@ -948,14 +977,15 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     case "reprendre":
       return <ReprendreMemoire api={api} onDone={() => { flash("Prestations ajoutées.", "ok"); setView({ name: "catalogue" }); }} onBack={() => setView({ name: "catalogue" })} />;
     case "devis":
-      return <MesDevis api={api} refreshKey={refreshKey} onOpen={(q) => void openQuote(q.id)} onNew={newQuote} onDictate={() => setView({ name: "devis-dictee" })} onSettings={() => setView({ name: "reglages-devis" })} onBack={() => void enter()} />;
+      if (!offline) return <main className="min-h-screen" aria-busy="true" />;
+      return <MesDevis api={api} offline={offline} refreshKey={refreshKey} onOpen={(q) => void openQuote(q.id)} onOpenLocal={openLocalDraft} onNew={newQuote} onDictate={() => setView({ name: "devis-dictee" })} onSettings={() => setView({ name: "reglages-devis" })} onBack={() => void enter()} />;
     case "devis-dictee":
       return (
         <DicterDevis
           api={api}
           onDrafted={(quoteId, fromDictation) =>
             void api.quote(quoteId).then(
-              (quote) => setView({ name: "devis-brouillon", quote, fromDictation }),
+              (quote) => setView({ name: "devis-brouillon", quote, local: null, fromDictation }),
               (e: unknown) => flash(errorMessage(e), "info"),
             )
           }
@@ -966,11 +996,14 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     case "reglages-devis":
       return <ReglagesDevis api={api} onSaved={() => { flash("Réglages enregistrés.", "ok"); setView({ name: "devis" }); }} onBack={() => setView({ name: "devis" })} />;
     case "devis-brouillon":
+      if (!offline) return <main className="min-h-screen" aria-busy="true" />;
       return (
         <DevisBrouillon
-          key={view.quote.id}
+          key={view.local?.localDraftId ?? view.quote?.localDraftId ?? view.quote?.id ?? "nouveau"}
           api={api}
+          offline={offline}
           quote={view.quote}
+          local={view.local ?? null}
           fromDictation={view.fromDictation ?? null}
           onPreview={(id) => setView({ name: "devis-apercu", id })}
           onBack={() => setView({ name: "devis" })}
@@ -990,7 +1023,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
             flash(`Devis ${quote.number ?? ""} signé et tamponné.`, "ok");
             setView({ name: "devis-signe", quote });
           }}
-          onEdit={(quote) => setView({ name: "devis-brouillon", quote })}
+          onEdit={(quote) => setView({ name: "devis-brouillon", quote, local: null })}
           onSignature={() => api.me().then((me) => setView({ name: "parcours", me, only: "SIGNATURE" }), () => undefined)}
           onTaxes={() => api.me().then((me) => setView({ name: "parcours", me, only: "TAXES" }), () => undefined)}
           onBack={() => setView({ name: "devis" })}
@@ -1014,7 +1047,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           }}
           onCorrected={(quote) => {
             flash("Copie prête à corriger. L'ancien devis est classé « Remplacé ».", "ok");
-            setView({ name: "devis-brouillon", quote });
+            setView({ name: "devis-brouillon", quote, local: null });
           }}
           onInvoice={async (quote) => setView({ name: "facture-brouillon", invoice: await api.invoiceFromQuote(quote.id) })}
           onDeposit={async (quote) => setView({ name: "facture-acompte", invoice: await api.depositFromQuote(quote.id) })}

@@ -181,3 +181,19 @@ export function offlineBanner(fetchedAt: number): string {
   const d = new Date(fetchedAt);
   return `Hors connexion — dernières infos du ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
+
+/** Réseau présent d'après l'appareil (événements online / offline). Un envoi qui échoue reste la vraie preuve. */
+export function useOnline(): boolean {
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
+  useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    return () => {
+      window.removeEventListener("online", up);
+      window.removeEventListener("offline", down);
+    };
+  }, []);
+  return online;
+}

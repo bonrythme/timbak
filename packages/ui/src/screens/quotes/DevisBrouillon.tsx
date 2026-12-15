@@ -19,6 +19,9 @@ import {
 } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
+import { localDraftNotice, saveLocalDraft } from "../../offline/drafts.js";
+import { readThrough, useOnline, type OfflineSession } from "../../offline/session.js";
+import { OfflineFull, type LocalDraft } from "../../offline/store.js";
 import { Button } from "../../components/shadcn/button.js";
 import { Input } from "../../components/shadcn/input.js";
 import { Label } from "../../components/shadcn/label.js";
@@ -54,8 +57,9 @@ function parseLine(l: EditLine): Parsed {
   return { ok: true, qtyMilli: q, unitPriceCents: p };
 }
 
-const fromDto = (q: QuoteDetailDto): EditLine[] =>
-  q.lines.map((l) => ({ key: crypto.randomUUID(), catalogItemId: l.catalogItemId, label: l.label, unit: l.unit, qty: formatQtyNumber(l.qtyMilli), price: priceInput(l.unitPriceCents), vatCategory: l.vatCategory }));
+type LineSource = Pick<QuoteDetailDto["lines"][number], "catalogItemId" | "label" | "unit" | "qtyMilli" | "unitPriceCents" | "vatCategory">;
+const fromLines = (lines: LineSource[]): EditLine[] =>
+  lines.map((l) => ({ key: crypto.randomUUID(), catalogItemId: l.catalogItemId, label: l.label, unit: l.unit, qty: formatQtyNumber(l.qtyMilli), price: priceInput(l.unitPriceCents), vatCategory: l.vatCategory }));
 
 /**
  * Brouillon de devis (T2.2). Enregistré automatiquement (dernier enregistrement gagnant, ADR-008).
@@ -71,26 +75,40 @@ export interface FromDictation {
 
 export function DevisBrouillon(props: {
   api: ApiClient;
-  quote: QuoteDetailDto;
+  /** T3.2 : tout brouillon est écrit sur l'appareil puis synchronisé. */
+  offline: OfflineSession;
+  /** Version du serveur, si elle est connue (null : brouillon fait sur l'appareil, pas encore envoyé). */
+  quote: QuoteDetailDto | null;
+  /** Brouillon de l'appareil, s'il existe. */
+  local: LocalDraft | null;
   fromDictation?: FromDictation | null;
   onPreview: (id: string) => void;
   onBack: () => void;
   onDiscarded: () => void;
 }) {
   const q0 = props.quote;
-  const [clients, setClients] = useState<ClientDto[]>(q0.client ? [q0.client] : []);
-  const [clientId, setClientId] = useState<string | null>(q0.client?.id ?? null);
-  const [site, setSite] = useState(q0.site ?? "");
-  const [note, setNote] = useState(q0.note ?? "");
-  const [validity, setValidity] = useState(String(q0.validityDays));
-  const [depositBp, setDepositBp] = useState<number | null>(q0.depositBp);
-  const [lines, setLines] = useState<EditLine[]>(() => fromDto(q0));
+  const { offline } = props;
+  const online = useOnline();
+  // Saisie de départ : celle de l'appareil si elle n'est pas encore envoyée, sinon celle du serveur.
+  const fromLocal = props.local !== null && (props.local.dirty || q0 === null);
+  const start: QuoteDraftInput = fromLocal || !q0 ? props.local!.input : { clientId: q0.client?.id ?? null, site: q0.site, note: q0.note, validityDays: q0.validityDays, depositBp: q0.depositBp, lines: q0.lines };
+  const localId = useRef(props.local?.localDraftId ?? q0?.localDraftId ?? crypto.randomUUID());
+  const quoteIdRef = useRef<string | null>(props.local?.quoteId ?? q0?.id ?? null);
+  const baseEditedAt = props.local ? props.local.baseEditedAt : (q0?.editedAt ?? null);
+  const [notice, setNotice] = useState<string | null>(props.local ? localDraftNotice(props.local) : null);
+  const [clients, setClients] = useState<ClientDto[]>(q0?.client ? [q0.client] : []);
+  const [clientId, setClientId] = useState<string | null>(start.clientId);
+  const [site, setSite] = useState(start.site ?? "");
+  const [note, setNote] = useState(start.note ?? "");
+  const [validity, setValidity] = useState(String(start.validityDays));
+  const [depositBp, setDepositBp] = useState<number | null>(start.depositBp);
+  const [lines, setLines] = useState<EditLine[]>(() => fromLines(start.lines));
   const [vatInfo, setVatInfo] = useState<VatCategoriesDto | null>(null);
   const [catalog, setCatalog] = useState<CatalogItemAdminDto[] | null>(null);
   const [picking, setPicking] = useState(false);
   const [search, setSearch] = useState("");
   const [newClient, setNewClient] = useState(false);
-  const [saveState, setSaveState] = useState<"saved" | "saving" | "incomplete" | "error">("saved");
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "incomplete" | "error" | "local">(fromLocal ? "local" : "saved");
   const [error, setError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -98,15 +116,16 @@ export function DevisBrouillon(props: {
   const chain = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
-    props.api.clients().then((list) => setClients((cur) => [...list, ...cur.filter((c) => !list.some((l) => l.id === c.id))]), () => undefined);
-    props.api.vatCategories().then(setVatInfo, () => setVatInfo(null));
-  }, [props.api]);
+    // T3.2 : sans réseau, clients et taux gardés sur l'appareil.
+    readThrough(offline, "clients", () => props.api.clients()).then(({ value: list }) => setClients((cur) => [...list, ...cur.filter((c) => !list.some((l) => l.id === c.id))]), () => undefined);
+    readThrough(offline, "vat", () => props.api.vatCategories()).then(({ value }) => setVatInfo(value), () => setVatInfo(null));
+  }, [props.api, offline]);
 
   const parsed = lines.map(parseLine);
   const validityDays = /^\d{1,3}$/.test(validity) ? Number(validity) : NaN;
   const validityOk = validityDays >= QUOTE_LIMITS.minValidityDays && validityDays <= QUOTE_LIMITS.maxValidityDays;
   const rates = useMemo(() => new Map((vatInfo?.options ?? []).map((o) => [o.category, o.rateBp])), [vatInfo]);
-  const chargesVat = vatInfo?.chargesVat ?? q0.chargesVat;
+  const chargesVat = vatInfo?.chargesVat ?? q0?.chargesVat ?? true;
 
   /** Brouillon prêt à enregistrer, ou null tant qu'une ligne est incomplète. */
   function input(): QuoteDraftInput | null {
@@ -135,19 +154,61 @@ export function DevisBrouillon(props: {
     setSaveState("saving");
     const p = chain.current.then(async () => {
       try {
-        await props.api.saveQuote(q0.id, body);
-        setSaveState((s) => (s === "saving" ? "saved" : s));
-        setError(null);
-        return true;
+        await saveLocalDraft(offline.store, { localDraftId: localId.current, quoteId: quoteIdRef.current, input: body, baseEditedAt }, Date.now());
       } catch (e) {
         setSaveState("error");
-        setError(errorMessage(e));
+        setError(e instanceof OfflineFull ? "Trop de brouillons pas encore envoyés : retrouvez du réseau avant d'en faire d'autres." : "Ce brouillon n'a pas pu être gardé sur l'appareil.");
         return false;
       }
+      offline.notify();
+      // Un passage déjà en cours a pu partir avant cette saisie : un second passage l'envoie.
+      for (let i = 0; i < 2; i++) {
+        await offline.engine.run();
+        const d = await offline.store.drafts.get(localId.current);
+        if (!d || d.state !== "A_SYNCHRONISER" || d.attempts > 0) break;
+      }
+      return settle();
     });
     chain.current = p;
     return p;
   }
+
+  /** Où en est le brouillon après le passage de synchronisation. */
+  async function settle(): Promise<boolean> {
+    let d = await offline.store.drafts.get(localId.current);
+    if (!d) {
+      // Version plus récente sur le serveur ou devis signé entre-temps : la saisie continue dans la copie.
+      const copies = (await offline.store.drafts.list()).filter((x) => x.copyOf !== null && x.copyOf === quoteIdRef.current).sort((x, y) => y.editedAtLocal - x.editedAtLocal);
+      d = copies[0] ?? null;
+      if (!d) {
+        setSaveState("error");
+        return false;
+      }
+      localId.current = d.localDraftId;
+    }
+    quoteIdRef.current = d.quoteId;
+    setNotice(localDraftNotice(d) === "Enregistré sur l'appareil — sera envoyé au retour du réseau" ? null : localDraftNotice(d));
+    if (d.state === "PAS_ENREGISTRE") {
+      setSaveState("error");
+      return false;
+    }
+    if (d.state === "SYNCHRONISE" && !d.dirty) {
+      setSaveState((s) => (s === "saving" || s === "local" ? "saved" : s));
+      setError(null);
+      return true;
+    }
+    setSaveState("local");
+    return false;
+  }
+
+  // Brouillon ouvert depuis l'appareil : un passage de synchronisation dit tout de suite où il en est.
+  useEffect(() => {
+    if (!props.local || !online) return;
+    chain.current = chain.current.then(async () => {
+      await offline.engine.run();
+      return settle();
+    });
+  }, []);
 
   // Enregistrement automatique, 800 ms après la dernière frappe.
   useEffect(() => {
@@ -178,7 +239,7 @@ export function DevisBrouillon(props: {
 
   async function openPicker() {
     setPicking(true);
-    if (catalog === null) props.api.catalog().then(setCatalog, (e) => setError(errorMessage(e)));
+    if (catalog === null) readThrough(offline, "catalog", () => props.api.catalog()).then(({ value }) => setCatalog(value), (e) => setError(errorMessage(e)));
   }
 
   // Totaux à l'écran : seulement si toutes les lignes sont lisibles et les taux connus.
@@ -196,19 +257,38 @@ export function DevisBrouillon(props: {
     }
   }
 
-  async function go(next: () => void) {
+  /** « Voir et signer » : en ligne seulement, sur la dernière version envoyée (ADR-007). */
+  async function preview() {
+    if (!online) return setError("Il faut du réseau pour signer.");
     setBusy(true);
     const ok = dirty.current || saveState !== "saved" ? await saveNow() : await chain.current.then(() => true);
     setBusy(false);
-    if (ok) next();
+    if (ok && quoteIdRef.current) props.onPreview(quoteIdRef.current);
     else if (!input()) setError("Complétez ou retirez les lignes signalées.");
+    else if (saveState === "local" || !online) setError("Il faut du réseau pour signer.");
+  }
+
+  /** Retour : la saisie est gardée sur l'appareil, même sans réseau. */
+  async function back() {
+    if (!input()) return setError("Complétez ou retirez les lignes signalées.");
+    setBusy(true);
+    if (dirty.current || saveState === "incomplete" || saveState === "error") await saveNow();
+    else await chain.current;
+    setBusy(false);
+    props.onBack();
   }
 
   async function discard() {
+    if (!online) return setError("Il faut du réseau pour abandonner un brouillon.");
     setBusy(true);
     try {
       await chain.current;
-      await props.api.discardQuote(q0.id);
+      await offline.engine.run();
+      const d = await offline.store.drafts.get(localId.current);
+      const id = d?.quoteId ?? quoteIdRef.current;
+      if (id) await props.api.discardQuote(id);
+      await offline.store.drafts.remove(localId.current);
+      offline.notify();
       props.onDiscarded();
     } catch (e) {
       setError(errorMessage(e));
@@ -221,13 +301,14 @@ export function DevisBrouillon(props: {
     const s = search.trim().toLocaleLowerCase("fr");
     return !s || i.label.toLocaleLowerCase("fr").includes(s) || (i.reference ?? "").toLocaleLowerCase("fr").includes(s);
   });
-  const saveText = { saved: "Brouillon enregistré.", saving: "Enregistrement…", incomplete: "À compléter avant d'enregistrer.", error: "Pas encore enregistré." }[saveState];
+  const saveText = { saved: "Brouillon enregistré.", saving: "Enregistrement…", incomplete: "À compléter avant d'enregistrer.", error: "Pas encore enregistré.", local: "Enregistré sur l'appareil — sera envoyé au retour du réseau." }[saveState];
 
   return (
-    <StepScreen step={null} title={q0.number ? `Devis ${q0.number}` : "Nouveau devis"}>
+    <StepScreen step={null} title={q0?.number ? `Devis ${q0.number}` : "Nouveau devis"}>
       <p role="status" className={`text-base ${saveState === "saved" ? "text-text-muted" : "text-status-pending"}`}>
         {saveText}
       </p>
+      {notice && <p role="status" className="text-base text-status-pending">{notice}</p>}
       {error && <Message tone="warning">{error}</Message>}
       {props.fromDictation && (
         <section aria-label="Préparé depuis votre dictée" className="flex flex-col gap-2 rounded-[16px] border border-status-pending/40 p-4">
@@ -268,9 +349,12 @@ export function DevisBrouillon(props: {
             onCancel={() => setNewClient(false)}
           />
         ) : (
-          <Button variant="link" onClick={() => setNewClient(true)}>
-            + Nouveau client
-          </Button>
+          <>
+            <Button variant="link" onClick={() => setNewClient(true)} disabled={!online}>
+              + Nouveau client
+            </Button>
+            {!online && <p className="text-base text-text-muted">Il faut du réseau pour créer un client.</p>}
+          </>
         )}
         <Label className="flex flex-col gap-2">
           Lieu de l'intervention (facultatif)
@@ -426,10 +510,11 @@ export function DevisBrouillon(props: {
       </section>
 
       <BottomActions>
-        <Button onClick={() => void go(() => props.onPreview(q0.id))} disabled={busy}>
+        <Button onClick={() => void preview()} disabled={busy || !online}>
           Voir et signer
         </Button>
-        <Button variant="secondary" onClick={() => void go(props.onBack)} disabled={busy}>
+        {!online && <p className="text-base text-text-muted">Il faut du réseau pour signer.</p>}
+        <Button variant="secondary" onClick={() => void back()} disabled={busy}>
           Retour à mes devis
         </Button>
         {confirmDiscard ? (
@@ -443,7 +528,7 @@ export function DevisBrouillon(props: {
             </Button>
           </div>
         ) : (
-          <Button variant="link" onClick={() => setConfirmDiscard(true)}>
+          <Button variant="link" onClick={() => setConfirmDiscard(true)} disabled={!online}>
             Supprimer ce brouillon
           </Button>
         )}
