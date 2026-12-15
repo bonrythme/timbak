@@ -30,6 +30,10 @@ import type {
   ThresholdsDtoOut,
   ClientDto,
   ClientInput,
+  ClientOverviewDto,
+  ClientSummary,
+  OverviewSection,
+  SearchResultDto,
   DictationResponse,
   CreditNoteRequest,
   DepositDraftInput,
@@ -179,9 +183,9 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
   }
 
   /** Image servie par l'API (signature, tampon) : `null` si absente (404) ou pas encore possible (409). */
-  async function blob(path: string): Promise<Blob | null> {
+  async function blob(path: string, timeoutMs = 120_000): Promise<Blob | null> {
     const token = storage.getItem(TOKEN_KEY);
-    const res = await send(`${baseUrl}${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }, 120_000);
+    const res = await send(`${baseUrl}${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }, timeoutMs);
     if (res.status === 404 || res.status === 409) return null;
     if (res.status === 401) expired(token);
     if (!res.ok) throw new ApiError(res.status, "ERREUR");
@@ -307,6 +311,15 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
         signal,
       ),
     clients: async (archived = false) => (await call<{ clients: ClientDto[] }>("GET", `/clients${archived ? "?archived=1" : ""}`)).clients,
+    /** « Mes clients » (Classeur) : la liste et son résumé en un seul appel (pas un appel par client). */
+    clientsWithSummary: (archived = false) => call<{ clients: ClientDto[]; summaries: ClientSummary[] }>("GET", `/clients?summary=1${archived ? "&archived=1" : ""}`),
+    clientOverview: (id: string, section?: OverviewSection) => call<ClientOverviewDto>("GET", `/clients/${id}/overview${section ? `?section=${section}` : ""}`),
+    archiveClient: (id: string) => call<ClientDto>("POST", `/clients/${id}/archive`, {}),
+    restoreClient: (id: string) => call<ClientDto>("POST", `/clients/${id}/restore`, {}),
+    search: (q: string, signal?: AbortSignal) => call<SearchResultDto>("GET", `/search?q=${encodeURIComponent(q)}`, undefined, { timeoutMs: 20_000, ...(signal ? { signal } : {}) }),
+    /** « Pour mon comptable » : jusqu'à 300 Mo, 5 minutes au plus ; 413 trop gros, 429 export déjà en cours. */
+    exportAccountant: (period: { month: string } | { year: number }, withFolders: boolean) =>
+      blob(`/exports/accountant.zip?${"month" in period ? `month=${period.month}` : `year=${period.year}`}${withFolders ? "&folders=1" : ""}`, 300_000),
     createClient: (input: ClientInput) => call<ClientDto>("POST", "/clients", input),
     updateClient: (id: string, input: ClientInput) => call<ClientDto>("PUT", `/clients/${id}`, input),
     quoteSettings: () => call<QuoteSettings>("GET", "/quote-settings"),

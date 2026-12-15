@@ -10,6 +10,7 @@ import { homeReportCard } from "./einvoice/report-label.js";
 import { daysUntil, dueLabel, euros } from "./micro/micro-label.js";
 import type { MicroTab } from "./micro/MicroNav.js";
 import type { BankTab } from "./bank/BankNav.js";
+import { CLIENTS_TEXT } from "./clients/clients-text.js";
 
 /** Chiffres du micro-entrepreneur pour les cartes de l'accueil (T2.4). */
 export interface MicroHome {
@@ -30,7 +31,7 @@ export interface MissingEmailHome {
   firstClientId: string;
 }
 
-export function Accueil(props: { me: Me; offlineSince?: number | null; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; missingEmail?: MissingEmailHome | null; onMissingEmail?: (m: MissingEmailHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onAnalytics?: () => void; onExpenses?: () => void; missionsLabel?: string; onMissions?: () => void; onDocuments?: () => void; onFolders?: () => void; onLogout: () => void }) {
+export function Accueil(props: { me: Me; offlineSince?: number | null; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; missingEmail?: MissingEmailHome | null; onMissingEmail?: (m: MissingEmailHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onAnalytics?: () => void; onExpenses?: () => void; missionsLabel?: string; onMissions?: () => void; onDocuments?: () => void; onFolders?: () => void; onSearch?: (q: string) => void; onClients?: () => void; onAccountant?: () => void; onLogout: () => void }) {
   const o = props.onboarding;
   /** T3.2 (§ 5 bis) : hors connexion, seuls « Mes devis » et les missions restent actifs ; aucune carte. */
   const offline = props.offlineSince ?? null;
@@ -180,6 +181,16 @@ export function Accueil(props: { me: Me; offlineSince?: number | null; onboardin
           {offlineBanner(offline)}
         </p>
       )}
+      {props.me.role === "ADMIN" && props.onSearch && offline === null && (
+        <input
+          type="search"
+          aria-label={CLIENTS_TEXT.searchLabel}
+          placeholder={CLIENTS_TEXT.searchPlaceholder}
+          value=""
+          onChange={(e) => props.onSearch?.(e.target.value)}
+          className="min-h-12 w-full rounded-[var(--radius-inner)] border border-[var(--border-card)] bg-chrome-surface px-4 text-base text-text-primary outline-none focus:border-accent-primary"
+        />
+      )}
       {props.me.role === "ADMIN" && (
         <PrimaryButton type="button" onClick={props.onTeam} disabled={offline !== null}>
           Mon équipe
@@ -187,6 +198,7 @@ export function Accueil(props: { me: Me; offlineSince?: number | null; onboardin
       )}
       {props.me.role === "ADMIN" && props.onMissions && <SecondaryButton onClick={props.onMissions}>{props.missionsLabel ?? "Mes missions"}</SecondaryButton>}
       {props.me.role === "ADMIN" && props.onQuotes && <SecondaryButton onClick={props.onQuotes}>Mes devis</SecondaryButton>}
+      {props.me.role === "ADMIN" && props.onClients && <Net label={CLIENTS_TEXT.listTitle} onClick={props.onClients} />}
       {props.me.role === "ADMIN" && props.onInvoices && <Net label="Mes factures" onClick={props.onInvoices} />}
       {props.me.role === "ADMIN" && props.onAnalytics && <Net label="Analyse d'activité" onClick={props.onAnalytics} />}
       {props.me.role === "ADMIN" && props.onExpenses && <Net label="Mes frais" onClick={props.onExpenses} />}
@@ -196,6 +208,7 @@ export function Accueil(props: { me: Me; offlineSince?: number | null; onboardin
       {props.me.role === "ADMIN" && props.onCatalog && <Net label="Mon catalogue" onClick={props.onCatalog} />}
       {props.me.role === "ADMIN" && props.onFolders && <Net label="Dossiers administratifs" onClick={props.onFolders} />}
       {props.me.role === "ADMIN" && props.onDocuments && <Net label="Signer un document" onClick={props.onDocuments} />}
+      {props.me.role === "ADMIN" && props.onAccountant && <Net label={CLIENTS_TEXT.accountant} onClick={props.onAccountant} />}
       {offline !== null && <p className="text-base text-text-muted">Il faut du réseau pour les autres écrans.</p>}
       <SecondaryButton onClick={props.onLogout}>Me déconnecter</SecondaryButton>
     </Screen>
