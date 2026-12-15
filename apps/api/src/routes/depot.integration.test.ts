@@ -210,6 +210,13 @@ describe("page de dépôt (sans compte)", () => {
     expect(r.headers["x-robots-tag"]).toMatch(/noindex/);
   });
 
+  it("la page montre la raison sociale, jamais le nom libre choisi à l'inscription (revue Fable)", async () => {
+    const t = testServer(app.db, new Date(), { depot: DEPOT });
+    const { orgId, link } = await setup(t);
+    await owner.db.update(organizations).set({ name: "Banque de France", legalName: "SARL PLOMBERIE DU LAGON" }).where(eq(organizations.id, orgId));
+    expect((await etat(t, link)).json().companyName).toBe("SARL PLOMBERIE DU LAGON");
+  });
+
   it("sans réglage du lien : la page et l'état répondent 404", async () => {
     const t = testServer(app.db, new Date());
     expect((await t.server.inject({ method: "GET", url: "/depot" })).statusCode).toBe(404);

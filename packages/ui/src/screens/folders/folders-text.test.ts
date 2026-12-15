@@ -31,11 +31,20 @@ describe("textes des dossiers administratifs", () => {
     expect(folderErrorText("LIEN_A_REFAIRE")).toBe("Ce lien n'est plus valable : créez un nouveau lien.");
     expect(folderErrorText("DEJA_RECONTROLE")).toBe("Ce fichier a déjà été recontrôlé une fois.");
     expect(folderErrorText("LIEN_MANQUANT")).toBe("Gardez « [lien du dossier] » une seule fois dans le message : il sera remplacé par le lien.");
+    expect(folderErrorText("FICHIER_NOUVEAU")).toBe("Un nouveau fichier vient d'arriver : regardez-le avant d'accepter.");
+    expect(folderErrorText("PIECE_ACCEPTEE")).toBe("Cette pièce est acceptée : faites-la refaire d'abord pour effacer ses fichiers.");
     expect(folderErrorText("INCONNU")).toBeNull();
   });
 
+  it("retirer une pièce et refaire le lien demandent une confirmation ; pièces retirées visibles (revue Fable)", () => {
+    expect(FOLDER_TEXT.removeConfirm).toBe("Retirer cette pièce du dossier ? Votre client ne la verra plus. Ses fichiers restent gardés ici.");
+    expect(FOLDER_TEXT.newLinkConfirm).toBe("Créer un nouveau lien ? L'ancien lien ne marchera plus.");
+    expect(FOLDER_TEXT.removedPieces).toBe("Pièces retirées");
+    expect(FOLDER_TEXT.resendLink).toBe("Renvoyer le lien par email");
+  });
+
   it("aucun mot technique interdit", () => {
-    const codes = ["IDENTITE_MANQUANTE", "LIEN_INDISPONIBLE", "LIEN_EXPIRE", "LIEN_A_REFAIRE", "PAS_DE_LIEN", "DEJA_RECONTROLE", "EN_COURS", "FICHIER_EFFACE", "DOSSIER_RANGE", "RIEN_A_DEMANDER", "ENVOI_EN_COURS", "LIEN_MANQUANT", "TROP_DE_PIECES", "DEJA_DECIDEE", "RIEN_A_ACCEPTER"];
+    const codes = ["IDENTITE_MANQUANTE", "LIEN_INDISPONIBLE", "LIEN_EXPIRE", "LIEN_A_REFAIRE", "PAS_DE_LIEN", "DEJA_RECONTROLE", "EN_COURS", "FICHIER_EFFACE", "DOSSIER_RANGE", "RIEN_A_DEMANDER", "ENVOI_EN_COURS", "LIEN_MANQUANT", "TROP_DE_PIECES", "DEJA_DECIDEE", "RIEN_A_ACCEPTER", "FICHIER_NOUVEAU", "PIECE_ACCEPTEE"];
     const all = [
       ...Object.values(FOLDER_TEXT),
       ...codes.map((c) => folderErrorText(c) ?? ""),

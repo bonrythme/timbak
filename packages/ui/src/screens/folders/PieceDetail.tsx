@@ -70,6 +70,7 @@ export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId:
   const [at, setAt] = useState(Math.max(0, files.length - 1));
   const [redo, setRedo] = useState<string | null>(null);
   const [confirmErase, setConfirmErase] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -77,6 +78,30 @@ export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId:
   async function reload() {
     const fresh = await props.api.folder(f.id);
     setF(fresh);
+    return fresh;
+  }
+
+  /** Accepter couvre seulement les fichiers vus : un fichier arrivé entre-temps est refusé par le serveur, puis montré. */
+  async function accept() {
+    const seenSeq = files.reduce((m, x) => Math.max(m, x.seq), 0);
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await props.api.decidePiece(f.id, props.pieceId, seenSeq > 0 ? { decision: "ACCEPTER", seenSeq } : { decision: "ACCEPTER" });
+      return props.onChanged(FOLDER_TEXT.accepted);
+    } catch (e) {
+      setError(errText(e));
+      try {
+        const fresh = await reload();
+        const n = fresh.pieces.find((p) => p.id === props.pieceId)?.files.length ?? 0;
+        setAt(Math.max(0, n - 1));
+      } catch {
+        /* l'erreur affichée suffit */
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function act(run: () => Promise<unknown>, done: string, leave = false) {
@@ -135,6 +160,9 @@ export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId:
   const file = files[Math.min(at, files.length - 1)];
   const ai = file && !file.erased ? aiLabel(file) : null;
   const canDecide = !f.archived && piece.status === "RECUE";
+  // Une pièce acceptée peut encore être refaite (erreur vue après coup) : jamais une impasse.
+  const canRedo = !f.archived && (piece.status === "RECUE" || piece.status === "ACCEPTEE");
+  const canRemove = !f.archived && piece.status !== "RETIREE";
   return (
     <StepScreen step={null} title={piece.label}>
       <p className="text-base text-text-body">
@@ -211,13 +239,25 @@ export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId:
         </form>
       )}
 
+      {confirmRemove && canRemove && (
+        <div className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
+          <p className="text-base text-text-primary">{FOLDER_TEXT.removeConfirm}</p>
+          <Button variant="secondary" disabled={busy} onClick={() => void act(() => props.api.removeFolderPiece(f.id, props.pieceId), FOLDER_TEXT.removed, true)}>
+            {FOLDER_TEXT.removeYes}
+          </Button>
+          <Button variant="link" onClick={() => setConfirmRemove(false)}>
+            {FOLDER_TEXT.back}
+          </Button>
+        </div>
+      )}
+
       <BottomActions>
-        {canDecide && redo === null && (
-          <Button disabled={busy} onClick={() => void act(() => props.api.decidePiece(f.id, props.pieceId, { decision: "ACCEPTER" }), FOLDER_TEXT.accepted, true)}>
+        {canDecide && redo === null && !confirmRemove && (
+          <Button disabled={busy} onClick={() => void accept()}>
             {FOLDER_TEXT.acceptPiece}
           </Button>
         )}
-        {canDecide && redo === null && (
+        {canRedo && redo === null && !confirmRemove && (
           <Button variant="secondary" disabled={busy} onClick={() => setRedo("")}>
             {FOLDER_TEXT.redo}
           </Button>
@@ -232,8 +272,8 @@ export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId:
             {FOLDER_TEXT.back}
           </Button>
         )}
-        {!f.archived && redo === null && (
-          <Button variant="secondary" disabled={busy} onClick={() => void act(() => props.api.removeFolderPiece(f.id, props.pieceId), FOLDER_TEXT.removed, true)}>
+        {canRemove && redo === null && !confirmRemove && (
+          <Button variant="secondary" disabled={busy} onClick={() => setConfirmRemove(true)}>
             {FOLDER_TEXT.removeFromFolder}
           </Button>
         )}

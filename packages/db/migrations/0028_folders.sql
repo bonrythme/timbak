@@ -260,7 +260,7 @@ END
 $$;--> statement-breakpoint
 ALTER ROLE timbak_depot NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;--> statement-breakpoint
 GRANT USAGE ON SCHEMA public TO timbak_depot;--> statement-breakpoint
-GRANT SELECT (id, name) ON public.organizations TO timbak_depot;--> statement-breakpoint
+GRANT SELECT (id, name, legal_name) ON public.organizations TO timbak_depot;--> statement-breakpoint
 GRANT SELECT (id, organization_id, title, archived_at) ON public.folders TO timbak_depot;--> statement-breakpoint
 GRANT SELECT (id, folder_id, position, label, instructions, accept, status, redo_reason) ON public.folder_pieces TO timbak_depot;--> statement-breakpoint
 GRANT SELECT (piece_id, superseded_at, purged_at) ON public.folder_files TO timbak_depot;--> statement-breakpoint
@@ -276,7 +276,7 @@ GRANT USAGE ON SCHEMA depot_private TO timbak_app;--> statement-breakpoint
 CREATE FUNCTION depot_private.depot_resolve(p_token_sha256 text)
 RETURNS TABLE(organization_id uuid, folder_id uuid, link_id uuid, company_name text, folder_title text, pieces jsonb)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
-  SELECT l.organization_id, f.id, l.id, o.name, f.title,
+  SELECT l.organization_id, f.id, l.id, coalesce(nullif(o.legal_name, ''), o.name), f.title,
     coalesce((
       SELECT jsonb_agg(jsonb_build_object(
         'id', p.id, 'label', p.label, 'instructions', p.instructions, 'accept', p.accept, 'state', p.status, 'reason', p.redo_reason,

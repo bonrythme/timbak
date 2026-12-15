@@ -34,6 +34,7 @@ export function DossierFiche(props: {
   const [notice, setNotice] = useState<string | null>(props.notice ?? null);
   const [copied, setCopied] = useState<string | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [confirmNewLink, setConfirmNewLink] = useState(false);
   const [adding, setAdding] = useState<PieceItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [again, setAgain] = useState(0);
@@ -108,7 +109,12 @@ export function DossierFiche(props: {
   const state = folderStateLabel(f.state);
   const pieces = f.pieces.filter((p) => p.status !== "RETIREE");
   const expired = f.link !== null && Date.parse(f.link.expiresAt) <= Date.now();
+  const removed = f.pieces.filter((p) => p.status === "RETIREE");
   const canSend = !f.archived && f.firstLinkSharedAt === null && f.state === "A_COMPLETER" && !props.sendPending;
+  // Après le premier envoi : pouvoir renvoyer le lien tant que des pièces manquent ou sont à refaire.
+  const canResend = !f.archived && f.firstLinkSharedAt !== null && !props.sendPending && pieces.some((p) => p.status === "A_DEPOSER" || p.status === "A_REFAIRE");
+  // Un lien encore valable serait coupé : demander d'abord.
+  const linkLive = f.link !== null && !expired;
   return (
     <StepScreen step={null} title={f.title}>
       <p className="text-base text-text-body">
@@ -169,6 +175,21 @@ export function DossierFiche(props: {
         })}
       </ul>
 
+      {removed.length > 0 && (
+        <>
+          <h2 className="text-xl font-semibold text-text-primary">{FOLDER_TEXT.removedPieces}</h2>
+          <ul className="flex flex-col gap-2" aria-label={FOLDER_TEXT.removedPieces}>
+            {removed.map((p) => (
+              <li key={p.id}>
+                <button type="button" onClick={() => props.onPiece(f, p.id)} className="flex min-h-12 w-full flex-col gap-1 rounded-[16px] border border-[var(--border-card)] bg-chrome-surface px-4 py-3 text-left hover:bg-chrome-hover">
+                  <span className="text-base text-text-body">{p.label}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
       {adding && (
         <form id="ajout-piece" onSubmit={addPiece} className="flex flex-col gap-3 rounded-[16px] border border-[var(--border-card)] p-4">
           <Label className="flex flex-col gap-2">
@@ -195,6 +216,18 @@ export function DossierFiche(props: {
         </form>
       )}
 
+      {confirmNewLink && (
+        <div className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
+          <p className="text-base text-text-primary">{FOLDER_TEXT.newLinkConfirm}</p>
+          <Button variant="secondary" disabled={busy} onClick={() => void act(() => props.api.newFolderLink(f.id), FOLDER_TEXT.newLinkDone).then(() => setConfirmNewLink(false))}>
+            {FOLDER_TEXT.newLinkYes}
+          </Button>
+          <Button variant="link" onClick={() => setConfirmNewLink(false)}>
+            {FOLDER_TEXT.back}
+          </Button>
+        </div>
+      )}
+
       {confirmArchive && (
         <div className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
           <p className="text-base text-text-primary">{FOLDER_TEXT.archiveConfirm}</p>
@@ -213,13 +246,18 @@ export function DossierFiche(props: {
             {FOLDER_TEXT.sendLink}
           </Button>
         )}
+        {canResend && (
+          <Button variant="secondary" onClick={() => props.onSend(f)} disabled={busy}>
+            {FOLDER_TEXT.resendLink}
+          </Button>
+        )}
         {!f.archived && f.link !== null && !expired && (
           <Button variant="secondary" onClick={() => void copy()} disabled={busy}>
             {FOLDER_TEXT.copyLink}
           </Button>
         )}
-        {!f.archived && (
-          <Button variant="secondary" onClick={() => void act(() => props.api.newFolderLink(f.id), FOLDER_TEXT.newLinkDone)} disabled={busy}>
+        {!f.archived && !confirmNewLink && (
+          <Button variant="secondary" onClick={() => (linkLive ? setConfirmNewLink(true) : void act(() => props.api.newFolderLink(f.id), FOLDER_TEXT.newLinkDone))} disabled={busy}>
             {FOLDER_TEXT.newLink}
           </Button>
         )}

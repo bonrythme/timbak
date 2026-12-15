@@ -107,6 +107,31 @@ describe("routes des dossiers (dirigeant)", () => {
     expect((await req(t, "GET", `/folders/${folder.id}/link`, a.token)).statusCode).toBe(404);
   });
 
+  it("accepter couvre seulement ce que le dirigeant a vu : un fichier arrivé entre-temps → 409 FICHIER_NOUVEAU (revue Fable)", async () => {
+    const t = testServer(app.db, new Date(), { depot: DEPOT });
+    const { a, folder } = await setup(t);
+    await req(t, "POST", `/folders/${folder.id}/link`, a.token);
+    const piece = folder.pieces[0].id as string;
+    await depositAs(a.orgId, folder.id, piece);
+    await depositAs(a.orgId, folder.id, piece);
+    const late = await req(t, "POST", `/folders/${folder.id}/pieces/${piece}/decision`, a.token, { decision: "ACCEPTER", seenSeq: 1 });
+    expect(late.statusCode).toBe(409);
+    expect(late.json()).toEqual({ error: "FICHIER_NOUVEAU" });
+    expect((await req(t, "POST", `/folders/${folder.id}/pieces/${piece}/decision`, a.token, { decision: "ACCEPTER", seenSeq: 2 })).statusCode).toBe(200);
+  });
+
+  it("fichier effacé : plus d'avis ni de motif renvoyés (revue Fable)", async () => {
+    const t = testServer(app.db, new Date(), { depot: DEPOT });
+    const { a, folder } = await setup(t);
+    await req(t, "POST", `/folders/${folder.id}/link`, a.token);
+    const piece = folder.pieces[0].id as string;
+    const fileId = await depositAs(a.orgId, folder.id, piece);
+    await owner.db.execute(sql`update folder_files set ai_status = 'FAITE', ai_verdict = 'OK', ai_motif = 'Avis d imposition de M. Payet' where id = ${fileId}`);
+    expect((await req(t, "POST", `/folders/${folder.id}/files/${fileId}/erase`, a.token)).statusCode).toBe(200);
+    const f = (await req(t, "GET", `/folders/${folder.id}`, a.token)).json().pieces[0].files[0];
+    expect(f).toMatchObject({ erased: true, aiVerdict: null, aiMotif: null });
+  });
+
   it("renouveler : l'ancien jeton ne correspond plus ; révoquer : plus de lien ; secret changé : « Créez un nouveau lien »", async () => {
     const t = testServer(app.db, new Date(), { depot: DEPOT });
     const { a, folder } = await setup(t);

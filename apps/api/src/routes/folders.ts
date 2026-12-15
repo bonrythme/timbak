@@ -136,6 +136,7 @@ const PIECE_ERR: Record<string, number> = {
   TROP_DE_PIECES: 409,
   RIEN_A_ACCEPTER: 409,
   DEJA_DECIDEE: 409,
+  FICHIER_NOUVEAU: 409,
   CLIENT_INTROUVABLE: 404,
   LISTE_INTROUVABLE: 404,
   CATALOGUE_INTROUVABLE: 404,
@@ -244,7 +245,7 @@ export function folderRoutes(app: FastifyInstance, deps: FolderDeps): void {
     const a = authOf(req);
     const decision = body.data.decision === "ACCEPTER" ? ("ACCEPTER" as const) : { refaire: body.data.reason };
     const r = await run(a, async (tx) =>
-      (await pieceInFolder(tx, req.params.id, req.params.pieceId)) ? decidePiece(tx, req.params.pieceId, decision, { by: a.userId, now: deps.now() }) : { error: "INTROUVABLE" as const },
+      (await pieceInFolder(tx, req.params.id, req.params.pieceId)) ? decidePiece(tx, req.params.pieceId, decision, { by: a.userId, now: deps.now(), ...(body.data.decision === "ACCEPTER" && body.data.seenSeq ? { seenSeq: body.data.seenSeq } : {}) }) : { error: "INTROUVABLE" as const },
     );
     if ("error" in r) return refuse(reply, PIECE_ERR[r.error] ?? 400, r.error);
     return { ok: true };

@@ -259,7 +259,7 @@ describe("garde-fou RLS", () => {
         "folder_links.expires_at", "folder_links.folder_id", "folder_links.id", "folder_links.organization_id", "folder_links.revoked_at", "folder_links.token_sha256",
         "folder_pieces.accept", "folder_pieces.folder_id", "folder_pieces.id", "folder_pieces.instructions", "folder_pieces.label", "folder_pieces.position", "folder_pieces.redo_reason", "folder_pieces.status",
         "folders.archived_at", "folders.id", "folders.organization_id", "folders.title",
-        "organizations.id", "organizations.name",
+        "organizations.id", "organizations.legal_name", "organizations.name",
       ].map((c) => `${c}:SELECT`),
     );
     const pol = await owner.db.execute<{ cmd: string }>(sql`select distinct cmd from pg_policies where 'timbak_depot' = any(roles)`);

@@ -145,6 +145,11 @@ test("dossier administratif : liste liée, accord du devis, lien envoyé, dépô
   await page.getByRole("button", { name: "Accepter", exact: true }).click();
   await expect(page.getByText("Pièce acceptée.")).toBeVisible();
   await expect(page.getByRole("button", { name: /Avis d'imposition/ })).toContainText("Acceptée");
+  // Une pièce acceptée n'est jamais une impasse : on peut encore la faire refaire (revue Fable).
+  await page.getByRole("button", { name: /Avis d'imposition/ }).click();
+  await expect(page.getByRole("button", { name: "Faire refaire" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Accepter", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Retour au dossier" }).click();
   await page.getByRole("button", { name: /Photo du compteur/ }).click();
   await expect(page.getByRole("img", { name: /Photo du compteur à vérifier, fichier 1/ })).toBeVisible();
   await page.getByRole("button", { name: "Faire refaire" }).click();
@@ -157,12 +162,26 @@ test("dossier administratif : liste liée, accord du devis, lien envoyé, dépô
   await expect(redo).toContainText("À refaire : Le compteur doit être entier sur la photo.");
   await expect(client.locator("li").filter({ has: client.getByRole("heading", { name: "Avis d'imposition" }) })).toContainText("Reçue et acceptée");
 
-  // 7. Nouveau lien : l'ancien ne marche plus.
+  // Des pièces restent à refaire : le lien peut être renvoyé par email.
+  await expect(page.getByRole("button", { name: "Renvoyer le lien par email" })).toBeVisible();
+
+  // 7. Nouveau lien (après confirmation) : l'ancien ne marche plus.
   await page.getByRole("button", { name: "Nouveau lien" }).click();
+  await expect(page.getByText("Créer un nouveau lien ? L'ancien lien ne marchera plus.")).toBeVisible();
+  await page.getByRole("button", { name: "Oui, nouveau lien" }).click();
   await expect(page.getByText("Nouveau lien créé : l'ancien ne marche plus.")).toBeVisible();
   await client.reload();
   await expect(client.getByText(/Ce lien n'est plus valable/)).toBeVisible();
   await expect(client.getByRole("heading", { name: /Dossier :/ })).toBeHidden();
+
+  // 8. Retirer une pièce demande une confirmation ; elle reste visible dans « Pièces retirées ».
+  await page.getByRole("button", { name: /Photo du compteur/ }).click();
+  await page.getByRole("button", { name: "Retirer cette pièce du dossier" }).click();
+  await expect(page.getByText("Retirer cette pièce du dossier ? Votre client ne la verra plus. Ses fichiers restent gardés ici.")).toBeVisible();
+  await page.getByRole("button", { name: "Oui, retirer" }).click();
+  await expect(page.getByText("Pièce retirée du dossier.")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Pièces retirées" }).getByRole("button", { name: /Photo du compteur/ })).toBeVisible();
+  await shot(page, "desktop-05-pieces-retirees");
 
   expect([...hosts].filter((h) => h !== "localhost:1420" && h !== "localhost:3000")).toEqual([]);
   expect([...clientHosts]).toEqual(["localhost:3000"]);

@@ -230,13 +230,13 @@ async function pieceOf(tx: Tx, pieceId: string) {
 const active = and(isNull(folderFiles.supersededAt), isNull(folderFiles.purgedAt));
 
 export type PieceDecision = "ACCEPTER" | { refaire: string };
-export type PieceDecisionError = "INTROUVABLE" | "RIEN_A_ACCEPTER" | "DEJA_DECIDEE" | "DOSSIER_RANGE";
+export type PieceDecisionError = "INTROUVABLE" | "RIEN_A_ACCEPTER" | "DEJA_DECIDEE" | "DOSSIER_RANGE" | "FICHIER_NOUVEAU";
 
 /**
  * Décision du dirigeant (jamais de l'assistant). Accepter couvre toutes les versions reçues non mises de côté ;
  * faire refaire met de côté les versions reçues et le client recommence.
  */
-export async function decidePiece(tx: Tx, pieceId: string, d: PieceDecision, o: { by: string; now: Date }): Promise<{ ok: true } | { error: PieceDecisionError }> {
+export async function decidePiece(tx: Tx, pieceId: string, d: PieceDecision, o: { by: string; now: Date; seenSeq?: number }): Promise<{ ok: true } | { error: PieceDecisionError }> {
   const p0 = await pieceOf(tx, pieceId);
   if (!p0) return { error: "INTROUVABLE" };
   const f = await lockFolder(tx, p0.folderId);
@@ -251,6 +251,8 @@ export async function decidePiece(tx: Tx, pieceId: string, d: PieceDecision, o: 
   if (d === "ACCEPTER") {
     if (p.status === "ACCEPTEE") return { error: "DEJA_DECIDEE" };
     if (m?.max == null) return { error: "RIEN_A_ACCEPTER" };
+    // Jamais accepter un fichier que le dirigeant n'a pas vu (arrivé pendant qu'il regardait la pièce).
+    if (o.seenSeq !== undefined && m.max > o.seenSeq) return { error: "FICHIER_NOUVEAU" };
     await tx
       .update(folderPieces)
       .set({ status: "ACCEPTEE", redoReason: null, decidedBy: o.by, decidedAt: o.now, acceptedThroughSeq: m.max })
@@ -415,7 +417,7 @@ export async function eraseFile(db: Db, who: { orgId: string; userId: string }, 
     await store.purge(tx, fileId, now);
     await tx
       .update(folderFiles)
-      .set({ purgedAt: now, aiStatus: file!.aiStatus === "FAITE" ? "FAITE" : "SAUTEE", aiClaimedAt: null, nextRetryAt: null })
+      .set({ purgedAt: now, aiStatus: "SAUTEE", aiVerdict: null, aiMotif: null, aiClaimedAt: null, nextRetryAt: null })
       .where(eq(folderFiles.id, fileId));
     if (p.status === "RECUE") {
       const [left] = await tx.select({ n: sql<number>`count(*)::int` }).from(folderFiles).where(and(eq(folderFiles.pieceId, p.id), active));

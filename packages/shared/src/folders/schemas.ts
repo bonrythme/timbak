@@ -157,7 +157,8 @@ export const folderOpenRequestSchema = z
 export type FolderOpenRequest = z.infer<typeof folderOpenRequestSchema>;
 
 export const pieceDecisionRequestSchema = z.discriminatedUnion("decision", [
-  z.object({ decision: z.literal("ACCEPTER") }).strict(),
+  /** `seenSeq` : dernier fichier vu par le dirigeant ; un fichier plus récent arrivé entre-temps → 409 FICHIER_NOUVEAU. */
+  z.object({ decision: z.literal("ACCEPTER"), seenSeq: z.number().int().min(1).optional() }).strict(),
   z.object({ decision: z.literal("REFAIRE"), reason: oneLine(FOLDER_LIMITS.reasonMax) }).strict(),
 ]);
 export type PieceDecisionRequest = z.infer<typeof pieceDecisionRequestSchema>;
