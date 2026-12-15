@@ -41,6 +41,8 @@ import { ADeclarer } from "./screens/micro/ADeclarer.js";
 import { AjouterRecette } from "./screens/micro/AjouterRecette.js";
 import { MesRecettes } from "./screens/micro/MesRecettes.js";
 import { Analyse } from "./screens/analytics/Analyse.js";
+import { AjouterFrais } from "./screens/expenses/AjouterFrais.js";
+import { MesFrais } from "./screens/expenses/MesFrais.js";
 import { MesSeuils } from "./screens/micro/MesSeuils.js";
 import type { MicroTab } from "./screens/micro/MicroNav.js";
 import { APointer } from "./screens/bank/APointer.js";
@@ -69,6 +71,8 @@ type View =
   | { name: "declarations"; back: "accueil" | "recues-reglage" }
   | { name: "recettes" }
   | { name: "analyse" }
+  | { name: "frais" }
+  | { name: "frais-ajout"; chargesVat: boolean; vatRates: number[] }
   | { name: "recette-ajout" }
   | { name: "declarer"; periodStart: string | null }
   | { name: "seuils" }
@@ -280,7 +284,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
   }
 
   /** C'est bon, Refuser, Je l'ai payée (T2.4 étape 3a) : le serveur enregistre et envoie 5 s plus tard, sauf [Annuler]. */
-  async function scheduleReceivedStatus(invoice: ReceivedInvoiceDetailDto, body: StatusRequestBody) {
+  async function scheduleReceivedStatus(invoice: Pick<ReceivedInvoiceDetailDto, "id">, body: StatusRequestBody) {
     try {
       const r = await api.sendReceivedStatus(invoice.id, body);
       const id = `recue-${r.requestId}`;
@@ -589,6 +593,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           reports={view.reports ?? null}
           onReports={() => setView({ name: "declarations", back: "accueil" })}
           onAnalytics={() => setView({ name: "analyse" })}
+          onExpenses={() => setView({ name: "frais" })}
           onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
         />
       );
@@ -610,6 +615,20 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       );
     case "analyse":
       return <Analyse api={api} canDownload={canDownload} isMicro={micro !== null} onLedger={() => setView({ name: "recettes" })} onCatalog={() => setView({ name: "catalogue" })} onBack={() => void enter()} />;
+    case "frais":
+      return (
+        <MesFrais
+          api={api}
+          refreshKey={refreshKey}
+          canDownload={canDownload}
+          pendingPaid={scheduled.map((x) => receivedStatuses.current.get(x.id)).filter((x): x is string => !!x)}
+          onPaid={(id, paidOn) => void scheduleReceivedStatus({ id }, { kind: "PAYEE", paidOn })}
+          onAdd={(chargesVat, vatRates) => setView({ name: "frais-ajout", chargesVat, vatRates })}
+          onBack={() => void enter()}
+        />
+      );
+    case "frais-ajout":
+      return <AjouterFrais api={api} chargesVat={view.chargesVat} vatRates={view.vatRates} onDone={() => setView({ name: "frais" })} onBack={() => setView({ name: "frais" })} />;
     case "recettes":
       return (
         <MesRecettes

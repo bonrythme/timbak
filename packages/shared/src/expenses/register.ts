@@ -119,6 +119,8 @@ export interface ExpenseRow {
   vatUnknown: boolean;
   needsAmounts: boolean;
   linkedBankLineId: string | null;
+  /** Date de la sortie reliée (pour « Signaler qu'elle est payée le … »). */
+  linkedBankOn?: string | null;
   linkProposal: { bankLineId: string; on: string; label: string; amountCents: number } | null;
   suggestion: Suggestion | null;
 }
@@ -197,6 +199,7 @@ export function expenseRows(f: ExpenseFacts, o: RegisterOptions): ExpenseRow[] {
     const common = {
       key, source, id, on: base.on, supplier: base.supplier, label: base.label, number: base.number, ttcCents: signedTtc, isCreditNote: base.isCreditNote,
       receivedState: base.receivedState, needsAmounts, linkedBankLineId: linkedDoc.get(key) ?? null, linkProposal,
+      linkedBankOn: linkedDoc.has(key) ? (f.outflows.find((l) => l.id === linkedDoc.get(key))?.on ?? null) : null,
     };
     if (autoReason) return { ...common, status: "AUTO", autoReason, category: null, notReason: null, vat: null, countedCents: null, vatUnknown: false, suggestion: null };
     if (!c || needsAmounts) {

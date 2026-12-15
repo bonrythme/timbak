@@ -81,6 +81,7 @@ export const expenseRowDtoSchema = z
     vatUnknown: z.boolean(),
     needsAmounts: z.boolean(),
     linkedBankLineId: z.uuid().nullable(),
+    linkedBankOn: isoDate.nullable(),
     linkProposal: z.object({ bankLineId: z.uuid(), on: isoDate, label: z.string(), amountCents: cents }).strict().nullable(),
     suggestion: z.object({ category, notReason: notReason.nullable(), by: z.enum(["FOURNISSEUR", "MOTS"]), safe: z.boolean(), vat: vatOut.nullable() }).strict().nullable(),
     /** Taux de TVA proposés à la date du frais (sortie ou saisie d'une entreprise à TVA). */
@@ -102,7 +103,8 @@ export const expenseSummaryDtoSchema = z
 export const expenseRegisterDtoSchema = z
   .object({
     period: z.object({ kind: z.enum(["MOIS", "TRIMESTRE"]), start: isoDate, end: isoDate }).strict(),
-    profile: z.object({ chargesVat: z.boolean(), isMicro: z.boolean() }).strict(),
+    /** vatRates : taux de TVA à la fin de la période, pour la saisie rapide (le serveur revérifie à la date du frais). */
+    profile: z.object({ chargesVat: z.boolean(), isMicro: z.boolean(), vatRates: z.array(cents) }).strict(),
     rows: z.array(expenseRowDtoSchema),
     summary: expenseSummaryDtoSchema,
   })

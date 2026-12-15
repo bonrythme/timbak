@@ -33,7 +33,7 @@ describe("schémas des frais", () => {
     expect(
       expenseRegisterDtoSchema.safeParse({
         period: { kind: "MOIS", start: "2026-12-01", end: "2026-12-31" },
-        profile: { chargesVat: true, isMicro: false },
+        profile: { chargesVat: true, isMicro: false, vatRates: [2000] },
         rows: [],
         summary: { byCategory: [], directCents: 0, totalCents: 0, toClassify: { count: 0, cents: 0 }, vatUnknownCents: 0 },
       }).success,
