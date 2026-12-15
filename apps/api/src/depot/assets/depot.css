@@ -20,5 +20,5 @@ li { background: #ffffff; border: 1px solid #d6d3cc; border-radius: 16px; paddin
 button { min-height: 48px; width: 100%; border-radius: 12px; border: 1px solid #1f2a24; background: #ffffff; color: #1f2a24; font-size: 18px; font-weight: 600; padding: 0.5rem 1rem; cursor: pointer; }
 button.primary { background: #1d5c3a; border-color: #1d5c3a; color: #ffffff; }
 button:disabled { opacity: 0.6; cursor: wait; }
-input[type="file"] { display: none; }
+input[type="file"] { display: none; font-size: 16px; }
 .info { color: #3d4a43; font-size: 16px; margin-top: 1.5rem; }

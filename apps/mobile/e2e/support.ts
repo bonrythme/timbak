@@ -384,3 +384,38 @@ export function testPdf(pages: { text: string; rotate?: number; note?: boolean }
   out += `trailer\n<< /Size ${objs.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(out, "latin1");
 }
+
+/** Dirigeant, entreprise complète, liste de 2 pièces, client, dossier ouvert et lien créé : tout par l'API. */
+export async function folderWithLink(request: APIRequestContext): Promise<{ headers: Record<string, string>; folderId: string; url: string }> {
+  const email = uniqueEmail("dossier");
+  const ip = { "x-forwarded-for": `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}` };
+  await request.post(`${API}/auth/signup`, { headers: ip, data: { organizationName: "Plomberie du Lagon", displayName: "Paul", email } });
+  const token = ((await (await request.post(`${API}/auth/login/verify`, { headers: ip, data: { email, code: await lastCodeFor(email) } })).json()) as { token: string }).token;
+  const headers = { authorization: `Bearer ${token}` };
+  const idt = await request.put(`${API}/company/identity`, {
+    headers,
+    data: { siret: randomSiret(), legalName: "Plomberie du Lagon", addressLine1: "3 rue du Port", addressLine2: null, postalCode: "97400", city: "Saint-Denis", legalFormCode: "1000", nafCode: null, nafNomenclature: null, source: "MANUAL" },
+  });
+  if (!idt.ok()) throw new Error(`entreprise : ${idt.status()}`);
+  const list = await request.post(`${API}/piece-lists`, {
+    headers,
+    data: {
+      name: "Aide à la rénovation",
+      items: [
+        { label: "Photo avant travaux", instructions: "Toute la pièce, avec la lumière.", accept: "PHOTO", checks: ["LISIBLE"] },
+        { label: "Avis d'imposition", instructions: "", accept: "LES_DEUX", checks: ["LISIBLE"] },
+      ],
+      catalogItemIds: [],
+    },
+  });
+  if (list.status() !== 201) throw new Error(`liste : ${list.status()}`);
+  const client = await (await request.post(`${API}/clients`, { headers, data: { name: "M. Hoarau", email: null, phone: null, addressLine1: null, addressLine2: null, postalCode: null, city: null } })).json();
+  const folder = await request.post(`${API}/folders`, { headers, data: { clientId: client.id, listIds: [(await list.json()).id] } });
+  if (folder.status() !== 201) throw new Error(`dossier : ${folder.status()}`);
+  const folderId = ((await folder.json()) as { id: string }).id;
+  const link = await request.post(`${API}/folders/${folderId}/link`, { headers });
+  if (link.status() !== 201) throw new Error(`lien : ${link.status()}`);
+  const url = ((await (await request.get(`${API}/folders/${folderId}/link`, { headers })).json()) as { url: string }).url;
+  return { headers, folderId, url };
+}
+

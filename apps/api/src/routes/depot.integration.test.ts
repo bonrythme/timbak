@@ -202,6 +202,14 @@ describe("page de dépôt (sans compte)", () => {
     }
   });
 
+  it("icône demandée par le navigateur : 204 vide, sans erreur dans la console du client", async () => {
+    const t = testServer(app.db, new Date(), { depot: DEPOT });
+    const r = await t.server.inject({ method: "GET", url: "/favicon.ico" });
+    expect(r.statusCode).toBe(204);
+    expect(r.body).toBe("");
+    expect(r.headers["x-robots-tag"]).toMatch(/noindex/);
+  });
+
   it("sans réglage du lien : la page et l'état répondent 404", async () => {
     const t = testServer(app.db, new Date());
     expect((await t.server.inject({ method: "GET", url: "/depot" })).statusCode).toBe(404);

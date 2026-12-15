@@ -76,8 +76,8 @@
     var left = data.pieces.filter(function (p) {
       return p.state === "A_DEPOSER" || p.state === "A_REFAIRE";
     }).length;
-    if (message) setStatus(message, "ok");
-    else if (left === 0) setStatus("Tout est déposé. Merci !", "ok");
+    if (left === 0) setStatus(message ? message + " Tout est déposé. Merci !" : "Tout est déposé. Merci !", "ok");
+    else if (message) setStatus(message, "ok");
     else setStatus(left === 1 ? "Il reste 1 pièce à déposer." : "Il reste " + left + " pièces à déposer.", "");
   }
 

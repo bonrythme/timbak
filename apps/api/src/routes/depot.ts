@@ -81,6 +81,9 @@ export function depotRoutes(app: FastifyInstance, deps: DepotDeps): void {
     return secure(reply).header("content-type", "text/html; charset=utf-8").send(DEPOT_PAGE_HTML);
   });
 
+  // Le navigateur du client demande toujours une icône : réponse vide, sans erreur dans sa console.
+  app.get("/favicon.ico", { config: PUBLIC }, async (_request, reply) => secure(reply).code(204).send());
+
   app.get<{ Params: { name: string } }>("/depot/assets/:name", { config: PUBLIC }, async (request, reply) => {
     const asset = Object.hasOwn(DEPOT_ASSETS, request.params.name) ? DEPOT_ASSETS[request.params.name] : undefined;
     if (!deps.depot || !asset) return notFound(reply);

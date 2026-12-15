@@ -44,6 +44,9 @@ export default defineConfig({
         PORT: "3000",
         // Les tests qui créent leur compte par l'API envoient leur propre adresse : le plafond d'essais par adresse reste celui de la production.
         TRUST_PROXY: "1",
+        // Page de dépôt des clients (T3.3 étape 2) : servie par l'API, lien signé par un secret de développement.
+        DEPOT_PUBLIC_URL: "http://localhost:3000",
+        DEPOT_LINK_SECRET: "dev-uniquement-secret-des-liens-de-depot-32o",
       },
     },
     {
