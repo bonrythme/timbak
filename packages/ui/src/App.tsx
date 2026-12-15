@@ -100,7 +100,7 @@ type View =
   | { name: "reprendre" }
   | { name: "devis" }
   | { name: "devis-brouillon"; quote: QuoteDetailDto | null; local?: LocalDraft | null; fromDictation?: FromDictation }
-  | { name: "devis-dictee"; initialText?: string; back?: View }
+  | { name: "devis-dictee"; initialText?: string; suggestionId?: string; back?: View }
   | { name: "devis-apercu"; id: string }
   | { name: "devis-signe"; quote: QuoteDetailDto; result?: AcceptResultDto | null }
   | { name: "devis-envoi"; quote: QuoteDetailDto; initial: QuoteEmailForm | null }
@@ -789,7 +789,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           {...(!canDownload && offline
             ? { capture: (m: AdminMissionDTO) => <CaptureButtons offline={offline} missionId={m.id} closedNotice={missionTexts(pack).closedNotice} offsetMs={api.clockOffset} onSent={() => setRefreshKey((k) => k + 1)} /> }
             : {})}
-          onPrepareQuote={(text) => setView({ name: "devis-dictee", initialText: text, back: { name: "mission", id: view.id } })}
+          onPrepareQuote={(text, suggestionId) => setView({ name: "devis-dictee", initialText: text, suggestionId, back: { name: "mission", id: view.id } })}
           onOpenItem={(itemId) =>
             void api.catalog().then(
               (items) => {
@@ -1012,6 +1012,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           key={view.initialText ?? ""}
           api={api}
           {...(view.initialText !== undefined ? { initialText: view.initialText } : {})}
+          {...(view.suggestionId ? { suggestionId: view.suggestionId } : {})}
           {...(view.back ? { backLabel: "Retour" } : {})}
           onDrafted={(quoteId, fromDictation) =>
             void api.quote(quoteId).then(

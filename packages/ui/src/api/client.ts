@@ -396,12 +396,12 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     invoiceEmailDraft: (id: string) => call<InvoiceEmailDraft>("GET", `/invoices/${id}/email-draft`),
     prepareInvoiceEmail: (id: string, req: QuoteEmailRequest) => call<QuoteEmailResponse>("POST", `/invoices/${id}/email`, req),
 
-    dictateText: (text: string) => call<DictationResponse>("POST", "/quotes/dictation", { text }),
-    dictateAudio: async (audio: Blob, seconds: number): Promise<DictationResponse> => {
+    dictateText: (text: string, suggestionId?: string) => call<DictationResponse>("POST", "/quotes/dictation", suggestionId ? { text, suggestionId } : { text }),
+    dictateAudio: async (audio: Blob, seconds: number, suggestionId?: string): Promise<DictationResponse> => {
       const token = storage.getItem(TOKEN_KEY);
       let res: Response;
       try {
-        res = await fetch(`${baseUrl}/quotes/dictation/audio`, {
+        res = await fetch(`${baseUrl}/quotes/dictation/audio${suggestionId ? `?suggestionId=${encodeURIComponent(suggestionId)}` : ""}`, {
           method: "POST",
           headers: { "content-type": audio.type || "audio/webm", "x-audio-seconds": String(seconds), ...(token ? { authorization: `Bearer ${token}` } : {}) },
           body: audio,

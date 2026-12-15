@@ -1,7 +1,7 @@
 import { aiUsage } from "@timbak/db";
 import { appDb, ownerDb } from "@timbak/db/testing";
 import { CURRENT_PRICE_VERSION } from "@timbak/shared";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { createFakeLlm, type Llm } from "../providers/llm.js";
 import { createFakeTranscriber } from "../providers/transcriber.js";
@@ -133,5 +133,62 @@ describe("dictée d'un devis", () => {
     expect((await req(s.t, "POST", "/quotes/dictation", field, { text: "pose" })).statusCode).toBe(403);
     const a = await s.t.server.inject({ method: "POST", url: "/quotes/dictation/audio", headers: { authorization: `Bearer ${field}`, "content-type": "audio/webm", "x-audio-seconds": "3" }, payload: Buffer.alloc(10, 1) });
     expect(a.statusCode).toBe(403);
+  });
+
+  describe("carte « Opportunité » du terrain (suivi T3.2, Nicolas 15/12)", () => {
+    async function card(orgId: string, intent: "OPPORTUNITE" | "PREUVE" = "OPPORTUNITE", state: "PROPOSEE" | "ECARTEE" = "PROPOSEE") {
+      const [u] = await owner.db.execute<{ id: string }>(sql`select id from users where organization_id = ${orgId} limit 1`);
+      const [m] = await owner.db.execute<{ id: string }>(sql`insert into missions (organization_id, title, steps, status, started_at, created_by)
+        values (${orgId}, 'Cuisine', '[]'::jsonb, 'COMMENCEE', now(), ${u!.id}) returning id`);
+      const report = crypto.randomUUID();
+      await owner.db.execute(sql`insert into field_reports (id, organization_id, mission_id, author_id, kind, mime, byte_size, duration_ms, sha256, captured_at, received_at)
+        values (${report}, ${orgId}, ${m!.id}, ${u!.id}, 'VOCAL', 'audio/webm', 10, 3000, ${Buffer.alloc(32, 1)}, now(), now())`);
+      await owner.db.execute(sql`insert into field_report_transcripts (report_id, organization_id, status, text, transcribed_at, route_status)
+        values (${report}, ${orgId}, 'FAITE', 'Le client veut une crédence', now(), 'FAITE')`);
+      const [c] = await owner.db.execute<{ id: string }>(sql`insert into mission_suggestions (organization_id, mission_id, report_id, intent, summary)
+        values (${orgId}, ${m!.id}, ${report}, ${intent}, 'Le client veut une crédence') returning id`);
+      if (state !== "PROPOSEE")
+        await owner.db.transaction(async (tx) => {
+          await tx.execute(sql`select set_config('app.user_id', ${u!.id}, true)`);
+          await tx.execute(sql`update mission_suggestions set state = ${state}, decided_by = ${u!.id}, decided_at = now() where id = ${c!.id}`);
+        });
+      return c!.id;
+    }
+    const stateOf = async (id: string) => (await owner.db.execute<{ state: string }>(sql`select state from mission_suggestions where id = ${id}`))[0]!.state;
+    const lines = () => final({ lines: [{ catalogItemId: null, label: "Crédence", qty: "1", unit: "M2" }] });
+
+    it("brouillon créé depuis la dictée → la carte passe à « Faite » ; dictée en pause → la carte reste", async () => {
+      const s = await setup({ llm: createFakeLlm([lines()]) });
+      const c = await card(s.orgId);
+      const r = await req(s.t, "POST", "/quotes/dictation", s.token, { text: "Crédence 1 m²", suggestionId: c });
+      expect(r.statusCode).toBe(201);
+      expect(await stateOf(c)).toBe("FAITE");
+
+      const p = await setup({ llm: null });
+      const c2 = await card(p.orgId);
+      expect((await req(p.t, "POST", "/quotes/dictation", p.token, { text: "Crédence", suggestionId: c2 })).statusCode).toBe(503);
+      expect(await stateOf(c2)).toBe("PROPOSEE");
+    });
+
+    it("carte d'un autre type, déjà décidée ou d'une autre entreprise : devis créé, carte inchangée", async () => {
+      const s = await setup({ llm: createFakeLlm([lines(), lines(), lines()]) });
+      const other = await setup({ llm: null });
+      const preuve = await card(s.orgId, "PREUVE");
+      const ecartee = await card(s.orgId, "OPPORTUNITE", "ECARTEE");
+      const ailleurs = await card(other.orgId);
+      for (const id of [preuve, ecartee, ailleurs]) {
+        expect((await req(s.t, "POST", "/quotes/dictation", s.token, { text: "Crédence", suggestionId: id })).statusCode).toBe(201);
+      }
+      expect([await stateOf(preuve), await stateOf(ecartee), await stateOf(ailleurs)]).toEqual(["PROPOSEE", "ECARTEE", "PROPOSEE"]);
+    });
+
+    it("audio : l'identifiant de la carte passe en paramètre de requête", async () => {
+      const s = await setup({ llm: createFakeLlm([lines()]), transcriber: createFakeTranscriber("Crédence") });
+      const c = await card(s.orgId);
+      const r = await s.t.server.inject({ method: "POST", url: `/quotes/dictation/audio?suggestionId=${c}`, headers: { authorization: `Bearer ${s.token}`, "content-type": "audio/webm", "x-audio-seconds": "3" }, payload: Buffer.alloc(2_000, 1) });
+      expect(r.statusCode).toBe(201);
+      expect(await stateOf(c)).toBe("FAITE");
+      expect((await s.t.server.inject({ method: "POST", url: "/quotes/dictation/audio?suggestionId=pas-un-id", headers: { authorization: `Bearer ${s.token}`, "content-type": "audio/webm", "x-audio-seconds": "3" }, payload: Buffer.alloc(2_000, 1) })).statusCode).toBe(400);
+    });
   });
 });

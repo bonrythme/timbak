@@ -216,6 +216,20 @@ export async function applyStatusSuggestion(tx: Tx, missionId: string, id: strin
   return { mission: (await getMission(tx, missionId)) ?? mission, suggestion: (await suggestionDto(tx, id))! };
 }
 
+/**
+ * Brouillon de devis réellement créé depuis une carte « Opportunité » (suivi T3.2, Nicolas 15/12) : la carte passe à
+ * « Faite » dans la transaction qui crée le brouillon. Autre type, déjà décidée ou introuvable (RLS) : rien, false.
+ */
+export async function markOpportunityDone(tx: Tx, o: { suggestionId: string; by: string; now: Date }): Promise<boolean> {
+  if (!UUID.test(o.suggestionId)) return false;
+  const done = await tx
+    .update(missionSuggestions)
+    .set({ state: "FAITE", decidedBy: o.by, decidedAt: o.now })
+    .where(and(eq(missionSuggestions.id, o.suggestionId), eq(missionSuggestions.intent, "OPPORTUNITE"), eq(missionSuggestions.state, "PROPOSEE")))
+    .returning({ id: missionSuggestions.id });
+  return done.length === 1;
+}
+
 /** Vocaux dont les octets doivent être effacés (texte gardé) : mis par écrit depuis plus de 90 jours. SYSTEM. */
 export async function listVocalsToPurge(tx: Tx, now: Date, limit = 500): Promise<string[]> {
   const rows = await tx

@@ -29,7 +29,10 @@ export const dictationResultSchema = z
   .strict();
 export type DictationResult = z.infer<typeof dictationResultSchema>;
 
-export const dictationTextRequestSchema = z.object({ text: z.string().trim().min(1).max(DICTATION_LIMITS.maxTextChars) }).strict();
+/** `suggestionId` : carte « Opportunité » d'une mission à passer à « Faite » quand le brouillon est créé (suivi T3.2). */
+export const dictationTextRequestSchema = z.object({ text: z.string().trim().min(1).max(DICTATION_LIMITS.maxTextChars), suggestionId: z.uuid().optional() }).strict();
+/** Dictée audio (corps brut) : l'identifiant de la carte passe en paramètre de requête. */
+export const dictationAudioQuerySchema = z.object({ suggestionId: z.uuid().optional() }).strict();
 
 export const dictationResponseSchema = z
   .object({

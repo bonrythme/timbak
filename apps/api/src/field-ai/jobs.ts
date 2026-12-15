@@ -124,7 +124,7 @@ export async function runRouting(deps: FieldAiDeps, job: FieldJob): Promise<"CAR
   const ready = await withOrgContext(deps.db, sys, async (tx) => {
     const c = await claimRouting(tx, job.reportId, deps.now());
     if (!c) return null;
-    const [m] = await tx.select({ title: missions.title, steps: missions.steps }).from(missions).where(eq(missions.id, c.missionId));
+    const [m] = await tx.select({ steps: missions.steps }).from(missions).where(eq(missions.id, c.missionId));
     const [o] = await tx.select({ pack: organizations.tradePack }).from(organizations).where(eq(organizations.id, job.orgId));
     const catalog = await listCatalog(tx, { archived: false });
     return { c, m: m!, pack: o?.pack ?? null, catalog };
@@ -146,7 +146,6 @@ export async function runRouting(deps: FieldAiDeps, job: FieldJob): Promise<"CAR
   }
   const trusted = routingContext({
     tradeLabel: missionLabel(ready.pack).singular,
-    missionTitle: ready.m.title,
     steps: ready.m.steps,
     catalog: ready.catalog.map((i) => ({ id: i.id, label: i.label, unit: i.unit })),
   });

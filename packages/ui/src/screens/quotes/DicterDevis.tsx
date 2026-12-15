@@ -12,7 +12,7 @@ const areaClass = "min-h-24 w-full rounded-[16px] border border-[var(--border-ca
  * « Dicter un devis » (T2.2 étape 2, ADR-027) : la voix ou un texte tapé devient un brouillon de devis aux prix du
  * catalogue. Rien ne part et rien n'est numéroté : le brouillon s'ouvre pour être vérifié.
  */
-export function DicterDevis(props: { api: ApiClient; initialText?: string; backLabel?: string; onDrafted: (quoteId: string, from: FromDictation) => void; onManual: () => void; onBack: () => void }) {
+export function DicterDevis(props: { api: ApiClient; initialText?: string; suggestionId?: string; backLabel?: string; onDrafted: (quoteId: string, from: FromDictation) => void; onManual: () => void; onBack: () => void }) {
   // T3.2 étape 2 : ouvert depuis une carte « Préparer un devis », le champ reçoit ce qu'a dit le salarié.
   const [text, setText] = useState(props.initialText ?? "");
   const [recording, setRecording] = useState<Recording | null>(null);
@@ -37,7 +37,7 @@ export function DicterDevis(props: { api: ApiClient; initialText?: string; backL
     setBusy(true);
     setError(null);
     try {
-      const r = audio ? await props.api.dictateAudio(audio.blob, audio.seconds) : await props.api.dictateText(text.trim());
+      const r = audio ? await props.api.dictateAudio(audio.blob, audio.seconds, props.suggestionId) : await props.api.dictateText(text.trim(), props.suggestionId);
       props.onDrafted(r.quoteId, { heard: r.heard, unmatchedLines: r.unmatchedLines, clientHeard: r.clientHeard });
     } catch (err) {
       const code = err instanceof ApiError ? err.code : "";

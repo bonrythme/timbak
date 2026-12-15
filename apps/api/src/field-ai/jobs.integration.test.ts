@@ -106,17 +106,18 @@ describe("tâches de fond des vocaux du terrain", () => {
     expect((await usage(O.orgId)).map((u) => u.task)).toEqual(["test", "terrain_transcription", "terrain_classement"]);
   });
 
-  it("panne, panne, puis réussite : délais 1 min puis 5 min, respectés par la prise", async () => {
+  it("panne, panne, puis réussite : délais 5 min puis 30 min, respectés par la prise", async () => {
     const v = await vocal(A);
     const clock = { now: T0 };
     const d = deps({ clock, transcriber: scriptedTranscriber([{ ok: false, reason: "INDISPONIBLE" }, { ok: false, reason: "DELAI" }, ok()]) });
     expect(await runTranscribe(d, { orgId: A.orgId, reportId: v.report })).toBe("REPORTEE");
-    expect(d.enqueue.calls.at(-1)).toEqual({ what: "transcrire", reportId: v.report, delayMs: 60_000 });
-    expect(await runTranscribe(d, { orgId: A.orgId, reportId: v.report })).toBe("RIEN"); // trop tôt
-    clock.now = new Date(T0.getTime() + 61_000);
-    expect(await runTranscribe(d, { orgId: A.orgId, reportId: v.report })).toBe("REPORTEE");
     expect(d.enqueue.calls.at(-1)).toEqual({ what: "transcrire", reportId: v.report, delayMs: 300_000 });
-    clock.now = new Date(T0.getTime() + 400_000);
+    clock.now = new Date(T0.getTime() + 299_000);
+    expect(await runTranscribe(d, { orgId: A.orgId, reportId: v.report })).toBe("RIEN"); // trop tôt
+    clock.now = new Date(T0.getTime() + 301_000);
+    expect(await runTranscribe(d, { orgId: A.orgId, reportId: v.report })).toBe("REPORTEE");
+    expect(d.enqueue.calls.at(-1)).toEqual({ what: "transcrire", reportId: v.report, delayMs: 1_800_000 });
+    clock.now = new Date(T0.getTime() + 301_000 + 1_801_000);
     expect(await runTranscribe(d, { orgId: A.orgId, reportId: v.report })).toBe("FAITE");
   });
 
@@ -171,7 +172,7 @@ describe("tâches de fond des vocaux du terrain", () => {
       clock.now = new Date(clock.now.getTime() + 3_600_000);
     }
     expect(await transcript(v.report)).toMatchObject({ status: "FAITE", route_status: "ECHEC", route_attempts: 3 });
-    expect(d.enqueue.calls.filter((c) => c.what === "classer").map((c) => c.delayMs)).toEqual([0, 60_000, 300_000]);
+    expect(d.enqueue.calls.filter((c) => c.what === "classer").map((c) => c.delayMs)).toEqual([0, 300_000, 1_800_000]);
   });
 
   it("le message de confiance ne contient aucun prix ; ce qui a été dit est dans untrusted_data", async () => {
@@ -185,6 +186,8 @@ describe("tâches de fond des vocaux du terrain", () => {
     expect(system!.content).toContain("Chantier");
     expect(system!.content).not.toMatch(/123456|98765|1234,56|987,65/);
     expect(system!.content).not.toContain("999");
+    // Suivi T3.2 (Nicolas, 15/12) : ni le titre de la mission ni le nom du client ne partent au modèle.
+    expect(llm.calls[0]!.messages.map((m) => m.content).join("\n")).not.toContain("Martin");
     expect(rest.map((m) => m.content).join("\n")).toMatch(/<untrusted_data origin="vocal">[\s\S]*999[\s\S]*<\/untrusted_data>/);
   });
 

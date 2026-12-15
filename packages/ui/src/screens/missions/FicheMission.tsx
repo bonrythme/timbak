@@ -65,7 +65,8 @@ export function FicheMission(props: {
   onEdit: (m: AdminMissionDTO) => void;
   onBack: () => void;
   /** T3.2 étape 2 : « Préparer un devis » ouvre la dictée avec ce texte. */
-  onPrepareQuote?: (text: string) => void;
+  /** Ouvre la dictée préremplie ; la carte ne passe à « Faite » que si le brouillon est réellement créé. */
+  onPrepareQuote?: (text: string, suggestionId: string) => void;
   /** « Voir l'article » d'une carte « Manque : … ». */
   onOpenItem?: (itemId: string) => void;
   /** « Préparer la facture » d'une mission terminée reliée à un devis accepté non facturé. */
@@ -171,10 +172,14 @@ export function FicheMission(props: {
       setScheduled((l) => [...l, { id: `carte-${s.id}`, sid: s.id, to, deadline: Date.now() + 5000, label: undoLabel(to, t.feminine) }]);
       return;
     }
+    // Suivi T3.2 (Nicolas, 15/12) : la carte reste à valider tant que le brouillon de devis n'est pas créé.
+    if (primary === "PREPARER_DEVIS") {
+      props.onPrepareQuote?.(prefilledQuoteText(s.summary, m?.clientName ?? null), s.id);
+      return;
+    }
     const applied = await apply(s.id, "NOTER");
     if (!applied) return;
     if (primary === "VOIR_ARTICLE" && s.catalogItemId) props.onOpenItem?.(s.catalogItemId);
-    if (primary === "PREPARER_DEVIS") props.onPrepareQuote?.(prefilledQuoteText(s.summary, m?.clientName ?? null));
   }
 
   async function dismiss(sid: string) {
@@ -316,8 +321,25 @@ export function FicheMission(props: {
             Marquer terminé{e}
           </Button>
         )}
+        {/* Mission terminée, devis accepté non facturé : « Préparer la facture » principal, « Rouvrir » secondaire (Nicolas, 15/12). */}
+        {invoiceable && m.quoteId && props.onInvoice && (
+          <Button
+            disabled={busy}
+            onClick={() => {
+              const q = m.quoteId;
+              if (!q || !props.onInvoice) return;
+              setBusy(true);
+              props.onInvoice(q).catch((e: unknown) => {
+                setError(errorMessage(e, "facture"));
+                setBusy(false);
+              });
+            }}
+          >
+            Préparer la facture
+          </Button>
+        )}
         {reopen && (
-          <Button disabled={busy} onClick={() => void go(reopen)}>
+          <Button variant={invoiceable && m.quoteId && props.onInvoice ? "secondary" : "primary"} disabled={busy} onClick={() => void go(reopen)}>
             Rouvrir
           </Button>
         )}
@@ -341,23 +363,6 @@ export function FicheMission(props: {
               Non, garder
             </Button>
           </>
-        )}
-        {invoiceable && m.quoteId && props.onInvoice && (
-          <Button
-            variant="secondary"
-            disabled={busy}
-            onClick={() => {
-              const q = m.quoteId;
-              if (!q || !props.onInvoice) return;
-              setBusy(true);
-              props.onInvoice(q).catch((e: unknown) => {
-                setError(errorMessage(e, "facture"));
-                setBusy(false);
-              });
-            }}
-          >
-            Préparer la facture
-          </Button>
         )}
         <Button variant="secondary" onClick={props.onBack}>
           Retour à {t.list.toLowerCase()}
