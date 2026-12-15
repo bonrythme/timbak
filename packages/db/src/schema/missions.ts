@@ -32,6 +32,12 @@ export const missions = pgTable(
     contactName: text("contact_name"),
     contactPhone: text("contact_phone"),
     scheduledOn: date("scheduled_on", { mode: "string" }),
+    /** Heure de début (T4.1) : posée par le serveur depuis la date et l'heure locales du territoire. */
+    startsAt: timestamp("starts_at", { withTimezone: true }),
+    /** Durée en minutes, seulement avec une heure (15 à 1 440). */
+    durationMinutes: integer("duration_minutes"),
+    /** Dernier jour d'une mission à la journée sur plusieurs jours (60 jours au plus). */
+    endsOn: date("ends_on", { mode: "string" }),
     /** 0 à 12 étapes de 1 à 120 caractères (CHECK écrit dans la migration). */
     steps: jsonb("steps").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     instructions: text("instructions"),
@@ -53,6 +59,12 @@ export const missions = pgTable(
     check("missions_instructions", sql`${t.instructions} IS NULL OR (char_length(${t.instructions}) BETWEEN 1 AND 1000 AND ${t.instructions} !~ '[\\x01-\\x09\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f]')`),
     check("missions_closed", sql`(${t.closedAt} IS NOT NULL) = (${t.status} IN ('TERMINEE', 'ANNULEE'))`),
     check("missions_started", sql`${t.status} NOT IN ('COMMENCEE', 'TERMINEE') OR ${t.startedAt} IS NOT NULL`),
+    check("missions_time", sql`${t.startsAt} IS NULL OR ${t.scheduledOn} IS NOT NULL`),
+    check("missions_duration", sql`${t.durationMinutes} IS NULL OR (${t.startsAt} IS NOT NULL AND ${t.durationMinutes} BETWEEN 15 AND 1440)`),
+    check(
+      "missions_ends_on",
+      sql`${t.endsOn} IS NULL OR (${t.scheduledOn} IS NOT NULL AND ${t.startsAt} IS NULL AND ${t.endsOn} >= ${t.scheduledOn} AND ${t.endsOn} <= ${t.scheduledOn} + 60)`,
+    ),
     index("missions_org_status_idx").on(t.organizationId, t.status),
   ],
 );

@@ -220,6 +220,8 @@ describe("garde-fou RLS", () => {
       "auth_private.resolve_session",
       "auth_private.signup",
       "auth_private.verify_login_code",
+      "calendar_private.orgs_with_sources",
+      "calendar_private.resolve_feed",
       "depot_private.depot_resolve",
       "einvoice_private.activations_since",
       "einvoice_private.orgs_to_sync",
@@ -281,6 +283,38 @@ describe("garde-fou RLS", () => {
       const pol = await owner.db.execute<{ cmd: string; name: string }>(sql`select cmd, policyname as name from pg_policies where tablename = ${t} and 'timbak_jobs' = any(roles)`);
       expect({ t, p: pol.map((x) => `${x.name}:${x.cmd}`) }).toEqual({ t, p: ["jobs_definer:SELECT"] });
     }
+  });
+
+  it("planning (T4.1, ADR-044) : flux publié résolu par timbak_agenda (4 colonnes) ; agendas à relire listés par timbak_jobs (2 colonnes)", async () => {
+    const rows = await owner.db.execute<{ fn: string; owner: string; definer: boolean; volatile: string; config: string[] | null }>(sql`
+      select p.proname as fn, pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.provolatile as volatile, p.proconfig as config
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'calendar_private' order by p.proname`);
+    expect(rows.map((r) => ({ fn: r.fn, owner: r.owner, definer: r.definer, volatile: r.volatile, searchPath: r.config?.some((c) => c.startsWith("search_path=")) }))).toEqual([
+      { fn: "orgs_with_sources", owner: "timbak_jobs", definer: true, volatile: "s", searchPath: true },
+      { fn: "resolve_feed", owner: "timbak_agenda", definer: true, volatile: "s", searchPath: true },
+    ]);
+    for (const f of ["calendar_private.orgs_with_sources()", "calendar_private.resolve_feed(text)"]) {
+      const pub = await owner.db.execute<{ ok: boolean }>(sql`select has_function_privilege('public', ${f}, 'EXECUTE') as ok`);
+      expect({ f, ok: pub[0]?.ok }).toEqual({ f, ok: false });
+    }
+    const role = await owner.db.execute<{ login: boolean; bypass: boolean; superuser: boolean }>(sql`
+      select rolcanlogin as login, rolbypassrls as bypass, rolsuper as superuser from pg_roles where rolname = 'timbak_agenda'`);
+    expect(role[0]).toEqual({ login: false, bypass: false, superuser: false });
+    const tables = await owner.db.execute<{ n: number }>(sql`select count(*)::int as n from information_schema.role_table_grants where grantee = 'timbak_agenda'`);
+    expect(tables[0]?.n).toBe(0);
+    const cols = await owner.db.execute<{ c: string }>(sql`
+      select table_name || '.' || column_name || ':' || privilege_type as c from information_schema.column_privileges where grantee = 'timbak_agenda' order by 1`);
+    expect(cols.map((c) => c.c)).toEqual(["agenda_feeds.organization_id:SELECT", "agenda_feeds.revoked_at:SELECT", "agenda_feeds.show_titles:SELECT", "agenda_feeds.token_sha256:SELECT"]);
+    const pol = await owner.db.execute<{ cmd: string }>(sql`select distinct cmd from pg_policies where 'timbak_agenda' = any(roles)`);
+    expect(pol.map((x) => x.cmd)).toEqual(["SELECT"]);
+    // timbak_jobs ne lit jamais l'adresse chiffrée d'un agenda.
+    const jobsTable = await owner.db.execute<{ n: number }>(sql`select count(*)::int as n from information_schema.role_table_grants where grantee = 'timbak_jobs' and table_name = 'calendar_sources'`);
+    expect(jobsTable[0]?.n).toBe(0);
+    const jobsCols = await owner.db.execute<{ c: string }>(sql`
+      select column_name || ':' || privilege_type as c from information_schema.column_privileges where grantee = 'timbak_jobs' and table_name = 'calendar_sources' order by 1`);
+    expect(jobsCols.map((c) => c.c)).toEqual(["id:SELECT", "organization_id:SELECT"]);
+    const jobsPol = await owner.db.execute<{ cmd: string; name: string }>(sql`select cmd, policyname as name from pg_policies where tablename = 'calendar_sources' and 'timbak_jobs' = any(roles)`);
+    expect(jobsPol.map((x) => `${x.name}:${x.cmd}`)).toEqual(["jobs_definer:SELECT"]);
   });
 
   it("le rôle de l'API ne possède aucune table", async () => {
