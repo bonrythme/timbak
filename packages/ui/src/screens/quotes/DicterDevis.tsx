@@ -12,8 +12,9 @@ const areaClass = "min-h-24 w-full rounded-[16px] border border-[var(--border-ca
  * « Dicter un devis » (T2.2 étape 2, ADR-027) : la voix ou un texte tapé devient un brouillon de devis aux prix du
  * catalogue. Rien ne part et rien n'est numéroté : le brouillon s'ouvre pour être vérifié.
  */
-export function DicterDevis(props: { api: ApiClient; onDrafted: (quoteId: string, from: FromDictation) => void; onManual: () => void; onBack: () => void }) {
-  const [text, setText] = useState("");
+export function DicterDevis(props: { api: ApiClient; initialText?: string; onDrafted: (quoteId: string, from: FromDictation) => void; onManual: () => void; onBack: () => void }) {
+  // T3.2 étape 2 : ouvert depuis une carte « Préparer un devis », le champ reçoit ce qu'a dit le salarié.
+  const [text, setText] = useState(props.initialText ?? "");
   const [recording, setRecording] = useState<Recording | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; manual: boolean } | null>(null);

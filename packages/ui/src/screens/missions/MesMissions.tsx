@@ -68,6 +68,7 @@ export function MesMissions(props: { api: ApiClient; offline?: OfflineSession | 
                 </span>
                 <span className="text-base text-text-body">{[m.clientName, m.scheduledOn ? `Prévu le ${frDate(m.scheduledOn)}` : null].filter(Boolean).join(" · ") || "Sans date"}</span>
                 <span className="text-base text-text-muted">{[who || "Personne d'assigné", reportCountLabel(m.reportCount)].join(" · ")}</span>
+                {m.toReview && <span className="text-base font-semibold text-status-pending">À regarder</span>}
               </button>
             </li>
           );
