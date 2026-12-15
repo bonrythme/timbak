@@ -111,7 +111,10 @@ describe("Mode Terrain : routes du salarié", () => {
     expect(await err(send(t, f.token, id, webm(), { type: "audio/webm" }))).toEqual([400, "DONNEES_INVALIDES"]);
     expect(await err(send(t, f.token, id, webm(), { type: "audio/webm", durationMs: 120_001 }))).toEqual([400, "TROP_LONG"]);
     expect(await err(send(t, f.token, id, jpeg(), { id: "pas-un-id" }))).toEqual([400, "DONNEES_INVALIDES"]);
-    expect(await err(send(t, f.token, id, jpeg(), { capturedAt: new Date(Date.now() + 3_600_000).toISOString() }))).toEqual([400, "DONNEES_INVALIDES"]);
+    expect(await err(send(t, f.token, id, jpeg(), { capturedAt: new Date(Date.now() + 3_600_000).toISOString() }))).toEqual([400, "HEURE_FUTURE"]);
+    expect(await err(send(t, f.token, id, jpeg(), { capturedAt: new Date(Date.now() + 11 * 60_000).toISOString() }))).toEqual([400, "HEURE_FUTURE"]);
+    expect(await err(send(t, f.token, id, jpeg(), { capturedAt: new Date(Date.now() - 8 * 86_400_000).toISOString() }))).toEqual([400, "TROP_ANCIENNE"]);
+    expect(await err(send(t, f.token, id, jpeg(), { capturedAt: "hier" }))).toEqual([400, "DONNEES_INVALIDES"]);
     expect(await err(send(t, f.token, id, jpeg(), { durationMs: 1000 }))).toEqual([400, "DONNEES_INVALIDES"]);
     expect((await req(t, "GET", `/field/missions/${id}`, f.token)).json().myReports).toEqual([]);
   });
@@ -134,5 +137,10 @@ describe("Mode Terrain : routes du salarié", () => {
     for (let i = 0; i < 60; i++) expect((await send(t, f.token, id, jpeg(1600, 1200, i + 1))).statusCode).toBe(201);
     const r = await send(t, f.token, id, jpeg(1600, 1200, 999));
     expect([r.statusCode, r.json().error]).toEqual([429, "TROP_D_ENVOIS"]);
+    // T3.2 : l'appareil fait une pause jusqu'à la sortie du plus ancien envoi de l'heure glissante.
+    const wait = Number(r.headers["retry-after"]);
+    expect(Number.isInteger(wait)).toBe(true);
+    expect(wait).toBeGreaterThanOrEqual(1);
+    expect(wait).toBeLessThanOrEqual(3600);
   });
 });

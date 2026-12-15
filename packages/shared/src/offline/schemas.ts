@@ -13,3 +13,12 @@ export const quoteSyncInputSchema = quoteDraftInputSchema
   })
   .strict();
 export type QuoteSyncInput = z.infer<typeof quoteSyncInputSchema>;
+
+/** T3.2 — enregistrement d'un brouillon déjà connu du serveur, fait sur un appareil (PUT /quotes/:id). */
+export const quoteSaveSyncInputSchema = quoteDraftInputSchema
+  .extend({
+    editedAt: z.iso.datetime(),
+    baseEditedAt: z.iso.datetime().nullable(),
+  })
+  .strict();
+export type QuoteSaveSyncInput = z.infer<typeof quoteSaveSyncInputSchema>;

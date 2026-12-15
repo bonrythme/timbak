@@ -71,6 +71,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     methods: ["GET", "POST", "PUT"],
     // En-têtes des envois terrain (ajustement 2 de Nicolas).
     allowedHeaders: ["authorization", "content-type", "x-audio-seconds", "x-report-id", "x-captured-at", "x-duration-ms"],
+    // T3.2 : l'appareil lit la pause demandée après un 429.
+    exposedHeaders: ["retry-after"],
   });
   registerAuth(app, { db: deps.db, now });
 

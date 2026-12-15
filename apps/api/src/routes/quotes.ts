@@ -4,6 +4,7 @@ import {
   correctQuote,
   createClient,
   createDraft,
+  createDraftOnce,
   deleteDraft,
   getQuote,
   getQuoteEmailDraft,
@@ -36,6 +37,8 @@ import {
   quoteEmailRequestSchema,
   quoteEmailResponseSchema,
   quoteListDtoSchema,
+  quoteSaveSyncInputSchema,
+  quoteSyncInputSchema,
   quoteSettingsSchema,
   signRequestSchema,
 } from "@timbak/shared";
@@ -78,6 +81,9 @@ const STATUS: Record<string, number> = {
   IDENTITE_MANQUANTE: 409,
   PAS_ENVOYABLE: 409,
   ENVOI_EN_COURS: 409,
+  // T3.2 (ADR-039) : brouillons venus d'un appareil.
+  BROUILLON_ABANDONNE: 409,
+  VERSION_PLUS_RECENTE: 409,
 };
 const fail = (reply: FastifyReply, error: string) => reply.code(STATUS[error] ?? 400).send({ error });
 
@@ -145,15 +151,25 @@ export function quoteRoutes(app: FastifyInstance, deps: QuoteDeps): void {
 
   const detail = async (auth: AuthContext, id: string) => {
     const q = await run(auth, async (tx) => getQuote(tx, id, await todayFor(tx, deps.now())));
-    return q ? quoteDetailDtoSchema.parse(q) : null;
+    return q ? quoteDetailDtoSchema.parse({ ...q, serverTime: deps.now().toISOString() }) : null;
   };
 
   app.get("/quotes", { config: ADMIN_ONLY }, async (request) => quoteListDtoSchema.parse({ quotes: await run(authOf(request), async (tx) => listQuotes(tx, await todayFor(tx, deps.now()))) }));
 
   app.post("/quotes", { config: ADMIN_ONLY }, async (request, reply) => {
+    const auth = authOf(request);
+    // T3.2 (ADR-039) : brouillon fait sur un appareil → création idempotente par son identifiant local.
+    const sync = quoteSyncInputSchema.safeParse(request.body);
+    if (sync.success) {
+      const { localDraftId, editedAt, baseEditedAt, ...input } = sync.data;
+      const r = await run(auth, (tx) =>
+        createDraftOnce(tx, input, auth.userId, { localDraftId, editedAt: new Date(editedAt), baseEditedAt: baseEditedAt ? new Date(baseEditedAt) : null }),
+      );
+      if ("error" in r) return fail(reply, r.error);
+      return reply.code(r.created ? 201 : 200).send(await detail(auth, r.id));
+    }
     const body = quoteDraftInputSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
-    const auth = authOf(request);
     const r = await run(auth, (tx) => createDraft(tx, body.data, auth.userId));
     if ("error" in r) return fail(reply, r.error);
     return reply.code(201).send(await detail(auth, r.id));
@@ -168,9 +184,16 @@ export function quoteRoutes(app: FastifyInstance, deps: QuoteDeps): void {
   app.put("/quotes/:id", { config: ADMIN_ONLY }, async (request, reply) => {
     const id = idOf(request.params, reply);
     if (!id) return reply;
+    const auth = authOf(request);
+    // T3.2 (ADR-039) : enregistrement venu d'un appareil → dernier modifié gagnant et garde de version.
+    const sync = quoteSaveSyncInputSchema.safeParse(request.body);
+    if (sync.success) {
+      const { editedAt, baseEditedAt, ...input } = sync.data;
+      const r = await run(auth, (tx) => saveDraft(tx, id, input, { editedAt: new Date(editedAt), baseEditedAt: baseEditedAt ? new Date(baseEditedAt) : null }));
+      return r === "OK" ? await detail(auth, id) : fail(reply, r);
+    }
     const body = quoteDraftInputSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
-    const auth = authOf(request);
     const r = await run(auth, (tx) => saveDraft(tx, id, body.data));
     return r === "OK" ? await detail(auth, id) : fail(reply, r);
   });

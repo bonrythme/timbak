@@ -407,7 +407,7 @@ async function signBlockers(tx: Tx, q: QuoteRow, lines: LineRow[], vat: VatConte
   return out;
 }
 
-export async function getQuote(tx: Tx, id: string, today: string): Promise<QuoteDetailDto | null> {
+export async function getQuote(tx: Tx, id: string, today: string): Promise<Omit<QuoteDetailDto, "serverTime"> | null> {
   const [q] = await tx.select().from(quotes).where(eq(quotes.id, id));
   if (!q) return null;
   const lines = await loadLines(tx, id);

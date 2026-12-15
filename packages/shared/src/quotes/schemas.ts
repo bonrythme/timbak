@@ -202,6 +202,8 @@ export const quoteDetailDtoSchema = z
     editedAt: z.string(),
     /** Identifiant local du brouillon s'il a été créé sur un appareil (T3.2), sinon null. */
     localDraftId: z.uuid().nullable(),
+    /** Heure du serveur à la réponse (T3.2) : l'appareil en déduit l'écart de son horloge. */
+    serverTime: z.string(),
     /** Dernier envoi réussi au client (T2.2 étape 2). */
     lastEmail: lastEmailSchema.nullable(),
   })

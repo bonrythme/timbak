@@ -52,6 +52,8 @@ export {
   QuoteStockError,
   refuseQuote,
   saveDraft,
+  createDraftOnce,
+  type DraftClock,
   setClientArchived,
   signQuote,
   updateClient,
