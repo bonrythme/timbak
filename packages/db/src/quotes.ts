@@ -65,7 +65,7 @@ const USER = sql`nullif(current_setting('app.user_id', true), '')::uuid`;
 // ---------------------------------------------------------------- Clients
 
 type ClientRow = typeof clients.$inferSelect;
-const toClientDto = (r: ClientRow): ClientDto => ({
+export const toClientDto = (r: ClientRow): ClientDto => ({
   id: r.id,
   name: r.name,
   email: r.email,
@@ -515,11 +515,12 @@ export async function lastQuoteEmail(tx: Tx, quoteId: string): Promise<{ to: str
 }
 
 /** 200 devis au plus, les plus récents d'abord. Le total d'un brouillon est calculé avec les taux du jour. */
-export async function listQuotes(tx: Tx, today: string): Promise<QuoteListItemDto[]> {
+export async function listQuotes(tx: Tx, today: string, o: { clientId?: string } = {}): Promise<QuoteListItemDto[]> {
   const rows = await tx
     .select({ q: quotes, clientName: clients.name })
     .from(quotes)
     .leftJoin(clients, eq(clients.id, quotes.clientId))
+    .where(o.clientId ? eq(quotes.clientId, o.clientId) : undefined)
     .orderBy(desc(quotes.updatedAt), desc(quotes.id))
     .limit(200);
   const draftIds = rows.filter((r) => r.q.status === "BROUILLON").map((r) => r.q.id);

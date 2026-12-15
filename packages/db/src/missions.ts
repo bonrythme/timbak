@@ -84,6 +84,11 @@ export async function listMissions(tx: Tx, state: "OPEN" | "CLOSED"): Promise<Ad
   return adminRows(tx, state === "OPEN" ? open : sql`not (${open})`);
 }
 
+/** Missions d'un client, ouvertes et closes (fiche client, ADR-043). */
+export async function listMissionsForClient(tx: Tx, clientId: string): Promise<AdminMissionDTO[]> {
+  return adminRows(tx, sql`${missions.clientId} = ${clientId}`);
+}
+
 export async function getMission(tx: Tx, id: string): Promise<AdminMissionDTO | null> {
   return (await adminRows(tx, sql`${missions.id} = ${id}`))[0] ?? null;
 }

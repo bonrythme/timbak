@@ -274,3 +274,4 @@ export { prepareFolderReminders } from "./folder-reminders.js";
 export { depotSendState, getDepotEmailDraft, prepareDepotEmail, recordDepotEmailed, type DepotEmailError } from "./folder-email.js";
 export * from "./folders.js";
 export { PostgresFolderStore, type FolderStore } from "./folder-store.js";
+export { clientOverview, clientSummaries, searchAll } from "./classeur.js";

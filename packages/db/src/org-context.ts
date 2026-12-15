@@ -20,8 +20,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Exécute `fn` dans une transaction où l'entreprise courante est déclarée à PostgreSQL.
  * Les politiques RLS ne laissent voir et écrire que les lignes de cette entreprise.
  * La déclaration est locale à la transaction : elle disparaît à la fin, même en cas d'erreur.
+ * `readOnly` : instantané en lecture seule (`REPEATABLE READ READ ONLY`, export comptable, ADR-043) — rien ne s'écrit et une
+ * pièce émise pendant la lecture n'apparaît pas à moitié.
  */
-export async function withOrgContext<T>(db: Db, ctx: OrgContext, fn: (tx: Tx) => Promise<T>): Promise<T> {
+export async function withOrgContext<T>(db: Db, ctx: OrgContext, fn: (tx: Tx) => Promise<T>, opts: { readOnly?: boolean } = {}): Promise<T> {
   if (!UUID.test(ctx.orgId)) throw new Error("withOrgContext : identifiant d'entreprise invalide");
   if (ctx.userId !== undefined && !UUID.test(ctx.userId)) {
     throw new Error("withOrgContext : identifiant d'utilisateur invalide");
@@ -32,5 +34,5 @@ export async function withOrgContext<T>(db: Db, ctx: OrgContext, fn: (tx: Tx) =>
       set_config('app.user_id', ${ctx.userId ?? ""}, true),
       set_config('app.role', ${ctx.role}, true)`);
     return fn(tx);
-  });
+  }, opts.readOnly ? { isolationLevel: "repeatable read", accessMode: "read only" } : undefined);
 }
