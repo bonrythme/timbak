@@ -12,6 +12,7 @@ import { analyticsRoutes } from "./routes/analytics.js";
 import { expensesRoutes } from "./routes/expenses.js";
 import { microRoutes } from "./routes/micro.js";
 import { quoteRoutes } from "./routes/quotes.js";
+import { documentRoutes } from "./routes/documents.js";
 import { quoteDictationRoutes } from "./routes/quote-dictation.js";
 import type { Llm } from "./providers/llm.js";
 import type { Transcriber } from "./providers/transcriber.js";
@@ -73,7 +74,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     origin: deps.config.appOrigins,
     methods: ["GET", "POST", "PUT"],
     // En-têtes des envois terrain (ajustement 2 de Nicolas).
-    allowedHeaders: ["authorization", "content-type", "x-audio-seconds", "x-report-id", "x-captured-at", "x-duration-ms"],
+    allowedHeaders: ["authorization", "content-type", "x-audio-seconds", "x-report-id", "x-captured-at", "x-duration-ms", "x-document-title", "x-client-id"],
     // T3.2 : l'appareil lit la pause demandée après un 429.
     exposedHeaders: ["retry-after"],
   });
@@ -91,6 +92,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     if (status === 413 && request.url.startsWith("/quotes/dictation/audio")) return reply.code(413).send({ error: "TROP_LONG" });
     // Photo ou vocal au-delà du plafond de son type (T3.1).
     if (status === 413 && /^\/missions\/[^/]+\/reports/.test(request.url)) return reply.code(413).send({ error: "TROP_GROS" });
+    // PDF à signer au-delà de 10 Mo (T3.3).
+    if (status === 413 && request.url.split("?")[0] === "/documents") return reply.code(413).send({ error: "TROP_GROS" });
     return reply.code(status).send({ error: "DONNEES_INVALIDES" });
   });
 
@@ -128,6 +131,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   };
   einvoiceRoutes(app, einvoiceDeps);
   receivedInvoiceRoutes(app, einvoiceDeps);
+  documentRoutes(app, { db: deps.db, now });
   quoteDictationRoutes(app, { db: deps.db, now, llm: deps.llm ?? null, transcriber: deps.transcriber ?? null });
 
   return app;
