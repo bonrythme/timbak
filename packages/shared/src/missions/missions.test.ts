@@ -13,6 +13,7 @@ import {
   sortFieldMissions,
   summarizeReports,
   validateCapturedAt,
+  fieldMissionFromCache,
 } from "./index.js";
 
 const NOW = new Date("2026-12-15T08:00:00Z");
@@ -159,9 +160,12 @@ describe("ce que reçoit le salarié", () => {
     steps: ["Dépose"],
     instructions: null,
     myReports: [],
+    startsAt: "2026-12-15T04:30:00.000Z",
+    durationMinutes: 90,
+    endsOn: null,
   };
   it("la liste exacte des clés (toute clé ajoutée fait échouer ce test)", () => {
-    expect([...FIELD_MISSION_KEYS].sort()).toEqual(["contactName", "contactPhone", "id", "instructions", "label", "myReports", "place", "scheduledOn", "status", "steps", "title"]);
+    expect([...FIELD_MISSION_KEYS].sort()).toEqual(["contactName", "contactPhone", "durationMinutes", "endsOn", "id", "instructions", "label", "myReports", "place", "scheduledOn", "startsAt", "status", "steps", "title"]);
     expect(Object.keys(fieldMissionSchema.shape).sort()).toEqual([...FIELD_MISSION_KEYS].sort());
     expect(fieldMissionSchema.parse(ok)).toEqual(ok);
   });
@@ -180,5 +184,38 @@ describe("saisie d'une mission", () => {
     expect(missionInputSchema.safeParse({ title: "X", steps: [""] }).success).toBe(false);
     expect(missionInputSchema.safeParse({ title: "X", steps: [], instructions: "a".repeat(1001) }).success).toBe(false);
     expect(missionInputSchema.safeParse({ title: "X", steps: [], scheduledOn: "15/12/2026" }).success).toBe(false);
+  });
+});
+
+describe("heure et durée d'une mission (T4.1)", () => {
+  const base = { title: "Pose", steps: [], scheduledOn: "2026-12-17" };
+  const ok = (v: object) => missionInputSchema.safeParse({ ...base, ...v }).success;
+  it("heure seulement avec une date ; durée seulement avec une heure", () => {
+    expect(ok({ startTime: "08:30", durationMinutes: 90 })).toBe(true);
+    expect(missionInputSchema.safeParse({ title: "Pose", steps: [], startTime: "08:30" }).success).toBe(false);
+    expect(ok({ durationMinutes: 60 })).toBe(false);
+    expect(ok({ startTime: "8h30" })).toBe(false);
+    expect(ok({ startTime: "08:30", durationMinutes: 10 })).toBe(false);
+    expect(ok({ startTime: "08:30", durationMinutes: 1441 })).toBe(false);
+  });
+  it("dernier jour : sans heure, pas avant la date, 60 jours au plus", () => {
+    expect(ok({ endsOn: "2026-12-19" })).toBe(true);
+    expect(ok({ endsOn: "2026-12-16" })).toBe(false);
+    expect(ok({ endsOn: "2027-02-15" })).toBe(true);
+    expect(ok({ endsOn: "2027-02-16" })).toBe(false);
+    expect(ok({ endsOn: "2026-12-19", startTime: "08:00" })).toBe(false);
+    expect(missionInputSchema.safeParse({ title: "Pose", steps: [], endsOn: "2026-12-19" }).success).toBe(false);
+  });
+});
+
+describe("missions en cache sur le téléphone avant T4.1 (ajustement 4 de Nicolas)", () => {
+  it("une mission sans heure, durée ni dernier jour reste lisible", () => {
+    const old = {
+      id: "0b1c7d1e-3a0e-4c5f-9d7a-2f0d2a6c1b22", label: "Chantier", title: "Ancienne", status: "A_FAIRE", scheduledOn: "2026-12-15",
+      place: null, contactName: null, contactPhone: null, steps: [], instructions: null, myReports: [],
+    };
+    expect(fieldMissionSchema.safeParse(old).success).toBe(false);
+    expect(fieldMissionFromCache(old)).toEqual({ ...old, startsAt: null, durationMinutes: null, endsOn: null });
+    expect(fieldMissionFromCache({ ...old, title: 3 })).toBeNull();
   });
 });

@@ -11,7 +11,12 @@ import {
   type MissionInput,
   type MissionStatus,
   type QuoteForMission,
+  type Territory,
+  localMinutes,
+  MAX_MISSION_SPAN_DAYS,
+  zonedToUtc,
 } from "@timbak/shared";
+import { orgTerritory } from "./quotes.js";
 import type { MediaStore } from "./media-store.js";
 import type { Tx } from "./org-context.js";
 import { catalogItems } from "./schema/catalog.js";
@@ -48,6 +53,7 @@ async function adminRows(tx: Tx, where: ReturnType<typeof sql>): Promise<AdminMi
     .where(where)
     .orderBy(sql`${missions.scheduledOn} asc nulls last`, desc(missions.createdAt));
   if (rows.length === 0) return [];
+  const territory = await orgTerritory(tx);
   const ids = rows.map((r) => r.m.id);
   const people = await tx
     .select({ missionId: missionAssignees.missionId, id: users.id, name: users.displayName })
@@ -67,6 +73,10 @@ async function adminRows(tx: Tx, where: ReturnType<typeof sql>): Promise<AdminMi
     contactName: m.contactName,
     contactPhone: m.contactPhone,
     scheduledOn: m.scheduledOn,
+    startsAt: iso(m.startsAt),
+    startTime: m.startsAt ? hhmm(localMinutes(m.startsAt, territory)) : null,
+    durationMinutes: m.durationMinutes,
+    endsOn: m.endsOn,
     steps: m.steps,
     instructions: m.instructions,
     startedAt: iso(m.startedAt),
@@ -110,6 +120,30 @@ async function linksOk(tx: Tx, input: MissionInput, currentQuoteId: string | nul
   return true;
 }
 
+const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+const minutesOfDay = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+
+/**
+ * Heure, durée et dernier jour (T4.1) : l'instant est calculé ici, à l'heure locale du territoire. Lors d'une
+ * modification, une heure absente (`undefined`) garde l'heure déjà posée (déplacée à la nouvelle date) et sa durée ;
+ * `null` la retire. Le dernier jour absent est gardé s'il reste valable.
+ */
+function timing(input: MissionInput, territory: Territory, current: typeof missions.$inferSelect | null) {
+  const date = input.scheduledOn ?? null;
+  let startTime = input.startTime;
+  let duration = input.durationMinutes;
+  if (startTime === undefined && current?.startsAt) {
+    startTime = hhmm(localMinutes(current.startsAt, territory));
+    if (duration === undefined) duration = current.durationMinutes;
+  }
+  if (!date || !startTime) {
+    let endsOn = input.endsOn === undefined ? (current?.endsOn ?? null) : input.endsOn;
+    if (!date || (endsOn && (endsOn < date || (Date.parse(endsOn) - Date.parse(date)) / 86_400_000 > MAX_MISSION_SPAN_DAYS))) endsOn = null;
+    return { startsAt: null, durationMinutes: null, endsOn };
+  }
+  return { startsAt: zonedToUtc(date, minutesOfDay(startTime), territory), durationMinutes: duration ?? null, endsOn: null };
+}
+
 const fields = (input: MissionInput) => ({
   title: input.title,
   clientId: input.clientId ?? null,
@@ -128,7 +162,7 @@ export async function createMission(tx: Tx, input: MissionInput, by: string): Pr
   if (input.assignees && !(await fieldUsersOk(tx, input.assignees))) return { error: "SALARIE_INVALIDE" };
   const [row] = await tx
     .insert(missions)
-    .values({ ...fields(input), organizationId: orgId, createdBy: by })
+    .values({ ...fields(input), ...timing(input, await orgTerritory(tx), null), organizationId: orgId, createdBy: by })
     .returning({ id: missions.id });
   if (!row) throw new Error("createMission : mission non créée");
   if (input.assignees && input.assignees.length > 0) {
@@ -149,7 +183,10 @@ export async function updateMission(tx: Tx, id: string, input: MissionInput, by:
   if (!isOpen(m.status)) return { error: "FERMEE" };
   if (!(await linksOk(tx, input, m.quoteId))) return { error: "LIEN_INVALIDE" };
   if (input.assignees && !(await fieldUsersOk(tx, input.assignees))) return { error: "SALARIE_INVALIDE" };
-  await tx.update(missions).set({ ...fields(input), updatedAt: sql`now()` }).where(eq(missions.id, id));
+  await tx
+    .update(missions)
+    .set({ ...fields(input), ...timing(input, await orgTerritory(tx), m), updatedAt: sql`now()` })
+    .where(eq(missions.id, id));
   if (input.assignees) {
     const r = await writeAssignees(tx, id, input.assignees, by);
     if (r) return { error: r };
@@ -235,6 +272,9 @@ async function fieldRows(tx: Tx, userId: string, label: string, where: ReturnTyp
       contactPhone: missions.contactPhone,
       steps: missions.steps,
       instructions: missions.instructions,
+      startsAt: missions.startsAt,
+      durationMinutes: missions.durationMinutes,
+      endsOn: missions.endsOn,
     })
     .from(missions)
     .innerJoin(missionAssignees, and(eq(missionAssignees.missionId, missions.id), eq(missionAssignees.userId, userId)))
@@ -258,6 +298,9 @@ async function fieldRows(tx: Tx, userId: string, label: string, where: ReturnTyp
     steps: m.steps,
     instructions: m.instructions,
     myReports: reports.filter((r) => r.missionId === m.id).map(toReport),
+    startsAt: iso(m.startsAt),
+    durationMinutes: m.durationMinutes,
+    endsOn: m.endsOn,
   }));
 }
 

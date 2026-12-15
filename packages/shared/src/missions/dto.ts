@@ -14,6 +14,14 @@ const status = z.enum(MISSION_STATUSES);
 const isoDate = z.iso.date();
 const kind = z.enum(FIELD_REPORT_KINDS);
 
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "heure attendue au format HH:MM");
+/** Durée d'une mission avec heure (T4.1) : 15 min à 24 h. */
+export const MISSION_DURATION = { min: 15, max: 1440 } as const;
+/** Mission à la journée sur plusieurs jours : 60 jours au plus après la date. */
+export const MAX_MISSION_SPAN_DAYS = 60;
+
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+
 export const missionInputSchema = z
   .object({
     title: oneLine(MAX_TITLE_LENGTH),
@@ -26,8 +34,24 @@ export const missionInputSchema = z
     steps: z.array(oneLine(MAX_STEP_LENGTH)).max(MAX_MISSION_STEPS),
     instructions: multiLine(1000).nullable().optional(),
     assignees: z.array(z.uuid()).max(50).optional(),
+    /**
+     * Heure locale de début (T4.1), au fuseau du territoire de l'entreprise : le serveur en déduit l'instant, l'écran
+     * n'envoie jamais d'instant. Absente lors d'une modification : l'heure déjà posée est gardée ; `null` la retire.
+     */
+    startTime: hhmm.nullable().optional(),
+    durationMinutes: z.number().int().min(MISSION_DURATION.min).max(MISSION_DURATION.max).nullable().optional(),
+    endsOn: isoDate.nullable().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((m, ctx) => {
+    if (m.startTime && !m.scheduledOn) ctx.addIssue({ code: "custom", path: ["startTime"], message: "heure sans date" });
+    if (m.durationMinutes != null && !m.startTime) ctx.addIssue({ code: "custom", path: ["durationMinutes"], message: "durée sans heure" });
+    if (m.endsOn) {
+      if (!m.scheduledOn) ctx.addIssue({ code: "custom", path: ["endsOn"], message: "dernier jour sans date" });
+      else if (m.endsOn < m.scheduledOn || daysBetween(m.scheduledOn, m.endsOn) > MAX_MISSION_SPAN_DAYS) ctx.addIssue({ code: "custom", path: ["endsOn"], message: "dernier jour hors limites" });
+      if (m.startTime) ctx.addIssue({ code: "custom", path: ["endsOn"], message: "dernier jour avec une heure" });
+    }
+  });
 export type MissionInput = z.infer<typeof missionInputSchema>;
 
 export const statusChangeSchema = z.object({ to: status }).strict();
@@ -57,6 +81,9 @@ export const FIELD_MISSION_KEYS = [
   "steps",
   "instructions",
   "myReports",
+  "startsAt",
+  "durationMinutes",
+  "endsOn",
 ] as const;
 
 export const fieldMissionSchema = z
@@ -72,9 +99,23 @@ export const fieldMissionSchema = z
     steps: z.array(z.string()),
     instructions: z.string().nullable(),
     myReports: z.array(fieldReportSchema),
+    /** T4.1 : instant de début (le téléphone l'affiche à son heure locale), durée, dernier jour. */
+    startsAt: z.string().nullable(),
+    durationMinutes: z.number().int().nullable(),
+    endsOn: isoDate.nullable(),
   })
   .strict();
 export type FieldMissionDTO = z.infer<typeof fieldMissionSchema>;
+
+/**
+ * Mission relue du cache du téléphone (ajustement 4 de Nicolas) : une copie gardée avant T4.1 n'a ni heure, ni durée,
+ * ni dernier jour ; elle reste lisible (valeurs vides). Toute autre forme est refusée (`null`).
+ */
+export function fieldMissionFromCache(v: unknown): FieldMissionDTO | null {
+  if (typeof v !== "object" || v === null) return null;
+  const r = fieldMissionSchema.safeParse({ startsAt: null, durationMinutes: null, endsOn: null, ...v });
+  return r.success ? r.data : null;
+}
 
 /** Remontée vue par le dirigeant : avec l'auteur. */
 export const adminReportSchema = fieldReportSchema
@@ -101,6 +142,11 @@ export const adminMissionSchema = z
     contactName: z.string().nullable(),
     contactPhone: z.string().nullable(),
     scheduledOn: isoDate.nullable(),
+    /** T4.1 : instant de début, heure locale « HH:MM » (fuseau du territoire), durée, dernier jour. */
+    startsAt: z.string().nullable(),
+    startTime: z.string().nullable(),
+    durationMinutes: z.number().int().nullable(),
+    endsOn: isoDate.nullable(),
     steps: z.array(z.string()),
     instructions: z.string().nullable(),
     startedAt: z.string().nullable(),
