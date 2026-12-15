@@ -58,6 +58,9 @@ import { FicheMission } from "./screens/missions/FicheMission.js";
 import { MesMissions } from "./screens/missions/MesMissions.js";
 import { NouvelleMission } from "./screens/missions/NouvelleMission.js";
 import { missionTexts } from "./screens/missions/missions-label.js";
+import { CaptureButtons } from "./screens/terrain/CaptureButtons.js";
+import { MesChantiersTerrain } from "./screens/terrain/MesChantiersTerrain.js";
+import { MissionTerrain } from "./screens/terrain/MissionTerrain.js";
 
 type View =
   | { name: "chargement" }
@@ -106,6 +109,8 @@ type View =
   | { name: "facture-paye"; invoice: InvoiceDetailDto }
   | { name: "facture-envoi"; invoice: InvoiceDetailDto; initial: QuoteEmailForm | null }
   | { name: "reglages-factures"; back: { name: "factures" } | { name: "facture-apercu"; id: string } }
+  | { name: "terrain"; me: Me; autoOpen: boolean }
+  | { name: "terrain-mission"; me: Me; id: string }
   | { name: "missions" }
   | { name: "mission"; id: string }
   | { name: "mission-form"; draft?: MissionDraft | null; mission?: AdminMissionDTO | null; back: View };
@@ -505,7 +510,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     try {
       const me = await api.me();
       setPack(me.organization.tradePack);
-      if (me.role !== "ADMIN") return setView({ name: "accueil", me, onboarding: null, actionsToApprove: 0 });
+      // Salarié (T3.1) : ses missions seulement, aucun autre écran n'est monté.
+      if (me.role !== "ADMIN") return setView({ name: "terrain", me, autoOpen: true });
       const onboarding = await api.onboarding();
       if (!onboarding.completed) return setView({ name: "parcours", me });
       const actions = await api.actions().catch(() => null);
@@ -612,6 +618,30 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       );
     case "equipe":
       return <Equipe api={api} onBack={() => void enter()} />;
+    case "terrain":
+      return (
+        <MesChantiersTerrain
+          api={api}
+          userName={view.me.user.displayName}
+          list={missionTexts(pack).list}
+          none={missionTexts(pack).noneForWorker}
+          autoOpen={view.autoOpen}
+          onOpen={(id) => setView({ name: "terrain-mission", me: view.me, id })}
+          onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
+        />
+      );
+    case "terrain-mission":
+      return (
+        <MissionTerrain
+          key={view.id}
+          api={api}
+          id={view.id}
+          userName={view.me.user.displayName}
+          closedNotice={missionTexts(pack).closedNotice}
+          showBack
+          onBack={() => setView({ name: "terrain", me: view.me, autoOpen: false })}
+        />
+      );
     case "missions":
       return <MesMissions api={api} pack={pack} refreshKey={refreshKey} onOpen={(id) => setView({ name: "mission", id })} onCreate={() => setView({ name: "mission-form", back: { name: "missions" } })} onBack={() => void enter()} />;
     case "mission":
@@ -623,6 +653,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           id={view.id}
           refreshKey={refreshKey}
           onEdit={(mission) => setView({ name: "mission-form", mission, back: { name: "mission", id: mission.id } })}
+          // Sur mobile, le dirigeant a aussi Photo et Vocal (§ 3.3) ; le fil se recharge après chaque envoi.
+          {...(!canDownload ? { capture: (m: AdminMissionDTO) => <CaptureButtons api={api} missionId={m.id} onSent={() => setRefreshKey((k) => k + 1)} onClosed={() => setRefreshKey((k) => k + 1)} /> } : {})}
           onBack={() => setView({ name: "missions" })}
         />
       );

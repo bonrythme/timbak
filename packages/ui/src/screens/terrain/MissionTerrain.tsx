@@ -1,0 +1,116 @@
+import { summarizeReports, type FieldMissionDTO, type FieldReportDTO } from "@timbak/shared";
+import { useEffect, useState } from "react";
+import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
+import { CaptureButtons } from "./CaptureButtons.js";
+import { deviceDay, earlierLabel, sentLabel } from "./terrain-label.js";
+
+/*
+ * Écran unique du salarié (T3.1, § 4.2) : libellé du métier, titre, lieu, contact (lien d'appel), étapes, consignes,
+ * ses envois du jour, puis Photo et Vocal en bas. Textes en #FFFFFF / #E3E3E3 seulement (contraste ≥ 7:1).
+ */
+export function MissionTerrain(props: { api: ApiClient; id: string; userName: string; closedNotice: string; onBack: (closed?: boolean) => void; showBack: boolean }) {
+  const [m, setM] = useState<FieldMissionDTO | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [closed, setClosed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    props.api
+      .fieldMission(props.id)
+      .then((x) => {
+        if (!alive) return;
+        setM(x);
+        if (x.status !== "A_FAIRE" && x.status !== "COMMENCEE") setClosed(true);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        if (e instanceof ApiError && e.status === 404) setClosed(true);
+        else setError(errorMessage(e));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [props.api, props.id]);
+
+  function sent(r: FieldReportDTO) {
+    setM((x) => (x ? { ...x, myReports: [r, ...x.myReports.filter((y) => y.id !== r.id)] } : x));
+  }
+
+  const today = deviceDay(new Date().toISOString());
+  const s = m ? summarizeReports(m.myReports, today, deviceDay) : null;
+  const earlier = s ? earlierLabel(s.earlier) : null;
+
+  return (
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-5 bg-chrome-bg p-6 pb-0">
+      <div className="flex items-center justify-between">
+        <p className="text-base font-semibold tracking-wide text-text-body">TIMBAK</p>
+        <p className="text-base text-text-body">{props.userName}</p>
+      </div>
+      {error && <p role="alert" className="text-base text-text-primary">{error}</p>}
+      {closed && (
+        <>
+          <p role="alert" className="text-xl font-semibold text-text-primary">{props.closedNotice}</p>
+          <button type="button" onClick={() => props.onBack(true)} className="min-h-12 rounded-full border border-[#E3E3E3] px-6 text-base font-semibold text-text-primary">
+            Retour à la liste
+          </button>
+        </>
+      )}
+      {m && !closed && (
+        <>
+          <section className="flex flex-col gap-2 rounded-[20px] bg-chrome-surface p-5">
+            <p className="text-base text-text-body">{m.label}</p>
+            <h1 className="text-2xl font-semibold text-text-primary">{m.title}</h1>
+            {m.place && <p className="whitespace-pre-line text-base text-text-body">{m.place}</p>}
+            {(m.contactName || m.contactPhone) && (
+              <p className="text-base text-text-body">
+                {m.contactName}
+                {m.contactName && m.contactPhone && " · "}
+                {m.contactPhone && (
+                  <a href={`tel:${m.contactPhone.replace(/[^0-9+]/g, "")}`} className="font-semibold text-text-primary underline underline-offset-4">
+                    {m.contactPhone}
+                  </a>
+                )}
+              </p>
+            )}
+            {m.steps.length > 0 && (
+              <>
+                <h2 className="pt-2 text-base font-semibold text-text-primary">Étapes</h2>
+                <ul className="list-disc pl-6 text-base text-text-body">
+                  {m.steps.map((x, i) => (
+                    <li key={i}>{x}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {m.instructions && (
+              <p className="whitespace-pre-line pt-2 text-base text-text-body">
+                <span className="font-semibold text-text-primary">Consignes : </span>
+                {m.instructions}
+              </p>
+            )}
+          </section>
+          <section className="flex flex-col gap-1" aria-label="Envoyé aujourd'hui">
+            <h2 className="text-base font-semibold text-text-primary">Envoyé aujourd'hui</h2>
+            {s && s.today.length === 0 && <p className="text-base text-text-body">Rien pour l'instant.</p>}
+            {s && s.today.length > 0 && (
+              <ul className="flex flex-wrap gap-x-4 gap-y-1 text-base text-text-body">
+                {s.today.map((r) => (
+                  <li key={r.id} className="tabular-nums">
+                    ✓ {sentLabel(r)}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {earlier && <p className="text-base text-text-body">{earlier}</p>}
+          </section>
+          {props.showBack && (
+            <button type="button" onClick={() => props.onBack()} className="min-h-12 text-left text-base text-text-body underline underline-offset-4">
+              Retour à la liste
+            </button>
+          )}
+          <CaptureButtons api={props.api} missionId={m.id} onSent={sent} onClosed={() => setClosed(true)} />
+        </>
+      )}
+    </main>
+  );
+}
