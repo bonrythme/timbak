@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TERRITORIES } from "../tax-rates/schemas.js";
+import { COUNTED_CATEGORIES } from "../expenses/categories.js";
 
 /*
  * T2.6 étape 1 (ADR-036) — réponses des routes d'analyse (dirigeant seul). Aucun prix d'achat unitaire n'y figure.
@@ -66,8 +67,22 @@ export const activityFiguresDtoSchema = z
       .strict(),
     quotes: z.object({ signed: z.number().int(), accepted: z.number().int(), refused: z.number().int(), pending: z.number().int(), rateBp: bpOrNull }).strict(),
     collection: z.object({ avgDays: z.number().int().nullable(), count: z.number().int() }).strict(),
-    months: z.array(z.object({ period, soldHtCents: cents, cashedTtcCents: cents, marginCents: cents, coverageBp: bpOrNull }).strict()).length(12),
+    months: z
+      .array(z.object({ period, soldHtCents: cents, cashedTtcCents: cents, marginCents: cents, coverageBp: bpOrNull, expensesCents: cents, afterAllCents: cents, incomplete: z.boolean() }).strict())
+      .length(12),
     dropAlert: z.boolean(),
+    expenses: z
+      .object({
+        hasSources: z.boolean(),
+        byCategory: z.array(z.object({ category: z.enum(COUNTED_CATEGORIES as [string, ...string[]]), cents, changeBp: bpOrNull, rising: z.boolean() }).strict()),
+        directCents: cents,
+        totalCents: cents,
+        afterDirectCents: cents,
+        afterAllCents: cents,
+        toClassify: z.object({ count: z.number().int(), cents }).strict(),
+        vatUnknownCents: cents,
+      })
+      .strict(),
   })
   .strict();
 

@@ -1,3 +1,4 @@
+import { categoryLabel } from "../expenses/categories.js";
 import { z } from "zod";
 import { formatCents } from "../quotes/format.js";
 import type { Territory } from "../tax-rates/schemas.js";
@@ -58,6 +59,8 @@ export interface AllowedNumbers {
   days: Set<number>;
   /** Nombres sans unité permis en plus de 0 à 12 (nombre de devis, de factures). */
   counts: Set<number>;
+  /** Montants avec leur signe (centimes), pour un « −180,00 € » écrit avec son signe. */
+  signedAmountsCents: Set<number>;
   /** Pourcentages avec leur signe, pour un « +12 % » ou « -12 % » écrit avec son signe. */
   signedPercents: Set<number>;
   /** Années des mois envoyés. */
@@ -75,9 +78,10 @@ export interface InsightsInput {
 /** Entrée de l'assistant pour un mois : chiffres du mois, mois d'avant, même mois l'an dernier, 12 mois (vendu, encaissé). */
 export function insightsInput(i: { figures: ActivityFigures; previous: PeriodTotalsLite; lastYear: PeriodTotalsLite; profile: InsightsProfile }): InsightsInput {
   const f = i.figures;
-  const allowed: AllowedNumbers = { amountsCents: new Set(), percents: new Set([50, 70]), days: new Set(), counts: new Set(), signedPercents: new Set([50, 70]), years: new Set(), labels: [] };
+  const allowed: AllowedNumbers = { amountsCents: new Set(), signedAmountsCents: new Set(), percents: new Set([50, 70]), days: new Set(), counts: new Set(), signedPercents: new Set([50, 70]), years: new Set(), labels: [] };
   const eur = (c: number) => {
     allowed.amountsCents.add(Math.abs(c));
+    allowed.signedAmountsCents.add(c);
     return formatCents(c);
   };
   const pct = (bp: number | null) => {
@@ -124,18 +128,32 @@ export function insightsInput(i: { figures: ActivityFigures; previous: PeriodTot
     facturesPayees: f.collection.count,
     douzeMois: f.months.map((m) => ({ mois: monthLabel(m.period.start), ventesHt: eur(m.soldHtCents), encaisse: eur(m.cashedTtcCents) })),
     ventesEnForteBaisse: f.dropAlert,
+    frais: {
+      parCategorie: f.expenses.byCategory.map((c) => ({
+        categorie: categoryLabel(c.category),
+        montant: eur(c.cents),
+        evolutionSurTroisMois: c.changeBp === null ? null : `${c.changeBp > 0 ? "+" : ""}${pct(c.changeBp)}`,
+        enHausse: c.rising,
+      })),
+      achatsEtSousTraitance: eur(f.expenses.directCents),
+      tousLesFrais: eur(f.expenses.totalCents),
+      apresAchatsEtSousTraitance: eur(f.expenses.afterDirectCents),
+      apresTousVosFrais: eur(f.expenses.afterAllCents),
+      resteAClasser: { nombre: f.expenses.toClassify.count, montant: eur(f.expenses.toClassify.cents) },
+      tvaAPreciser: eur(f.expenses.vatUnknownCents),
+    },
   };
   if (f.collection.avgDays !== null) allowed.days.add(f.collection.avgDays);
   for (const p of [f.period, cmp, ...f.months.map((m) => m.period)]) allowed.years.add(Number(p.start.slice(0, 4)));
   allowed.years.add(Number(f.period.start.slice(0, 4)) - 1);
   allowed.labels = f.items.rows.slice(0, 8).map((r) => normalize(r.label).toLowerCase());
-  for (const n of [f.quotes.signed, f.quotes.accepted, f.quotes.refused, f.quotes.pending, f.collection.count]) allowed.counts.add(n);
+  for (const n of [f.quotes.signed, f.quotes.accepted, f.quotes.refused, f.quotes.pending, f.collection.count, f.expenses.toClassify.count]) allowed.counts.add(n);
   return { json, sha256Input: JSON.stringify(json), allowed };
 }
 
 const normalize = (s: string) => s.replace(/[   ]/g, " ");
 const NUM = String.raw`\d{1,3}(?: \d{3})+(?:,\d+)?|\d+(?:,\d+)?`;
-const AMOUNT = new RegExp(String.raw`(${NUM}) ?(?:€|euros?\b)`, "giu");
+const AMOUNT = new RegExp(String.raw`([+\-−])?(${NUM}) ?(?:€|euros?\b)`, "giu");
 const PERCENT = new RegExp(String.raw`([+\-−])?(${NUM}) ?%`, "gu");
 const DAYS = new RegExp(String.raw`(${NUM}) ?jours?\b`, "giu");
 const DATE = new RegExp(String.raw`\b(\d{1,2})(?:er)? (?:${MONTHS.join("|")}|janv|févr|avr|juil|sept|oct|nov|déc)(?![\p{L}])`, "giu");
@@ -162,9 +180,10 @@ export function checkInsightNumbers(r: ActivityInsights, input: Pick<InsightsInp
     if (SCALE.test(t)) return "NOMBRE_INCONNU";
     for (const w of INSIGHTS_FORBIDDEN) if (new RegExp(String.raw`(^|[^\p{L}])${w}([^\p{L}]|$)`, "iu").test(t)) return "MOT_INTERDIT";
     let bad = false;
-    t = t.replace(AMOUNT, (_m, n: string) => {
+    t = t.replace(AMOUNT, (_m, sign: string | undefined, n: string) => {
       const cents = toCents(n);
-      if (cents === null || !allowed.amountsCents.has(cents)) bad = true;
+      // Un montant écrit avec son signe doit avoir ce signe dans les chiffres envoyés (« −180,00 € » : un reste négatif).
+      if (cents === null || !allowed.amountsCents.has(cents) || (sign && !allowed.signedAmountsCents.has(sign === "+" ? cents : -cents))) bad = true;
       return " ";
     });
     t = t.replace(PERCENT, (_m, sign: string | undefined, n: string) => {

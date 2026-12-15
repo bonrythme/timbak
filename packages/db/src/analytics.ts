@@ -17,6 +17,7 @@ import {
   type StockUnit,
   type Territory,
 } from "@timbak/shared";
+import { loadExpenseRowsForAnalytics } from "./expenses.js";
 import { invoiceFigures } from "./invoices.js";
 import { ledgerMovements } from "./micro.js";
 import type { Tx } from "./org-context.js";
@@ -164,5 +165,8 @@ export async function analyticsProfile(tx: Tx): Promise<AnalyticsProfile> {
 export async function getAnalytics(tx: Tx, p: AnalyticsPeriod, today: string): Promise<{ figures: ActivityFigures; profile: AnalyticsProfile; facts: AnalyticsFacts }> {
   const w = analyticsWindow(p);
   const facts = await loadAnalyticsFacts(tx, w.from, w.to);
+  const ex = await loadExpenseRowsForAnalytics(tx, w.from, w.to);
+  facts.expenses = ex.rows;
+  facts.expenseSources = ex.hasSources;
   return { figures: computeAnalytics(facts, p, today), profile: await analyticsProfile(tx), facts };
 }

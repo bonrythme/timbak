@@ -244,3 +244,4 @@ export {
 export * from "./reminders.js";
 export * from "./analytics.js";
 export * from "./insights.js";
+export * from "./expenses.js";

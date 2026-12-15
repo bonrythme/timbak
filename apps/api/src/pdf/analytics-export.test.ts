@@ -1,6 +1,6 @@
-import { computeAnalytics, INSIGHTS_FORBIDDEN, parsePeriod, type AnalyticsFacts } from "@timbak/shared";
+import { computeAnalytics, INSIGHTS_FORBIDDEN, parsePeriod, type AnalyticsFacts, type ExpenseRow } from "@timbak/shared";
 import { describe, expect, it } from "vitest";
-import { analyticsCsv, analyticsPdf, type AnalyticsExport } from "./analytics-export.js";
+import { analyticsCsv, analyticsPdf, expensesCsv, type AnalyticsExport } from "./analytics-export.js";
 import { pdfTexts } from "./pdf-text.test-helper.js";
 
 const DEC = parsePeriod("2026-12-01", "2026-12-31")!;
@@ -56,5 +56,26 @@ describe("export de l'analyse", () => {
     const empty = { ...facts, docs: [], lines: [] };
     expect(analyticsCsv(exp(empty))).toContain("Aucune pièce sur cette période.");
     expect(Buffer.from(await analyticsPdf(exp(empty), new Date())).subarray(0, 4).toString()).toBe("%PDF");
+  });
+
+  it("frais : section seulement si l'entreprise a une source ; avoir fournisseur négatif, reste à classer en clair", async () => {
+    const r = (key: string, category: ExpenseRow["category"], cents: number, o: Partial<ExpenseRow> = {}): ExpenseRow => ({
+      key, source: "RECUE", id: key, on: "2026-12-10", supplier: "Point P", label: "Facture", number: "F-1", ttcCents: cents, isCreditNote: cents < 0, receivedState: "A_REGARDER",
+      status: "CLASSE", autoReason: null, category, notReason: null, vat: { mode: "FACTURE", rateBp: null, cents: null }, countedCents: cents, vatUnknown: false, needsAmounts: false, linkedBankLineId: null,
+      linkProposal: null, suggestion: null, ...o,
+    });
+    const withExpenses = { ...facts, expenses: [r("a", "MATERIAUX", -24_000), r("b", null, 61_240, { status: "A_CLASSER", countedCents: null })], expenseSources: true };
+    const text = pdfTexts(await analyticsPdf(exp(withExpenses), new Date())).join(" ");
+    expect(text).toContain("Vos frais par catégorie");
+    expect(text).toContain("Matériaux et marchandises");
+    expect(text).toContain("Après achats et sous-traitance");
+    expect(text).toContain("612,40 € de frais pas encore classés (1)");
+    expect(forbidden(text)).toEqual([]);
+    expect(pdfTexts(await analyticsPdf(exp(), new Date())).join(" ")).not.toContain("Vos frais par catégorie");
+
+    const csv = expensesCsv({ company: { legalName: "PLOMBERIE DU LAGON", siret: null }, period: DEC, rows: [r("a", "MATERIAUX", -24_000, { countedCents: -20_000 })], chargesVat: true });
+    expect(csv).toContain("10/12/2026;Point P;Facture;Matériaux et marchandises;-200,00;-40,00;-240,00;Facture reçue;F-1;");
+    expect(expensesCsv({ company: { legalName: "X", siret: null }, period: DEC, rows: [], chargesVat: false })).toContain("Aucun frais classé sur cette période.");
+    expect(forbidden(csv)).toEqual([]);
   });
 });

@@ -121,6 +121,17 @@ describe("analyse d'activité", () => {
     expect(neg.clients.rows[0]!.htCents).toBe(-1_000);
   });
 
+  it("alerte de dépendance seulement à partir de 4 clients actifs (retouche du 15/12)", () => {
+    const three = facts({
+      docs: [
+        doc({ id: "a", clientKey: "c1", clientName: "A", totalHtCents: 210_000 }),
+        doc({ id: "b", clientKey: "c2", clientName: "B", totalHtCents: 100_000 }),
+        doc({ id: "c", clientKey: "c3", clientName: "C", totalHtCents: 50_000 }),
+      ],
+    });
+    expect(computeAnalytics(three, DEC, TODAY).clients.concentrationAlert).toBe(false);
+  });
+
   it("clients : au-delà de 10, le reste sous « Autres »", () => {
     const docs = Array.from({ length: 12 }, (_, i) => doc({ id: `d${i}`, clientKey: `c${i}`, clientName: `Client ${i}`, totalHtCents: 1_000 * (i + 1) }));
     const a = computeAnalytics(facts({ docs }), DEC, TODAY);

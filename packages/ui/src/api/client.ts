@@ -1,5 +1,10 @@
 import type {
   ActivityInsight,
+  ClassifyInput,
+  EntryInput,
+  ExpenseRegisterDto,
+  ExpenseSource,
+  LinkInput,
   AnalyticsDto,
   InsightsStatus,
   RemindersMissingEmail,
@@ -86,7 +91,7 @@ export type TokenStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
  * en T0.2), l'envoie dans `Authorization` et l'oublie dès que le serveur répond 401.
  */
 export function createApiClient(baseUrl: string, storage: TokenStorage) {
-  async function call<T>(method: "GET" | "POST" | "PUT", path: string, body?: object): Promise<T> {
+  async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: object): Promise<T> {
     const token = storage.getItem(TOKEN_KEY);
     const headers: Record<string, string> = {};
     if (body) headers["content-type"] = "application/json";
@@ -248,6 +253,13 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     /** Analyse d'activité (T2.6, dirigeant seul) : chiffres calculés par le serveur, export, constats au clic. */
     analytics: (from: string, to: string) => call<AnalyticsDto>("GET", `/analytics?from=${from}&to=${to}`),
     analyticsExport: (format: "pdf" | "csv", from: string, to: string) => blob(`/analytics/export.${format}?from=${from}&to=${to}`),
+    expenses: (from: string, to: string) => call<ExpenseRegisterDto>("GET", `/expenses?from=${from}&to=${to}`),
+    addExpense: (body: EntryInput) => call<{ id: string }>("POST", "/expenses/entries", body),
+    deleteExpense: (id: string) => call<void>("DELETE", `/expenses/entries/${id}`),
+    classifyExpense: (source: ExpenseSource, id: string, body: ClassifyInput) => call<{ ok: true }>("PUT", `/expenses/${source}/${id}/classification`, body),
+    linkExpense: (body: LinkInput) => call<{ ok: true }>("POST", "/expenses/links", body),
+    unlinkExpense: (bankLineId: string) => call<void>("DELETE", `/expenses/links/${bankLineId}`),
+    expensesExport: (from: string, to: string) => blob(`/analytics/export-frais.csv?from=${from}&to=${to}`),
     analyticsInsights: (from: string, to: string) => call<{ insights: ActivityInsight[] | null; stale: boolean }>("GET", `/analytics/insights?from=${from}&to=${to}`),
     analyzeMonth: (from: string, to: string) => call<{ status: InsightsStatus; insights?: ActivityInsight[] }>("POST", "/analytics/insights", { from, to }),
     /** Mes chiffres (T2.4) : livre des recettes, déclaration URSSAF, seuils. */
@@ -409,6 +421,7 @@ const BANK_MESSAGES: Record<string, string> = {
   AUCUNE_LIGNE: "Aucune opération lue dans ce fichier.",
   DATE_FUTURE: "La date ne peut pas être dans le futur.",
   LIGNES_POINTEES: "Une opération de ce relevé est déjà pointée : annulez d'abord son pointage.",
+  LIGNES_RELIEES: "Une opération de ce relevé est reliée à un de vos frais : déliez-la d'abord dans Mes frais.",
   DEJA_RETIRE: "Ce relevé est déjà retiré.",
   DEJA_POINTEE: "Cette opération est déjà pointée.",
   MAUVAIS_SENS: "Ce choix ne correspond pas au sens de l'opération (entrée ou sortie).",
@@ -422,6 +435,21 @@ const BANK_MESSAGES: Record<string, string> = {
   RECETTE_REFUSEE: "Cette recette ne peut pas être ajoutée sans facture.",
   DEJA_ANNULE: "Ce pointage est déjà annulé.",
   REMBOURSEMENT_A_ANNULER: "Ce paiement a été remboursé au client : annulez d'abord le remboursement dans « Mes recettes ».",
+};
+
+/** Mes frais (T2.6 étape 2) : un message par refus, sans mot technique. */
+const EXPENSE_MESSAGES: Record<string, string> = {
+  INTROUVABLE: "Ce frais n'existe plus. Rechargez la liste.",
+  DEJA_POINTEE: "Cette opération est déjà pointée dans Ma banque : elle n'est pas un frais.",
+  TVA_REQUISE: "Choisissez la TVA de ce frais (ou « je ne sais pas »).",
+  TVA_INVALIDE: "Ce choix de TVA ne convient pas à ce frais.",
+  TAUX_INCONNU: "Ce taux de TVA n'existe pas à cette date dans votre territoire. Choisissez-en un autre.",
+  MONTANTS_REQUIS: "Cette facture n'a pas pu être lue : indiquez son montant payé.",
+  MONTANTS_INTERDITS: "Le montant de cette facture est déjà connu.",
+  DEJA_RELIEE: "Ce paiement est déjà relié à un autre frais.",
+  MONTANTS_DIFFERENTS: "Les deux montants ne sont pas les mêmes : ce n'est pas le même paiement.",
+  AVOIR: "Un avoir ne se relie pas à une sortie d'argent.",
+  RELIEE: "Ce frais est relié à une sortie bancaire : déliez-le d'abord.",
 };
 
 /** Factures reçues (T2.4 étape 3a) : un message par refus, sans mot technique. */
@@ -450,8 +478,9 @@ const EINVOICE_MESSAGES: Record<string, string> = {
 };
 
 /** Message simple pour le dirigeant ou le salarié, sans jargon. */
-export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" | "chiffres" | "banque" | "recues" = "general"): string {
+export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" | "chiffres" | "banque" | "recues" | "frais" = "general"): string {
   if (!(error instanceof ApiError)) return "Une erreur est survenue. Réessayez.";
+  if (context === "frais" && EXPENSE_MESSAGES[error.code]) return EXPENSE_MESSAGES[error.code]!;
   if (context === "recues" && EINVOICE_MESSAGES[error.code]) return EINVOICE_MESSAGES[error.code]!;
   if (context === "banque" && BANK_MESSAGES[error.code]) return BANK_MESSAGES[error.code]!;
   if (context === "facture" && INVOICE_MESSAGES[error.code]) return INVOICE_MESSAGES[error.code]!;

@@ -18,7 +18,7 @@ export function outgoingServer(db: Db, platform: FakeEInvoicePlatform = createFa
   return Object.assign(testServer(db, START, { einvoice: { platform, tokenKey: KEY, dailyActivations: 10_000, queue } }), { queue, platform });
 }
 export type OutT = ReturnType<typeof outgoingServer>;
-export const req = (t: OutT, method: "GET" | "POST" | "PUT", url: string, token: string, payload?: object) =>
+export const req = (t: OutT, method: "GET" | "POST" | "PUT" | "DELETE", url: string, token: string, payload?: object) =>
   t.server.inject({ method, url, headers: { authorization: `Bearer ${token}` }, ...(payload ? { payload } : {}) });
 
 let sirenSeq = 600_000_000 + Math.floor(Math.random() * 300_000) * 1000;

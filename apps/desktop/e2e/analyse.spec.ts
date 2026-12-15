@@ -57,6 +57,12 @@ test("Analyse d'activité : chiffres du mois, marge connue, constats au clic, ex
   await expect(page.getByText("marge calculée sur 64 % de vos ventes")).toBeVisible();
   await expect(page.getByText("Ajoutez vos prix d'achat pour voir la marge de vos prochaines factures.")).toBeVisible();
   await expect(page.getByText("Gardez vos justificatifs 10 ans.")).toBeVisible();
+  // Étape 2 : carte « Après vos frais » (aucun frais encore), devis et délai sur une ligne, délai « le jour même ».
+  await expect(page.getByText("Après vos frais")).toBeVisible();
+  await expect(page.getByText(/Ajoutez vos frais pour voir ce qu'il vous reste/)).toBeVisible();
+  await expect(page.getByText(/Payé le jour même \(sur 1 facture\)/)).toBeVisible();
+  await expect(page.getByText(/Analyse établie à partir des factures émises et des frais enregistrés dans Timbak/)).toBeVisible();
+  await expect(page.getByText("quelques clients", { exact: false })).toHaveCount(0);
   expect(calls).toEqual([]); // Rien n'est demandé à l'assistant au chargement.
   await shot(page, "01-analyse");
 

@@ -1,5 +1,5 @@
 import { PDFDocument, StandardFonts } from "@cantoo/pdf-lib";
-import { formatCents, formatIsoDate, formatPercentBp, mulDivRound, type ActivityFigures, type AnalyticsPeriod, type FactDoc } from "@timbak/shared";
+import { categoryLabel, formatCents, formatIsoDate, formatPercentBp, mulDivRound, type ActivityFigures, type AnalyticsPeriod, type ExpenseRow, type FactDoc } from "@timbak/shared";
 import { A4, M, MUTED, Writer, footers, groupSiret, setMetadata, wrap, type Fonts } from "./layout.js";
 
 /*
@@ -77,6 +77,7 @@ function sections(e: AnalyticsExport): Section[] {
         ["Délai moyen d'encaissement", f.collection.avgDays === null ? "—" : `${f.collection.avgDays} jours (${f.collection.count} factures)`],
       ],
     },
+    ...expenseSections(f),
     {
       title: "Pièces de la période",
       header: ["Numéro", "Date", "Client", "Type", "HT", "TVA", "TTC"],
@@ -89,6 +90,22 @@ function sections(e: AnalyticsExport): Section[] {
       empty: "Aucune pièce sur cette période.",
     },
   ];
+}
+
+/** Section des frais (étape 2, ADR-037) : seulement si l'entreprise a une source de frais. */
+function expenseSections(f: ActivityFigures): Section[] {
+  const x = f.expenses;
+  if (!x.hasSources) return [];
+  const rows: Cell[][] = [
+    ...x.byCategory.map((c) => [categoryLabel(c.category), { cents: c.cents }] as Cell[]),
+    ["Achats et sous-traitance", { cents: x.directCents }],
+    ["Tous vos frais", { cents: x.totalCents }],
+    ["Après achats et sous-traitance", { cents: x.afterDirectCents }],
+    ["Après tous vos frais", { cents: x.afterAllCents }],
+  ];
+  if (x.toClassify.count > 0) rows.push([`${formatCents(x.toClassify.cents)} de frais pas encore classés (${x.toClassify.count})`, ""]);
+  if (x.vatUnknownCents > 0) rows.push(["dont comptés TTC, TVA à préciser", { cents: x.vatUnknownCents }]);
+  return [{ title: "Vos frais par catégorie", header: ["", "Montant"], rows }];
 }
 
 const plain = (cents: number) => {
@@ -184,4 +201,50 @@ export async function analyticsPdf(e: AnalyticsExport, at: Date): Promise<Uint8A
   });
   footers(w, `${e.company.legalName} · ${title}`);
   return doc.save({ useObjectStreams: false });
+}
+
+// ---------------------------------------------------------------- Tableur « Mes frais »
+
+export interface ExpensesExport {
+  company: { legalName: string; siret: string | null };
+  period: AnalyticsPeriod;
+  /** Frais comptés de la période (classés, hors « pas un frais »). */
+  rows: ExpenseRow[];
+  chargesVat: boolean;
+}
+
+const ORIGIN = { RECUE: "Facture reçue", BANQUE: "Banque", SAISIE: "Saisi" } as const;
+
+/** HT / TVA d'un frais : seulement quand la TVA a bien été retirée ; sinon colonnes vides (TTC compté). */
+function htVat(r: ExpenseRow, chargesVat: boolean): [string, string] {
+  const counted = r.countedCents!;
+  if (!chargesVat || r.vatUnknown || r.vat?.mode === "NON_RECUPERABLE") return ["", ""];
+  if (r.vat?.mode === "SANS_TVA") return [plain(counted), plain(0)];
+  return [plain(counted), r.ttcCents === null ? "" : plain(r.ttcCents - counted)];
+}
+
+export function expensesCsv(e: ExpensesExport): string {
+  const out = [`Mes frais;${periodLabel(e.period)}`, `Entreprise;${csvCell(e.company.legalName)}`, ...(e.company.siret ? [`SIRET;${e.company.siret}`] : []), ""];
+  out.push("Date;Fournisseur;Libellé;Catégorie;HT;TVA;TTC;Origine;N° de facture;TVA à préciser");
+  const rows = [...e.rows].sort((a, b) => (a.on === b.on ? a.key.localeCompare(b.key) : a.on < b.on ? -1 : 1));
+  if (rows.length === 0) out.push("Aucun frais classé sur cette période.");
+  for (const r of rows) {
+    const [ht, vat] = htVat(r, e.chargesVat);
+    out.push(
+      [
+        formatIsoDate(r.on),
+        csvCell(r.supplier ?? ""),
+        csvCell(r.label),
+        csvCell(categoryLabel(r.category!)),
+        ht,
+        vat,
+        r.ttcCents === null ? "" : plain(r.ttcCents),
+        ORIGIN[r.source],
+        csvCell(r.number ?? ""),
+        e.chargesVat && r.vatUnknown ? "oui" : "",
+      ].join(";"),
+    );
+  }
+  out.push("", "Liste établie par Timbak à partir de vos frais classés. Ce n'est ni un bilan comptable, ni un conseil fiscal.");
+  return `\uFEFF${out.join("\r\n")}\r\n`;
 }
