@@ -1,7 +1,7 @@
 import { summarizeReports, type FieldMissionDTO, type FieldReportDTO } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
-import type { OfflineSession } from "../../offline/session.js";
+import { fieldMissionKey, offlineBanner, readThrough, type OfflineSession } from "../../offline/session.js";
 import { CaptureButtons } from "./CaptureButtons.js";
 import { deviceDay, earlierLabel, sentLabel } from "./terrain-label.js";
 
@@ -13,13 +13,15 @@ export function MissionTerrain(props: { api: ApiClient; offline: OfflineSession;
   const [m, setM] = useState<FieldMissionDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [closed, setClosed] = useState(false);
+  const [since, setSince] = useState<number | null>(null);
 
   useEffect(() => {
     let alive = true;
-    props.api
-      .fieldMission(props.id)
-      .then((x) => {
+    // T3.2 : sans réseau, la fiche gardée sur le téléphone ; Photo et Vocal restent disponibles.
+    readThrough(props.offline, fieldMissionKey(props.id), () => props.api.fieldMission(props.id))
+      .then(({ value: x, fetchedAt, fromCache }) => {
         if (!alive) return;
+        setSince(fromCache ? fetchedAt : null);
         setM(x);
         if (x.status !== "A_FAIRE" && x.status !== "COMMENCEE") setClosed(true);
       })
@@ -47,6 +49,7 @@ export function MissionTerrain(props: { api: ApiClient; offline: OfflineSession;
         <p className="text-base font-semibold tracking-wide text-text-body">TIMBAK</p>
         <p className="text-base text-text-body">{props.userName}</p>
       </div>
+      {since !== null && <p role="status" className="text-base text-text-primary">{offlineBanner(since)}</p>}
       {error && <p role="alert" className="text-base text-text-primary">{error}</p>}
       {closed && (
         <>

@@ -59,7 +59,8 @@ import { MesMissions } from "./screens/missions/MesMissions.js";
 import { NouvelleMission } from "./screens/missions/NouvelleMission.js";
 import { missionTexts } from "./screens/missions/missions-label.js";
 import { createIndexedDbOfflineStore } from "./offline/indexeddb-store.js";
-import { startOfflineSession, type OfflineSession } from "./offline/session.js";
+import { bootOffline, FIELD_MISSIONS_KEY, fieldMissionKey, logoutEverywhere, ME_KEY, onUnauthorized, openFor, readThrough, type OfflineSession } from "./offline/session.js";
+import { ConfirmerDeconnexion } from "./screens/ConfirmerDeconnexion.js";
 import type { OfflineStore } from "./offline/store.js";
 import { CaptureButtons } from "./screens/terrain/CaptureButtons.js";
 import { MesChantiersTerrain } from "./screens/terrain/MesChantiersTerrain.js";
@@ -71,7 +72,7 @@ type View =
   | { name: "inscription" }
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
-  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null }
+  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; offlineSince?: number | null; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null }
   | { name: "client-fiche"; client: ClientDto }
   | { name: "banque-import" }
   | { name: "banque-pointer" }
@@ -113,6 +114,7 @@ type View =
   | { name: "facture-envoi"; invoice: InvoiceDetailDto; initial: QuoteEmailForm | null }
   | { name: "reglages-factures"; back: { name: "factures" } | { name: "facture-apercu"; id: string } }
   | { name: "terrain"; me: Me; autoOpen: boolean }
+  | { name: "deconnexion"; pending: number; back: View }
   | { name: "terrain-mission"; me: Me; id: string }
   | { name: "missions" }
   | { name: "mission"; id: string }
@@ -515,28 +517,52 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     }
   }
 
-  /** Ouvre la base de la personne connectée (une seule à la fois). */
+  /** Ouvre la base de la personne connectée (une seule à la fois), T3.2. */
   async function ensureOffline(me: Me): Promise<OfflineSession> {
     const cur = offlineRef.current;
     if (cur && cur.userId === me.user.id) return cur;
     cur?.close();
-    const session = await startOfflineSession({
-      backing,
-      userId: me.user.id,
-      organizationId: me.role === "ADMIN" ? me.organization.id : null,
-      api,
-      onSession: () => setView({ name: "connexion" }),
-    });
+    return keepSession(await openFor(backing, me, api, sessionExpired));
+  }
+  function keepSession(session: OfflineSession): OfflineSession {
     offlineRef.current = session;
     setOffline(session);
     return session;
+  }
+  /** 401 (session expirée ou révoquée) : cache effacé, file verrouillée, écran de connexion (§ 4.2). */
+  function sessionExpired() {
+    const session = offlineRef.current;
+    offlineRef.current = null;
+    setOffline(null);
+    void onUnauthorized(backing, session).finally(() => setView({ name: "connexion" }));
+  }
+  /** Démarrage ou retour sans réseau : écrans réduits, sur ce qui est en cache. */
+  function goOffline(me: Me, fetchedAt: number | null) {
+    setPack(me.organization.tradePack);
+    if (me.role !== "ADMIN") return setView({ name: "terrain", me, autoOpen: true });
+    setView({ name: "accueil", me, onboarding: null, actionsToApprove: 0, offlineSince: fetchedAt ?? Date.now() });
+  }
+  /** « Me déconnecter » : prévient si des envois ou des brouillons ne sont pas partis (ils seraient perdus). */
+  async function askLogout(back: View) {
+    const s = offlineRef.current;
+    const pending = s ? (await s.store.outbox.countUnsent().catch(() => 0)) + (await s.store.drafts.list().catch(() => [])).filter((d) => d.dirty || d.state !== "SYNCHRONISE").length : 0;
+    if (pending > 0) return setView({ name: "deconnexion", pending, back });
+    await logout();
+  }
+  async function logout() {
+    const session = offlineRef.current;
+    offlineRef.current = null;
+    setOffline(null);
+    await logoutEverywhere({ backing, api, session });
+    setView({ name: "connexion" });
   }
 
   async function enter() {
     try {
       const me = await api.me();
       setPack(me.organization.tradePack);
-      await ensureOffline(me);
+      const session = await ensureOffline(me);
+      void prewarm(session, me);
       // Salarié (T3.1) : ses missions seulement, aucun autre écran n'est monté.
       if (me.role !== "ADMIN") return setView({ name: "terrain", me, autoOpen: true });
       const onboarding = await api.onboarding();
@@ -562,15 +588,44 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       const missing = (await api.remindersMissingEmail().catch(() => null))?.items ?? [];
       const missingEmail: MissingEmailHome | null = missing.length > 0 ? { count: missing.length, firstClientId: missing[0]!.clientId } : null;
       setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, refused, missingEmail, reports });
-    } catch {
+    } catch (e) {
+      // Plus de réseau en cours de route : la personne déjà ouverte continue sur son cache (T3.2).
+      const session = offlineRef.current;
+      if (e instanceof ApiError && e.status === 0 && session) {
+        const cached = await session.store.cache.get<Me>(ME_KEY).catch(() => null);
+        if (cached) return goOffline(cached.value, cached.fetchedAt);
+      }
+      if (e instanceof ApiError && e.status === 401) return sessionExpired();
       setView({ name: "connexion" });
     }
   }
 
+  /** Cache de lecture rafraîchi en ligne (§ 5 et § 6.5) : ce dont la personne a besoin sans réseau. */
+  async function prewarm(session: OfflineSession, me: Me) {
+    if (me.role !== "ADMIN") {
+      const list = await readThrough(session, FIELD_MISSIONS_KEY, () => api.fieldMissions()).catch(() => null);
+      for (const m of list?.value ?? []) await readThrough(session, fieldMissionKey(m.id), () => api.fieldMission(m.id)).catch(() => null);
+    }
+  }
+
   useEffect(() => {
-    if (api.hasSession()) void enter();
-    else setView({ name: "connexion" });
-  }, [api]);
+    let alive = true;
+    void (async () => {
+      // T3.2 : /me d'abord ; sans réseau, la personne mémorisée avec le jeton et son cache ; 401 : verrou.
+      const boot = await bootOffline({ backing, api, onSession: sessionExpired }).catch(() => ({ kind: "CONNEXION" as const, reason: "SANS_SESSION" as const }));
+      if (!alive) {
+        if (boot.kind !== "CONNEXION") boot.session.close();
+        return;
+      }
+      if (boot.kind === "CONNEXION") return setView({ name: "connexion" });
+      keepSession(boot.session);
+      if (boot.kind === "HORS_LIGNE") return boot.me ? goOffline(boot.me, boot.fetchedAt) : setView({ name: "connexion" });
+      await enter();
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [api, backing]);
 
   return (
     <>
@@ -606,10 +661,13 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       return <CodeAcces api={api} onConnected={() => void enter()} onBack={() => setView({ name: "connexion" })} />;
     case "parcours":
       return <Parcours api={api} {...(view.only ? { only: view.only } : {})} onDone={() => (view.then ? setView(view.then) : void enter())} />;
+    case "deconnexion":
+      return <ConfirmerDeconnexion pending={view.pending} onStay={() => setView(view.back)} onLogout={() => void logout()} />;
     case "accueil":
       return (
         <Accueil
           me={view.me}
+          offlineSince={view.offlineSince ?? null}
           onboarding={view.onboarding}
           actionsToApprove={view.actionsToApprove}
           budget={view.budget ?? null}
@@ -640,7 +698,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           onExpenses={() => setView({ name: "frais" })}
           missionsLabel={missionTexts(pack).list}
           onMissions={() => setView({ name: "missions" })}
-          onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
+          onLogout={() => void askLogout(view)}
         />
       );
     case "equipe":
@@ -649,12 +707,13 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       return (
         <MesChantiersTerrain
           api={api}
+          offline={offline}
           userName={view.me.user.displayName}
           list={missionTexts(pack).list}
           none={missionTexts(pack).noneForWorker}
           autoOpen={view.autoOpen}
           onOpen={(id) => setView({ name: "terrain-mission", me: view.me, id })}
-          onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
+          onLogout={() => void askLogout(view)}
         />
       );
     case "terrain-mission":
