@@ -6,6 +6,8 @@ import { assertAiReady, checkDocumentsReady, documentReaderFor, einvoicePlatform
 import { startEinvoiceWorker } from "./einvoice/bull-einvoice.js";
 import { startFieldWorker } from "./field-ai/bull-field.js";
 import { startFolderWorker } from "./folders/bull-folders.js";
+import { startCalendarWorker } from "./calendar/bull-calendar.js";
+import { fakeFetcher, liveFetcher } from "./calendar/refresh.js";
 import { createDictationFakeLlm } from "./providers/llm-fake-dictation.js";
 
 /** Worker des actions validées (T1.2, ADR-022), lancé à part de l'API : un redémarrage de l'API ne coupe pas un envoi. */
@@ -58,6 +60,14 @@ const folderWorker = await startFolderWorker({
   reader: folderReader,
   log: (event, fields) => console.log(JSON.stringify({ dossiers: event, ...fields })),
 });
+// Agendas (T4.1, ADR-044) : lecture des heures occupées toutes les 15 minutes ; adresse jamais journalisée.
+const calendarWorker = await startCalendarWorker({
+  db,
+  redisUrl: config.redisUrl,
+  urlKey: config.agenda.urlKey,
+  fetcher: config.agenda.fake ? fakeFetcher(() => new Date()) : liveFetcher(),
+  log: (event, fields) => console.log(JSON.stringify({ agendas: event, ...fields })),
+});
 console.log(JSON.stringify({ worker: "pret" }));
 
 let stopping = false;
@@ -69,6 +79,7 @@ async function stop(): Promise<void> {
   await reminderWorker.close();
   await fieldWorker.close();
   await folderWorker.close();
+  await calendarWorker.close();
   await scheduler.close();
   await closeDb();
   process.exit(0);

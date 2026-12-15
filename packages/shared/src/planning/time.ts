@@ -21,7 +21,12 @@ function parts(at: Date, tz: string): Record<string, number> {
 
 /** Décalage du fuseau à cet instant, en minutes (Paris l'hiver : +60). */
 export function offsetMinutes(at: Date, territory: Territory): number {
-  const p = parts(at, TERRITORY_TIMEZONE[territory]);
+  return offsetMinutesIn(at, TERRITORY_TIMEZONE[territory]);
+}
+
+/** Même chose pour un fuseau IANA quelconque (agenda lu, T4.1). */
+export function offsetMinutesIn(at: Date, tz: string): number {
+  const p = parts(at, tz);
   const asUtc = Date.UTC(p["year"]!, p["month"]! - 1, p["day"]!, p["hour"]!, p["minute"]!, p["second"]!);
   return Math.round((asUtc - Math.floor(at.getTime() / 1000) * 1000) / 60_000);
 }
@@ -32,14 +37,32 @@ export function offsetMinutes(at: Date, territory: Territory): number {
  */
 export function zonedToUtc(date: string, minutes: number, territory: Territory): Date {
   const [y, m, d] = date.split("-").map(Number) as [number, number, number];
-  const naive = Date.UTC(y, m - 1, d, 0, minutes);
-  const before = offsetMinutes(new Date(naive - 86_400_000), territory);
-  const after = offsetMinutes(new Date(naive + 86_400_000), territory);
+  return wallTimeToUtc(Date.UTC(y, m - 1, d, 0, minutes), TERRITORY_TIMEZONE[territory]);
+}
+
+/**
+ * Heure murale (exprimée comme si c'était de l'UTC, en millisecondes) → instant, dans un fuseau IANA. Saut du
+ * printemps : décalée d'autant ; heure en double de l'automne : la première.
+ */
+export function wallTimeToUtc(naive: number, tz: string): Date {
+  const before = offsetMinutesIn(new Date(naive - 86_400_000), tz);
+  const after = offsetMinutesIn(new Date(naive + 86_400_000), tz);
   const valid = [...new Set([before, after])]
     .map((o) => naive - o * 60_000)
-    .filter((t) => naive - offsetMinutes(new Date(t), territory) * 60_000 === t)
+    .filter((t) => naive - offsetMinutesIn(new Date(t), tz) * 60_000 === t)
     .sort((a, b) => a - b);
   return new Date(valid[0] ?? naive - before * 60_000);
+}
+
+/** Fuseau IANA reconnu par le moteur (« Europe/Paris ») ? Les noms Windows (« Romance Standard Time ») ne le sont pas. */
+export function isIanaZone(tz: string): boolean {
+  if (!/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,2}$/.test(tz)) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Minuit local de cette date (début de la journée), et minuit du lendemain. */
