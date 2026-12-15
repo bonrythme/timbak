@@ -269,3 +269,5 @@ export {
 export * from "./field-ai.js";
 export * from "./external-documents.js";
 export { getDocumentEmailDraft, prepareDocumentEmail, recordDocumentEmailed, type DocumentEmailError } from "./document-email.js";
+export * from "./folders.js";
+export { PostgresFolderStore, type FolderStore } from "./folder-store.js";

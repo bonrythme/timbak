@@ -3,6 +3,7 @@ import { boolean, check, foreignKey, index, integer, jsonb, pgTable, primaryKey,
 import type { Placement } from "@timbak/shared";
 import { bytea } from "./bytea.js";
 import { organizations } from "./organizations.js";
+import { folderFiles } from "./folders.js";
 import { clients } from "./quotes.js";
 import { users } from "./users.js";
 
@@ -28,11 +29,14 @@ export const externalDocuments = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
+    /** Pièce d'un dossier administratif copiée pour être signée (T3.3 étape 2, ADR-042). */
+    folderFileId: uuid("folder_file_id"),
   },
   (t) => [
     uniqueIndex("external_documents_org_id_uq").on(t.organizationId, t.id),
     foreignKey({ name: "external_documents_client_same_org_fk", columns: [t.organizationId, t.clientId], foreignColumns: [clients.organizationId, clients.id] }),
     foreignKey({ name: "external_documents_creator_same_org_fk", columns: [t.organizationId, t.createdBy], foreignColumns: [users.organizationId, users.id] }),
+    foreignKey({ name: "external_documents_folder_file_same_org_fk", columns: [t.organizationId, t.folderFileId], foreignColumns: [folderFiles.organizationId, folderFiles.id] }),
     check("external_documents_title", sql`char_length(${t.title}) BETWEEN 1 AND 120 AND ${t.title} !~ '[[:cntrl:]]'`),
     check("external_documents_state", sql`${t.state} IN ('IMPORTE', 'SIGNE')`),
     check("external_documents_pages", sql`${t.pageCount} BETWEEN 1 AND 50`),

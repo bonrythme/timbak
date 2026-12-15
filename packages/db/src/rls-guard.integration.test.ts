@@ -208,6 +208,81 @@ describe("garde-fou RLS", () => {
     expect(pol.map((x) => x.cmd)).toEqual(["SELECT"]);
   });
 
+  it("toute fonction SECURITY DEFINER de la base figure sur la liste déclarée (ADR-042)", async () => {
+    const rows = await owner.db.execute<{ fn: string }>(sql`
+      select n.nspname || '.' || p.proname as fn from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where p.prosecdef order by 1`);
+    expect(rows.map((r) => r.fn)).toEqual([
+      "actions_private.lost_wakeups",
+      "actions_private.mark_uncertain",
+      "auth_private.redeem_pairing_code",
+      "auth_private.request_login_code",
+      "auth_private.resolve_session",
+      "auth_private.signup",
+      "auth_private.verify_login_code",
+      "depot_private.depot_resolve",
+      "einvoice_private.activations_since",
+      "einvoice_private.orgs_to_sync",
+      "einvoice_private.resolve_activation",
+      "einvoice_private.siren_taken",
+      "field_private.org_profile",
+      "fieldjobs_private.orgs_with_vocal_work",
+      "folderjobs_private.orgs_with_folder_work",
+      "public.stock_movements_apply",
+      "reminders_private.orgs_with_open_invoices",
+    ]);
+  });
+
+  it("la page de dépôt : une seule fonction de timbak_depot, en lecture seule, colonnes affichées seulement (T3.3, ADR-042)", async () => {
+    const rows = await owner.db.execute<{ fn: string; owner: string; definer: boolean; volatile: string; config: string[] | null }>(sql`
+      select p.proname as fn, pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.provolatile as volatile, p.proconfig as config
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'depot_private' order by p.proname`);
+    expect(rows.map((r) => r.fn)).toEqual(["depot_resolve"]);
+    expect({ owner: rows[0]!.owner, definer: rows[0]!.definer, volatile: rows[0]!.volatile, searchPath: rows[0]!.config?.some((c) => c.startsWith("search_path=")) }).toEqual({
+      owner: "timbak_depot",
+      definer: true,
+      volatile: "s",
+      searchPath: true,
+    });
+    const pub = await owner.db.execute<{ ok: boolean }>(sql`select has_function_privilege('public', 'depot_private.depot_resolve(text)', 'EXECUTE') as ok`);
+    expect(pub[0]?.ok).toBe(false);
+    const role = await owner.db.execute<{ login: boolean; bypass: boolean; superuser: boolean }>(sql`
+      select rolcanlogin as login, rolbypassrls as bypass, rolsuper as superuser from pg_roles where rolname = 'timbak_depot'`);
+    expect(role[0]).toEqual({ login: false, bypass: false, superuser: false });
+    const tables = await owner.db.execute<{ n: number }>(sql`select count(*)::int as n from information_schema.role_table_grants where grantee = 'timbak_depot'`);
+    expect(tables[0]?.n).toBe(0);
+    const cols = await owner.db.execute<{ c: string }>(sql`
+      select table_name || '.' || column_name || ':' || privilege_type as c from information_schema.column_privileges where grantee = 'timbak_depot' order by 1`);
+    expect(cols.map((c) => c.c)).toEqual(
+      [
+        "folder_files.piece_id", "folder_files.purged_at", "folder_files.superseded_at",
+        "folder_links.expires_at", "folder_links.folder_id", "folder_links.id", "folder_links.organization_id", "folder_links.revoked_at", "folder_links.token_sha256",
+        "folder_pieces.accept", "folder_pieces.folder_id", "folder_pieces.id", "folder_pieces.instructions", "folder_pieces.label", "folder_pieces.position", "folder_pieces.redo_reason", "folder_pieces.status",
+        "folders.archived_at", "folders.id", "folders.organization_id", "folders.title",
+        "organizations.id", "organizations.name",
+      ].map((c) => `${c}:SELECT`),
+    );
+    const pol = await owner.db.execute<{ cmd: string }>(sql`select distinct cmd from pg_policies where 'timbak_depot' = any(roles)`);
+    expect(pol.map((x) => x.cmd)).toEqual(["SELECT"]);
+  });
+
+  it("la liste des entreprises du passage « dossiers » appartient à timbak_jobs ; timbak_jobs ne fait que lire (T3.3, ADR-042)", async () => {
+    const rows = await owner.db.execute<{ fn: string; owner: string; definer: boolean; config: string[] | null }>(sql`
+      select p.proname as fn, pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig as config
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'folderjobs_private' order by p.proname`);
+    expect(rows.map((r) => r.fn)).toEqual(["orgs_with_folder_work"]);
+    expect({ owner: rows[0]!.owner, definer: rows[0]!.definer, searchPath: rows[0]!.config?.some((c) => c.startsWith("search_path=")) }).toEqual({ owner: "timbak_jobs", definer: true, searchPath: true });
+    const pub = await owner.db.execute<{ ok: boolean }>(sql`select has_function_privilege('public', 'folderjobs_private.orgs_with_folder_work(timestamptz)', 'EXECUTE') as ok`);
+    expect(pub[0]?.ok).toBe(false);
+    for (const t of ["folders", "folder_pieces", "folder_files", "folder_links"]) {
+      const grants = await owner.db.execute<{ p: string }>(sql`
+        select privilege_type as p from information_schema.role_table_grants where grantee = 'timbak_jobs' and table_name = ${t}`);
+      expect({ t, g: grants.map((g) => g.p) }).toEqual({ t, g: ["SELECT"] });
+      const pol = await owner.db.execute<{ cmd: string; name: string }>(sql`select cmd, policyname as name from pg_policies where tablename = ${t} and 'timbak_jobs' = any(roles)`);
+      expect({ t, p: pol.map((x) => `${x.name}:${x.cmd}`) }).toEqual({ t, p: ["jobs_definer:SELECT"] });
+    }
+  });
+
   it("le rôle de l'API ne possède aucune table", async () => {
     const rows = await owner.db.execute<{ n: number }>(
       sql`select count(*)::int as n from pg_tables where schemaname = 'public' and tableowner = 'timbak_app'`,
