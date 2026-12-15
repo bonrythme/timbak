@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLOCK_BASE, BLOCK_SIZES, displaySize, paraphAllPages, placementBox, signRequestSchema, type PageGeometry, type Placement } from "./index.js";
+import { BLOCK_BASE, BLOCK_SIZES, displaySize, paraphAllPages, placementBox, documentSignRequestSchema, type PageGeometry, type Placement } from "./index.js";
 
 const A4: PageGeometry = { box: { x: 0, y: 0, width: 595, height: 842 }, rotation: 0 };
 const at = (x: number, y: number, o: Partial<Placement> = {}): Placement => ({ page: 1, x, y, size: "NORMAL", kind: "COMPLET", ...o });
@@ -71,11 +71,11 @@ describe("placement du bloc de signature (T3.3)", () => {
 
   it("demande de signature : deux blocs sur la même page refusés ; 1 à 50 blocs ; versions attendues", () => {
     const base = { expectedSha256: sha, baseSeq: 0, expectedLatestSeq: 0 };
-    expect(signRequestSchema.safeParse({ ...base, placements: [at(0.2, 0.2), at(0.5, 0.5, { page: 2 })] }).success).toBe(true);
-    expect(signRequestSchema.safeParse({ ...base, placements: [at(0.2, 0.2), at(0.5, 0.5)] }).success).toBe(false);
-    expect(signRequestSchema.safeParse({ ...base, placements: [] }).success).toBe(false);
-    expect(signRequestSchema.safeParse({ ...base, placements: [at(1.2, 0.5)] }).success).toBe(false);
-    expect(signRequestSchema.safeParse({ expectedSha256: sha, baseSeq: 0, placements: [at(0.5, 0.5)] }).success).toBe(false);
+    expect(documentSignRequestSchema.safeParse({ ...base, placements: [at(0.2, 0.2), at(0.5, 0.5, { page: 2 })] }).success).toBe(true);
+    expect(documentSignRequestSchema.safeParse({ ...base, placements: [at(0.2, 0.2), at(0.5, 0.5)] }).success).toBe(false);
+    expect(documentSignRequestSchema.safeParse({ ...base, placements: [] }).success).toBe(false);
+    expect(documentSignRequestSchema.safeParse({ ...base, placements: [at(1.2, 0.5)] }).success).toBe(false);
+    expect(documentSignRequestSchema.safeParse({ expectedSha256: sha, baseSeq: 0, placements: [at(0.5, 0.5)] }).success).toBe(false);
   });
 
   it("parapher toutes les pages : un petit paraphe sur chaque page qui n'a pas de bloc", () => {

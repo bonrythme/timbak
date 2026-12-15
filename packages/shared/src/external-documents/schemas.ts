@@ -36,7 +36,7 @@ const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
  * de départ et numéro de la dernière version connue de l'écran (bloque double clic et second onglet, même en partant
  * de l'original).
  */
-export const signRequestSchema = z
+export const documentSignRequestSchema = z
   .object({
     expectedSha256: sha256Hex,
     baseSeq: z.number().int().min(0),
@@ -45,7 +45,7 @@ export const signRequestSchema = z
   })
   .strict()
   .refine((r) => new Set(r.placements.map((p) => p.page)).size === r.placements.length, { message: "Un seul bloc par page." });
-export type SignRequest = z.infer<typeof signRequestSchema>;
+export type DocumentSignRequest = z.infer<typeof documentSignRequestSchema>;
 
 export const EXTERNAL_DOC_STATES = ["IMPORTE", "SIGNE", "ENVOYE"] as const;
 export type ExternalDocState = (typeof EXTERNAL_DOC_STATES)[number];
