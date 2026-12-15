@@ -151,7 +151,7 @@ Dossiers/                     ← seulement si la case est cochée (question 1)
 
 ### 5.4 Export sans tout charger en mémoire
 - `store-zip.ts` évolue : en plus de `storeZip(entries)` (inchangé pour les dossiers), une écriture **au fil de l'eau** : chaque fichier est lu en base, son CRC calculé, son en-tête puis ses octets envoyés dans la réponse, puis on passe au suivant ; le répertoire central est écrit à la fin. Mémoire ≈ le plus gros fichier (10 Mo), pas la somme.
-- Garde-fou de taille : si le total prévu dépasse **1 Go** (calculé d'abord avec les tailles en base), refus clair : « Trop gros pour un seul fichier : exportez mois par mois. » (ZIP sans ZIP64 : 4 Go au plus de toute façon.)
+- Garde-fou de taille : si le total prévu dépasse **300 Mo** (§ 10.1) (calculé d'abord avec les tailles en base), refus clair : « Trop gros pour un seul fichier : exportez mois par mois. » (ZIP sans ZIP64 : 4 Go au plus de toute façon.)
 - Une seule exportation à la fois par entreprise (verrou court en mémoire de processus, sinon 429 « Un export est déjà en cours »).
 - Lecture dans une transaction en lecture seule, isolation « instantané » : une facture émise pendant l'export n'apparaît pas à moitié.
 
@@ -180,5 +180,25 @@ Aucune : pas de nouvelle table ni colonne ; les recherches portent sur des colon
 - Période des ventes = date d'émission ; des achats = date de la facture fournisseur ; livre des recettes = date d'encaissement (comme le livre).
 - Fichier de la plateforme ajouté à côté du PDF quand la facture est partie par la plateforme (c'est l'original légal) ; le PDF envoyé au client reste là pour la lecture.
 - Lisez-moi en PDF (pas de texte brut) pour que le comptable l'ouvre partout.
-- 1 Go maximum par export ; un export à la fois par entreprise.
+- 300 Mo maximum par export (téléchargement en mémoire, § 10.1) ; un export à la fois par entreprise.
 - Section vide de la fiche = absente.
+
+## 10. Réponses à la relecture (relecteur neuf, Fable)
+Points tranchés par moi (à vérifier en lisant) ; les 3 questions du § 8 restent à Nicolas.
+
+1. **Arrivée du ZIP sur l'ordinateur.** L'application télécharge comme aujourd'hui (`blob` avec jeton, comme « Télécharger le dossier ») : pas de plugin Tauri, pas de lien sans jeton (aucune dépendance, rien de neuf côté connexion). Conséquence : **plafond ramené de 1 Go à 300 Mo** par export (vérifié avant d'écrire la première octet, d'après les tailles en base), délai d'attente 300 s pour cette seule route. Au-delà : « Trop gros pour un seul fichier : exportez mois par mois, ou sans les dossiers administratifs. » Le serveur écrit quand même au fil de l'eau (mémoire serveur ≈ le plus gros fichier). À 300 Mo, une année de 2 000 factures (~50 Ko) et 1 000 factures reçues tient largement.
+2. **Périodes des documents existants : on assemble l'existant, aucune logique d'argent modifiée.**
+   - Micro-entrepreneur : `Livre des recettes <année>.pdf/.csv` = le livre de l'année entière tel qu'il existe (`listLedger`), y compris dans un ZIP mensuel (le comptable y lit le mois ; aucun nouveau rendu d'un document légal).
+   - Non micro : ZIP mensuel = `Analyse d'activité 2026-12` + `Frais.csv` du mois ; ZIP annuel = les **4 trimestres** (`Analyse d'activité 2026-T1…T4`, `Frais 2026-T1…T4.csv`). Pas de nouveau type de période.
+   - `Frais.csv` existe aussi pour le micro-entrepreneur (même règle mois / trimestres) si « Mes frais » est utilisé ; absent s'il est vide.
+3. **Dossiers dans `Dossiers/`** (si la case est cochée) : les dossiers **ouverts pendant la période, ou ayant reçu un fichier pendant la période**, rangés compris. Fichiers mis de côté exclus (comme « Télécharger le dossier »).
+4. **`Achats/`** : factures reçues de la période selon la date de facture, **repli sur la date de réception** si elle manque ; `REFUSEE` exclues ; `ANCIENNE` incluses (c'est une vraie facture, seulement déjà payée avant Timbak). Fichier reçu tel quel (original) ; s'il n'est pas un PDF et qu'une version lisible existe, elle est ajoutée à côté (`… - lisible.pdf`). `Achats.csv` liste toutes les factures reçues de la période, avec ou sans fichier.
+5. **Fiche et recherche.**
+   - Fiche : **toutes** les pièces du client, brouillons compris (marqués « Brouillon », sans numéro), refusées, remplacées, annulées et rangées comprises, avec leur état ; ordre : plus récentes d'abord. Compteurs = tout.
+   - Recherche par nom : renvoie le **client** (et ses dossiers / missions / documents dont le titre contient le mot) ; les devis et factures sont trouvés par **numéro ou montant**, pas par le nom du client (sinon 20 résultats d'un même client noient le reste). Le nom comparé est le nom **actuel** du client ; le détail affiché d'une facture garde le nom figé sur la pièce.
+   - Brouillons trouvés par montant, marqués « Brouillon ».
+6. **Écarts avec le code.**
+   - `safeZipName` / `uniqueZipNames` passent de `apps/api/src/zip/store-zip.ts` à `packages/shared` (logique pure), réexportés par l'API.
+   - `withOrgContext` reçoit une option `{ readOnly: true }` → `REPEATABLE READ READ ONLY` (instantané) ; aucune politique touchée.
+   - Empreintes vérifiées dans une **première passe** (lecture des octets, calcul SHA-256) avant d'écrire le ZIP ; `Lisez-moi.pdf` reste le premier fichier et liste les écarts.
+   - Fichier de la plateforme : seulement l'envoi au statut déposé ; extension tirée des premiers octets (`%PDF` → `.pdf`, `<` → `.xml`).
