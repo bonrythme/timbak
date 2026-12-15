@@ -53,6 +53,8 @@ export const FOLDER_TEXT = {
   removedPieces: "Pièces retirées",
   newLinkDone: "Nouveau lien créé : l'ancien ne marche plus.",
   revokeLink: "Couper le lien",
+  revokeConfirm: "Couper le lien ? Votre client ne pourra plus déposer. Le dossier reste ouvert.",
+  revokeYes: "Oui, couper le lien",
   linkRevoked: "Lien coupé : votre client ne peut plus déposer.",
   linkUntil: "Lien valable jusqu'au",
   noLink: "Pas encore de lien pour votre client.",

@@ -35,6 +35,7 @@ export function DossierFiche(props: {
   const [copied, setCopied] = useState<string | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [confirmNewLink, setConfirmNewLink] = useState(false);
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [adding, setAdding] = useState<PieceItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [again, setAgain] = useState(0);
@@ -145,6 +146,11 @@ export function DossierFiche(props: {
           )}
           {!f.clientHasEmail && f.firstLinkSharedAt === null && <p className="text-text-muted">{FOLDER_TEXT.noEmail}</p>}
           {copied && <Input readOnly value={copied} aria-label="Lien de votre client" onFocus={(e) => e.currentTarget.select()} />}
+          {linkLive && !confirmRevoke && (
+            <Button variant="link" className="w-auto self-start px-0" disabled={busy} onClick={() => setConfirmRevoke(true)}>
+              {FOLDER_TEXT.revokeLink}
+            </Button>
+          )}
         </section>
       )}
 
@@ -223,6 +229,18 @@ export function DossierFiche(props: {
             {FOLDER_TEXT.newLinkYes}
           </Button>
           <Button variant="link" onClick={() => setConfirmNewLink(false)}>
+            {FOLDER_TEXT.back}
+          </Button>
+        </div>
+      )}
+
+      {confirmRevoke && (
+        <div className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
+          <p className="text-base text-text-primary">{FOLDER_TEXT.revokeConfirm}</p>
+          <Button variant="secondary" disabled={busy} onClick={() => void act(() => props.api.revokeFolderLink(f.id), FOLDER_TEXT.linkRevoked).then(() => { setConfirmRevoke(false); setCopied(null); })}>
+            {FOLDER_TEXT.revokeYes}
+          </Button>
+          <Button variant="link" onClick={() => setConfirmRevoke(false)}>
             {FOLDER_TEXT.back}
           </Button>
         </div>

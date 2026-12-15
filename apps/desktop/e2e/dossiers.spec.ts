@@ -174,6 +174,17 @@ test("dossier administratif : liste liée, accord du devis, lien envoyé, dépô
   await expect(client.getByText(/Ce lien n'est plus valable/)).toBeVisible();
   await expect(client.getByRole("heading", { name: /Dossier :/ })).toBeHidden();
 
+  // 7 bis. Couper le lien (confirmation) sans ranger le dossier ; « Nouveau lien » en recrée un, sans confirmation.
+  await page.getByRole("button", { name: "Couper le lien" }).click();
+  await expect(page.getByText("Couper le lien ? Votre client ne pourra plus déposer. Le dossier reste ouvert.")).toBeVisible();
+  await page.getByRole("button", { name: "Oui, couper le lien" }).click();
+  await expect(page.getByText("Lien coupé : votre client ne peut plus déposer.")).toBeVisible();
+  await expect(page.getByText("Pas encore de lien pour votre client.")).toBeVisible();
+  await expect(page.getByText("Ce dossier est rangé : le lien est coupé.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Ranger" })).toBeVisible();
+  await page.getByRole("button", { name: "Nouveau lien" }).click();
+  await expect(page.getByText("Nouveau lien créé : l'ancien ne marche plus.")).toBeVisible();
+
   // 8. Retirer une pièce demande une confirmation ; elle reste visible dans « Pièces retirées ».
   await page.getByRole("button", { name: /Photo du compteur/ }).click();
   await page.getByRole("button", { name: "Retirer cette pièce du dossier" }).click();

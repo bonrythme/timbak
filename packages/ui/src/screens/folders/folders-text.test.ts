@@ -41,6 +41,10 @@ describe("textes des dossiers administratifs", () => {
     expect(FOLDER_TEXT.newLinkConfirm).toBe("Créer un nouveau lien ? L'ancien lien ne marchera plus.");
     expect(FOLDER_TEXT.removedPieces).toBe("Pièces retirées");
     expect(FOLDER_TEXT.resendLink).toBe("Renvoyer le lien par email");
+    // Ajout de Nicolas (PR 2b) : couper le lien sans ranger le dossier.
+    expect(FOLDER_TEXT.revokeLink).toBe("Couper le lien");
+    expect(FOLDER_TEXT.revokeConfirm).toBe("Couper le lien ? Votre client ne pourra plus déposer. Le dossier reste ouvert.");
+    expect(FOLDER_TEXT.revokeYes).toBe("Oui, couper le lien");
   });
 
   it("aucun mot technique interdit", () => {

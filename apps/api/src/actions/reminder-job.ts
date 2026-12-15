@@ -1,6 +1,7 @@
 import { listOrgsToRemind, orgTerritory, prepareReminders, withOrgContext, type Db } from "@timbak/db";
 import { isReminderHour, localDate } from "@timbak/shared";
 import { Queue, Worker } from "bullmq";
+import { runFolderReminderPass } from "../folders/reminder-pass.js";
 import { redisConnection } from "./bull-scheduler.js";
 
 /*
@@ -66,6 +67,9 @@ export async function startReminderWorker(deps: { db: Db; redisUrl: string; now?
     async () => {
       const r = await runReminderPass({ db: deps.db, now, log });
       log("relances_preparees", { orgs: r.orgs, prepared: r.prepared });
+      // Même passage horaire : relances des dossiers administratifs incomplets (T3.3, ADR-042).
+      const d = await runFolderReminderPass({ db: deps.db, now, log });
+      log("relances_dossiers_preparees", { orgs: d.orgs, prepared: d.prepared });
     },
     { connection, concurrency: 1 },
   );
