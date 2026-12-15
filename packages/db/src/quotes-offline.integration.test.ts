@@ -55,6 +55,28 @@ describe("brouillons hors ligne (T3.2)", () => {
     expect(count[0]!.n).toBe(1);
   });
 
+  it("réponse perdue puis même envoi rejoué (POST puis PUT) → OK, aucune copie, aucun doublon", async () => {
+    const local = crypto.randomUUID();
+    const t1 = at("2026-12-15T09:00:00Z");
+    const r = (await as(A, "ADMIN", (tx) => createDraftOnce(tx, input("Pose"), A.adminId, { localDraftId: local, editedAt: t1, baseEditedAt: null }))) as { id: string };
+    // La réponse de création est perdue : l'appareil renvoie exactement la même chose.
+    expect(await as(A, "ADMIN", (tx) => createDraftOnce(tx, input("Pose"), A.adminId, { localDraftId: local, editedAt: t1, baseEditedAt: null }))).toEqual({ id: r.id, created: false });
+    const base = await editedAt(r.id);
+    const t2 = at("2026-12-15T09:05:00Z");
+    expect(await as(A, "ADMIN", (tx) => saveDraft(tx, r.id, input("Pose v2"), { editedAt: t2, baseEditedAt: base }))).toBe("OK");
+    // La réponse du PUT est perdue : même envoi, même version de départ.
+    expect(await as(A, "ADMIN", (tx) => saveDraft(tx, r.id, input("Pose v2"), { editedAt: t2, baseEditedAt: base }))).toBe("OK");
+    expect(await linesOf(A, r.id)).toEqual(["Pose v2"]);
+  });
+
+  it("version de départ connue mais heure corrigée un peu en arrière (gigue d'écart) → enregistré, jamais de fausse copie", async () => {
+    const r = (await as(A, "ADMIN", (tx) => createDraftOnce(tx, input("A1"), A.adminId, { localDraftId: crypto.randomUUID(), editedAt: at("2026-12-14T10:00:00Z"), baseEditedAt: null }))) as { id: string };
+    const base = await editedAt(r.id);
+    expect(await as(A, "ADMIN", (tx) => saveDraft(tx, r.id, input("A2"), { editedAt: at("2026-12-14T09:59:59Z"), baseEditedAt: base }))).toBe("OK");
+    expect(await linesOf(A, r.id)).toEqual(["A2"]);
+    expect((await editedAt(r.id)).getTime()).toBeGreaterThan(base.getTime());
+  });
+
   it("le même localDraftId dans une autre entreprise donne un devis distinct, invisible de A", async () => {
     const local = crypto.randomUUID();
     const a = (await as(A, "ADMIN", (tx) => createDraftOnce(tx, input("A"), A.adminId, { localDraftId: local, editedAt: new Date(), baseEditedAt: null }))) as { id: string };
@@ -81,11 +103,11 @@ describe("brouillons hors ligne (T3.2)", () => {
     expect(await as(A, "ADMIN", (tx) => saveDraft(tx, q.quoteId, input("Y"), { editedAt: new Date(), baseEditedAt: null }))).toBe("PAS_UN_BROUILLON");
   });
 
-  it("saveDraft : plus ancien → VERSION_PLUS_RECENTE ; version jamais vue → VERSION_PLUS_RECENTE ; futur borné à maintenant", async () => {
+  it("saveDraft : plus ancien sans version de départ → VERSION_PLUS_RECENTE ; version jamais vue → VERSION_PLUS_RECENTE ; futur borné à maintenant", async () => {
     const local = crypto.randomUUID();
     const { id } = (await as(A, "ADMIN", (tx) => createDraftOnce(tx, input("v1"), A.adminId, { localDraftId: local, editedAt: at("2026-12-15T08:00:00Z"), baseEditedAt: null }))) as { id: string };
     const base = await editedAt(id);
-    expect(await as(A, "ADMIN", (tx) => saveDraft(tx, id, input("ancien"), { editedAt: at("2026-12-15T07:00:00Z"), baseEditedAt: base }))).toBe("VERSION_PLUS_RECENTE");
+    expect(await as(A, "ADMIN", (tx) => saveDraft(tx, id, input("ancien"), { editedAt: at("2026-12-15T07:00:00Z"), baseEditedAt: null }))).toBe("VERSION_PLUS_RECENTE");
     expect(await linesOf(A, id)).toEqual(["v1"]);
     expect(await as(A, "ADMIN", (tx) => saveDraft(tx, id, input("jamais vu"), { editedAt: at("2026-12-15T09:00:00Z"), baseEditedAt: at("2026-12-15T06:00:00Z") }))).toBe("VERSION_PLUS_RECENTE");
     expect(await linesOf(A, id)).toEqual(["v1"]);

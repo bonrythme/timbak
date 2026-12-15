@@ -58,10 +58,10 @@ describe("devis faits sur un appareil", () => {
     expect([r.statusCode, r.json().error]).toEqual([409, "BROUILLON_ABANDONNE"]);
   });
 
-  it("PUT plus ancien ou sur une version jamais vue → 409 VERSION_PLUS_RECENTE, contenu inchangé", async () => {
+  it("PUT plus ancien sans version de départ, ou sur une version jamais vue → 409 VERSION_PLUS_RECENTE, contenu inchangé", async () => {
     const { t, token } = await setup();
     const q = (await req(t, "POST", "/quotes", token, { ...draft("v1"), localDraftId: crypto.randomUUID(), editedAt: iso(-60_000), baseEditedAt: null })).json();
-    const old = await req(t, "PUT", `/quotes/${q.id}`, token, { ...draft("ancien"), editedAt: iso(-120_000), baseEditedAt: q.editedAt });
+    const old = await req(t, "PUT", `/quotes/${q.id}`, token, { ...draft("ancien"), editedAt: iso(-120_000), baseEditedAt: null });
     expect([old.statusCode, old.json().error]).toEqual([409, "VERSION_PLUS_RECENTE"]);
     const unseen = await req(t, "PUT", `/quotes/${q.id}`, token, { ...draft("jamais vu"), editedAt: iso(0), baseEditedAt: iso(-3_600_000) });
     expect([unseen.statusCode, unseen.json().error]).toEqual([409, "VERSION_PLUS_RECENTE"]);

@@ -228,6 +228,28 @@ async function checkRefs(tx: Tx, input: QuoteDraftInput): Promise<DraftError | n
   return null;
 }
 
+/** Le brouillon enregistré est-il exactement celui envoyé (rejeu d'un envoi dont la réponse s'est perdue) ? */
+async function sameDraft(
+  tx: Tx,
+  id: string,
+  q: { clientId: string | null; site: string | null; note: string | null; validityDays: number; depositBp: number | null },
+  input: QuoteDraftInput,
+): Promise<boolean> {
+  if (q.clientId !== input.clientId || q.site !== input.site || q.note !== input.note || q.validityDays !== input.validityDays || q.depositBp !== input.depositBp) return false;
+  const lines = await tx
+    .select({ catalogItemId: quoteLines.catalogItemId, label: quoteLines.label, unit: quoteLines.unit, qtyMilli: quoteLines.qtyMilli, unitPriceCents: quoteLines.unitPriceCents, vatCategory: quoteLines.vatCategory })
+    .from(quoteLines)
+    .where(eq(quoteLines.quoteId, id))
+    .orderBy(quoteLines.position);
+  return (
+    lines.length === input.lines.length &&
+    lines.every((l, i) => {
+      const x = input.lines[i]!;
+      return l.catalogItemId === x.catalogItemId && l.label === x.label && l.unit === x.unit && l.qtyMilli === x.qtyMilli && l.unitPriceCents === x.unitPriceCents && l.vatCategory === x.vatCategory;
+    })
+  );
+}
+
 async function insertLines(tx: Tx, quoteId: string, input: QuoteDraftInput): Promise<void> {
   if (input.lines.length === 0) return;
   await tx.insert(quoteLines).values(
@@ -277,11 +299,18 @@ export interface DraftClock {
  * l'appareil n'a jamais vue n'est jamais écrasée ; il en fera une copie.
  */
 export async function saveDraft(tx: Tx, id: string, input: QuoteDraftInput, o?: DraftClock): Promise<"OK" | DraftError | "VERSION_PLUS_RECENTE"> {
-  const [q] = await tx.select({ status: quotes.status, editedAt: quotes.editedAt }).from(quotes).where(eq(quotes.id, id)).for("update");
+  const [q] = await tx
+    .select({ status: quotes.status, editedAt: quotes.editedAt, clientId: quotes.clientId, site: quotes.site, note: quotes.note, validityDays: quotes.validityDays, depositBp: quotes.depositBp })
+    .from(quotes)
+    .where(eq(quotes.id, id))
+    .for("update");
   if (!q) return "INTROUVABLE";
   if (q.status !== "BROUILLON") return "PAS_UN_BROUILLON";
-  if (o && (o.editedAt.getTime() <= q.editedAt.getTime() || (o.baseEditedAt !== null && o.baseEditedAt.getTime() !== q.editedAt.getTime()))) {
-    return "VERSION_PLUS_RECENTE";
+  // La version de départ de l'appareil est la version actuelle : c'est une suite, l'heure (même un peu décalée) ne compte pas.
+  const continues = o?.baseEditedAt != null && o.baseEditedAt.getTime() === q.editedAt.getTime();
+  if (o && !continues && (o.baseEditedAt !== null || o.editedAt.getTime() <= q.editedAt.getTime())) {
+    // Réponse perdue puis même envoi rejoué : rien de différent à garder, donc rien à copier.
+    return (await sameDraft(tx, id, q, input)) ? "OK" : "VERSION_PLUS_RECENTE";
   }
   const bad = await checkRefs(tx, input);
   if (bad) return bad;
@@ -294,7 +323,8 @@ export async function saveDraft(tx: Tx, id: string, input: QuoteDraftInput, o?: 
       validityDays: input.validityDays,
       depositBp: input.depositBp,
       updatedAt: sql`now()`,
-      editedAt: editedAtSql(o?.editedAt),
+      // Une suite avance toujours la version, même si l'heure corrigée de l'appareil est un peu en arrière.
+      editedAt: continues ? sql`greatest(${quotes.editedAt} + interval '1 millisecond', ${editedAtSql(o?.editedAt)})` : editedAtSql(o?.editedAt),
     })
     .where(eq(quotes.id, id));
   await tx.delete(quoteLines).where(eq(quoteLines.quoteId, id));
