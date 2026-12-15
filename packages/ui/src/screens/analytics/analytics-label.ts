@@ -1,4 +1,4 @@
-import { formatPercentBp, type AnalyticsDto, type InsightsStatus } from "@timbak/shared";
+import { formatCents, formatPercentBp, type AnalyticsDto, type InsightsStatus } from "@timbak/shared";
 
 /*
  * T2.6 étape 1 (ADR-036) — textes de l'écran « Analyse d'activité ». Aucun calcul ici : les montants, taux et parts
@@ -15,17 +15,31 @@ const day = (d: string) => (d.slice(8) === "01" ? "1er" : String(Number(d.slice(
 const month = (d: string) => Number(d.slice(5, 7)) - 1;
 
 export const DISCLAIMER = "Constats préparés par l'assistant à partir de vos chiffres. Ce n'est ni un bilan comptable, ni un conseil fiscal.";
-export const SOURCE_NOTE = "Analyse établie à partir des factures émises dans Timbak.";
-export const EXPENSES_SOON = "Les frais (achats, charges) arrivent bientôt.";
+export const SOURCE_NOTE = "Analyse établie à partir des factures émises et des frais enregistrés dans Timbak. Ce n'est ni un bilan comptable, ni un conseil fiscal.";
 export const EMPTY = "Pas encore de ventes sur cette période.";
 export const STALE = "Vos chiffres ont changé depuis, relancez l'analyse.";
 export const ADD_PURCHASE_PRICES = "Ajoutez vos prix d'achat pour voir la marge de vos prochaines factures.";
 export const DEPOSITS_NOTE = "Les acomptes sont rattachés aux articles au moment du solde.";
 export const DIFFERS_NOTE = "Ce tableau suit les lignes de vos factures : son total peut différer de vos ventes un mois d'acompte ou de solde.";
 export const KEEP_PROOFS = "Gardez vos justificatifs 10 ans.";
-export const CONCENTRATION = "Une grande part de vos ventes vient de quelques clients.";
+export const CONCENTRATION = "Une grande part de vos ventes vient de quelques clients";
 export const DROP = "Vos ventes de ce mois sont nettement plus basses que celles des 3 mois d'avant.";
 export const WITHOUT_INVOICE = "Ventes sans facture";
+export const AFTER_DIRECT = "Après achats et sous-traitance";
+export const AFTER_ALL = "Après tous vos frais";
+export const RISING = "Frais en hausse";
+export const PROVISIONAL = "(provisoire)";
+export const NO_EXPENSES = "Ajoutez vos frais pour voir ce qu'il vous reste : importez un relevé, ou ajoutez un frais.";
+
+/** « Payé le jour même », « Payé en 1 jour en moyenne », « Payé en 18 jours en moyenne » (sur n factures). */
+export function delayLabel(days: number | null, count: number): string {
+  if (days === null) return "Délai de paiement : —";
+  const on = `(sur ${count} facture${count > 1 ? "s" : ""})`;
+  if (days === 0) return `Payé le jour même ${on}`;
+  return `Payé en ${days} jour${days > 1 ? "s" : ""} en moyenne ${on}`;
+}
+export const toClassifyLabel = (t: { count: number; cents: number }) => `${t.count} frais à classer (${formatCents(t.cents)})`;
+export const vatUnknownLabel = (cents: number) => `Dont ${formatCents(cents)} comptés TTC, TVA à préciser.`;
 
 /** « +12 % vs 1er–14 nov. », « nouveau », ou rien. */
 export function changeLabel(c: Change, cmp: Period): string | null {

@@ -59,7 +59,23 @@ describe("libellés de l'analyse d'activité", () => {
     const texts = (Object.values(L) as unknown[]).filter((v): v is string => typeof v === "string");
     const extra = ["BUDGET", "INDISPONIBLE", "PAS_DE_CONSTAT", "EN_COURS", "VIDE"].map((s) => L.insightsMessage(s as never));
     const words = [...FORBIDDEN_WORDS, "bilan comptable", "marge contributive", "compte de résultat", "ratio", "EBE", "BFR", "SIG"];
-    for (const t of [...texts, ...extra].map((x) => x.replace(L.DISCLAIMER, ""))) for (const w of words) expect({ t, w, hit: new RegExp(`(^|[^\\p{L}])${w}([^\\p{L}]|$)`, "iu").test(t) }).toMatchObject({ hit: false });
+    for (const t of [...texts, ...extra].map((x) => x.replace(L.DISCLAIMER, "").replace("Ce n'est ni un bilan comptable, ni un conseil fiscal.", ""))) for (const w of words) expect({ t, w, hit: new RegExp(`(^|[^\\p{L}])${w}([^\\p{L}]|$)`, "iu").test(t) }).toMatchObject({ hit: false });
     expect(L.DISCLAIMER).toBe("Constats préparés par l'assistant à partir de vos chiffres. Ce n'est ni un bilan comptable, ni un conseil fiscal.");
+  });
+
+  it("retouches du 15/12 : délai, dépendance, frais", () => {
+    expect(L.delayLabel(null, 0)).toBe("Délai de paiement : —");
+    expect(L.delayLabel(0, 2)).toBe("Payé le jour même (sur 2 factures)");
+    expect(L.delayLabel(1, 1)).toBe("Payé en 1 jour en moyenne (sur 1 facture)");
+    expect(L.delayLabel(18, 5)).toBe("Payé en 18 jours en moyenne (sur 5 factures)");
+    expect(L.CONCENTRATION.endsWith(".")).toBe(false);
+    expect(L.toClassifyLabel({ count: 4, cents: 61_240 })).toBe("4 frais à classer (612,40 €)");
+    expect(L.toClassifyLabel({ count: 1, cents: 6_240 })).toBe("1 frais à classer (62,40 €)");
+    expect(L.vatUnknownLabel(6_240)).toBe("Dont 62,40 € comptés TTC, TVA à préciser.");
+    expect(L.SOURCE_NOTE).toBe("Analyse établie à partir des factures émises et des frais enregistrés dans Timbak. Ce n'est ni un bilan comptable, ni un conseil fiscal.");
+    const all = [L.AFTER_DIRECT, L.AFTER_ALL, L.RISING, L.PROVISIONAL, L.SOURCE_NOTE].join(" ");
+    expect(all).not.toMatch(/marge réelle/i);
+    expect(L.AFTER_DIRECT).toBe("Après achats et sous-traitance");
+    expect(L.AFTER_ALL).toBe("Après tous vos frais");
   });
 });

@@ -1,4 +1,4 @@
-import { formatCents, formatPercentBp, mulDivRound, type ActivityInsight, type AnalyticsDto } from "@timbak/shared";
+import { categoryLabel, formatCents, formatPercentBp, mulDivRound, type ActivityInsight, type AnalyticsDto, type ExpenseCategory } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
@@ -19,15 +19,17 @@ const localToday = () => {
 const keyOf = (p: Period) => `${p.start}|${p.end}`;
 const SEVERITY: Record<ActivityInsight["severity"], string> = { ok: "text-status-success", attention: "text-status-pending", alert: "text-status-pending" };
 
+const NO_EXPENSE_FIGURES: Figures["expenses"] = { hasSources: false, byCategory: [], directCents: 0, totalCents: 0, afterDirectCents: 0, afterAllCents: 0, toClassify: { count: 0, cents: 0 }, vatUnknownCents: 0 };
+
 function isEmpty(f: Figures): boolean {
-  return f.sold.htCents === 0 && f.cashedTtcCents === 0 && f.clients.rows.length === 0 && f.items.rows.length === 0 && f.quotes.signed === 0;
+  return f.sold.htCents === 0 && f.cashedTtcCents === 0 && f.clients.rows.length === 0 && f.items.rows.length === 0 && f.quotes.signed === 0 && f.expenses.totalCents === 0 && f.expenses.toClassify.count === 0;
 }
 
 /**
  * Analyse d'activité (T2.6 étape 1, ADR-036) : dirigeant seul. Chiffres calculés par le serveur au centime, 3 cartes,
  * 3 tableaux, alertes en ambre, export, et « Analyser mon mois » au clic seulement (aucun appel au chargement).
  */
-export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: boolean; onLedger?: () => void; onCatalog?: () => void; onBack: () => void }) {
+export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: boolean; onLedger?: () => void; onCatalog?: () => void; onExpenses?: () => void; onBack: () => void }) {
   const today = localToday();
   const [kind, setKind] = useState<Period["kind"]>("MOIS");
   const choices = kind === "MOIS" ? L.monthChoices(today) : L.quarterChoices(today);
@@ -86,8 +88,9 @@ export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: 
   const prof = data?.profile ?? null;
   const empty = f ? isEmpty(f) : false;
   const vat = prof?.chargesVat ?? true;
+  const x: Figures["expenses"] = f?.expenses ?? NO_EXPENSE_FIGURES;
   return (
-    <StepScreen step={null} title="Analyse d'activité">
+    <StepScreen step={null} title="Analyse d'activité" wide>
       <div className="flex flex-wrap items-center gap-2">
         <select
           aria-label="Période"
@@ -127,6 +130,41 @@ export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: 
               </p>
             </Card>
             <Card className="flex flex-col gap-1 p-4">
+              <p className="text-base text-text-muted">Après vos frais</p>
+              {x.hasSources ? (
+                <>
+                  <p className={rowClass}>
+                    <span>{L.AFTER_DIRECT}</span>
+                    <span className="amount whitespace-nowrap font-semibold text-text-primary">{formatCents(x.afterDirectCents)}</span>
+                  </p>
+                  <p className={rowClass}>
+                    <span>{L.AFTER_ALL}</span>
+                    <span className="amount whitespace-nowrap font-semibold text-text-primary">{formatCents(x.afterAllCents)}</span>
+                  </p>
+                  {x.toClassify.count > 0 && <p className="text-base text-text-muted">{L.PROVISIONAL}</p>}
+                  {x.toClassify.count > 0 && (
+                    <p className="amount text-base text-status-pending">
+                      {L.toClassifyLabel(x.toClassify)}{" "}
+                      {props.onExpenses && (
+                        <Button variant="link" className="px-0" onClick={props.onExpenses}>
+                          Mes frais
+                        </Button>
+                      )}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-base text-text-body">
+                  {L.NO_EXPENSES}{" "}
+                  {props.onExpenses && (
+                    <Button variant="link" className="px-0" onClick={props.onExpenses}>
+                      Mes frais
+                    </Button>
+                  )}
+                </p>
+              )}
+            </Card>
+            <Card className="flex flex-col gap-1 p-4">
               <p className="text-base text-text-muted">Ce qui vous rapporte le plus</p>
               {f.items.top ? (
                 <>
@@ -141,23 +179,18 @@ export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: 
                 <p className="text-base text-text-body">—</p>
               )}
             </Card>
-            <Card className="flex flex-col gap-1 p-4">
-              <p className="text-base text-text-muted">Vos devis</p>
-              <p className="amount text-base font-semibold text-text-primary">
-                {L.quotesLabel(f.quotes)}
-              </p>
-              <p className="amount text-base text-text-body">
-                {f.collection.avgDays === null ? "Délai de paiement : —" : `Payé en ${f.collection.avgDays} jours en moyenne (sur ${f.collection.count} facture${f.collection.count > 1 ? "s" : ""})`}
-              </p>
-            </Card>
           </div>
+          <p className="amount text-base text-text-body">
+            {L.quotesLabel(f.quotes)} · {L.delayLabel(f.collection.avgDays, f.collection.count)}
+          </p>
+          {x.hasSources && x.vatUnknownCents > 0 && <p className="amount text-base text-text-muted">{L.vatUnknownLabel(x.vatUnknownCents)}</p>}
           {f.dropAlert && <p className="text-base font-semibold text-status-pending">{L.DROP}</p>}
 
           <section aria-label="Vos meilleurs clients" className="flex flex-col gap-1">
             <h2 className="text-lg font-semibold text-text-primary">Vos meilleurs clients</h2>
             {f.clients.concentrationAlert && f.clients.top3ShareBp !== null && (
               <p className="text-base text-status-pending">
-                {L.CONCENTRATION} <span className="amount">({L.topShareLabel(f.clients.rows.length + (f.clients.others?.count ?? 0), f.clients.top3ShareBp)})</span>
+                {L.CONCENTRATION} <span className="amount">({L.topShareLabel(f.clients.rows.length + (f.clients.others?.count ?? 0), f.clients.top3ShareBp)})</span>.
               </p>
             )}
             {f.clients.rows.map((c) => (
@@ -231,20 +264,53 @@ export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: 
             )}
           </section>
 
+          {x.hasSources && (
+            <section aria-label="Vos frais par catégorie" className="flex flex-col gap-1">
+              <h2 className="text-lg font-semibold text-text-primary">Vos frais par catégorie</h2>
+              {x.byCategory.length === 0 && <p className="text-base text-text-body">Aucun frais classé sur cette période.</p>}
+              {x.byCategory.map((c) => (
+                <p key={c.category} className={rowClass}>
+                  <span>
+                    {categoryLabel(c.category as ExpenseCategory)}
+                    {c.rising && <span className="ml-2 text-status-pending">{L.RISING}</span>}
+                  </span>
+                  <span className="amount whitespace-nowrap">
+                    {formatCents(c.cents)}
+                    {c.changeBp !== null && <span className={`ml-3 ${c.rising ? "text-status-pending" : "text-text-muted"}`}>{`${c.changeBp > 0 ? "+" : ""}${formatPercentBp(c.changeBp)}`}</span>}
+                  </span>
+                </p>
+              ))}
+              <p className={`${rowClass} font-semibold text-text-primary`}>
+                <span>Tous vos frais</span>
+                <span className="amount">{formatCents(x.totalCents)}</span>
+              </p>
+              <p className="text-base text-text-muted">Évolution : par rapport aux 3 mois d'avant, seulement pour un mois terminé et entièrement classé.</p>
+            </section>
+          )}
+
           <section aria-label="Mois par mois" className="flex flex-col gap-1">
             <h2 className="text-lg font-semibold text-text-primary">Mois par mois</h2>
-            <p className="grid grid-cols-4 gap-2 text-base text-text-muted">
+            <p className={`grid ${x.hasSources ? "grid-cols-3 md:grid-cols-6" : "grid-cols-4"} gap-2 text-base text-text-muted`}>
               <span>Mois</span>
               <span className="text-right">Vendu</span>
-              <span className="text-right">Encaissé</span>
-              <span className="text-right">Marge connue</span>
+              <span className={`text-right ${x.hasSources ? "hidden md:block" : ""}`}>Encaissé</span>
+              {x.hasSources && <span className="hidden text-right md:block">Frais</span>}
+              {x.hasSources && <span className="text-right">{L.AFTER_ALL}</span>}
+              <span className={`text-right ${x.hasSources ? "hidden md:block" : ""}`}>Marge connue</span>
             </p>
             {[...f.months].reverse().map((m) => (
-              <p key={m.period.start} className="amount grid grid-cols-4 gap-2 text-base text-text-body">
+              <p key={m.period.start} className={`amount grid ${x.hasSources ? "grid-cols-3 md:grid-cols-6" : "grid-cols-4"} gap-2 text-base text-text-body`}>
                 <span>{L.periodTitle(m.period, false)}</span>
                 <span className="text-right">{formatCents(m.soldHtCents)}</span>
-                <span className="text-right">{formatCents(m.cashedTtcCents)}</span>
-                <span className="text-right">{formatCents(m.marginCents)}</span>
+                <span className={`text-right ${x.hasSources ? "hidden md:block" : ""}`}>{formatCents(m.cashedTtcCents)}</span>
+                {x.hasSources && <span className="hidden text-right md:block">{formatCents(m.expensesCents)}</span>}
+                {x.hasSources && (
+                  <span className="text-right">
+                    {formatCents(m.afterAllCents)}
+                    {m.incomplete && <span className="block text-text-muted">à compléter</span>}
+                  </span>
+                )}
+                <span className={`text-right ${x.hasSources ? "hidden md:block" : ""}`}>{formatCents(m.marginCents)}</span>
               </p>
             ))}
           </section>
@@ -283,7 +349,6 @@ export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: 
             </Button>
           )}
           <p className="text-base text-text-muted">{L.SOURCE_NOTE}</p>
-          <p className="text-base text-text-muted">{L.EXPENSES_SOON}</p>
         </div>
       )}
       <BottomActions>

@@ -614,7 +614,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
         </Screen>
       );
     case "analyse":
-      return <Analyse api={api} canDownload={canDownload} isMicro={micro !== null} onLedger={() => setView({ name: "recettes" })} onCatalog={() => setView({ name: "catalogue" })} onBack={() => void enter()} />;
+      return <Analyse api={api} canDownload={canDownload} isMicro={micro !== null} onLedger={() => setView({ name: "recettes" })} onCatalog={() => setView({ name: "catalogue" })} onExpenses={() => setView({ name: "frais" })} onBack={() => void enter()} />;
     case "frais":
       return (
         <MesFrais

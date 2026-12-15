@@ -115,6 +115,8 @@ export const FREE_LINES_LABEL = "Lignes sans article du catalogue";
 export const WITHOUT_INVOICE_LABEL = "Ventes sans facture";
 const TOP_CLIENTS = 10;
 const CONCENTRATION_BP = 5_000;
+/** Retouche du 15/12 (Nicolas) : alerte de dépendance seulement à partir de 4 clients actifs sur la période. */
+const MIN_CLIENTS_FOR_ALERT = 4;
 const DROP_FLOOR_CENTS = 100_000;
 const DROP_RATIO_BP = 7_000;
 const MIN_QUOTES_FOR_RATE = 3;
@@ -223,7 +225,7 @@ function clientsOf(f: AnalyticsFacts, p: AnalyticsPeriod, soldHt: number, withou
     others: rest.length > 0 ? { count: rest.length, htCents: rest.reduce((s, r) => s + r.htCents, 0) } : null,
     withoutInvoiceHtCents,
     top3ShareBp,
-    concentrationAlert: top3ShareBp !== null && top3ShareBp > CONCENTRATION_BP && all.length > 1,
+    concentrationAlert: top3ShareBp !== null && top3ShareBp > CONCENTRATION_BP && all.filter((r) => r.htCents > 0).length >= MIN_CLIENTS_FOR_ALERT,
   };
 }
 

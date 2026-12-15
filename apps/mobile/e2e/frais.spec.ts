@@ -82,6 +82,14 @@ test("Mes frais : relevé importé, sortie classée avec TVA 20 %, frais ajouté
   // Pas d'export sur mobile (comme l'analyse de l'étape 1).
   await expect(page.getByRole("button", { name: "Télécharger le tableur" })).toHaveCount(0);
 
+  // Analyse d'activité : les frais classés arrivent dans la carte « Après vos frais » et le tableau par catégorie.
+  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Analyse d'activité" }).click();
+  await expect(page.getByText("Après tous vos frais").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Vos frais par catégorie" })).toBeVisible();
+  await expect(page.getByText("Véhicule et déplacements")).toBeVisible();
+  await expect(page.getByText(/^-85,33\s€$/).first()).toBeVisible();
+  await shot(page, "04-analyse");
   expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
   expect(await page.locator("body").innerText()).not.toMatch(FORBIDDEN_WORDS);
   expect(errors).toEqual([]);
