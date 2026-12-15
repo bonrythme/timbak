@@ -14,6 +14,8 @@ export interface ExecutorDeps {
   loadInvoicePdf?: (invoiceId: string) => Promise<{ number: string; status: string; pdf: Uint8Array; sha256: string } | null>;
   /** État d'une facture relancée, relu juste avant l'envoi (T2.5) : reste à payer, exclusions (§ 4.1). */
   loadReminderState?: (invoiceId: string) => Promise<{ status: string; balanceCents: number; excluded: boolean } | null>;
+  /** Octets d'une version d'un document signé (null si effacés), relus dans l'entreprise de l'action (T3.3). */
+  loadDocumentFile?: (documentId: string, seq: number) => Promise<{ sha256: string; content: Uint8Array | null } | null>;
 }
 /** Ce que le serveur ajoute au contenu validé (jamais modifiable par l'IA) : nom de l'entreprise, adresse de réponse. */
 export interface ExecutionContext {
@@ -91,6 +93,26 @@ const executors: Record<ActionKind, Executor> = {
       text: p.text,
       ...context,
       attachments: [{ name: invoiceAttachmentName(p.invoiceNumber), content: doc.pdf }],
+    });
+  },
+  /**
+   * Document importé puis signé (T3.3, ADR-041) : la version validée est relue au moment de l'envoi. Rien ne part si
+   * ses octets ont été effacés ou s'ils ne sont plus exactement ceux validés (empreinte enregistrée et recalculée).
+   */
+  DOCUMENT_EMAIL: async (payload, deps, context) => {
+    const parsed = parseActionPayload("DOCUMENT_EMAIL", payload);
+    if (!parsed.ok || !deps.loadDocumentFile) return { ok: false, outcome: "ERREUR" };
+    const p = parsed.payload;
+    const file = await deps.loadDocumentFile(p.documentId, p.seq).catch(() => null);
+    if (!file || !file.content || file.sha256 !== p.sha256) return { ok: false, outcome: "ERREUR" };
+    if (createHash("sha256").update(file.content).digest("hex") !== p.sha256) return { ok: false, outcome: "ERREUR" };
+    return deps.email.sendEmail({
+      to: p.to,
+      toName: p.toName,
+      subject: p.subject,
+      text: p.text,
+      ...context,
+      attachments: [{ name: p.fileName, content: file.content }],
     });
   },
 };

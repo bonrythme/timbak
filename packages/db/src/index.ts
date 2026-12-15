@@ -268,3 +268,4 @@ export {
 } from "./missions.js";
 export * from "./field-ai.js";
 export * from "./external-documents.js";
+export { getDocumentEmailDraft, prepareDocumentEmail, recordDocumentEmailed, type DocumentEmailError } from "./document-email.js";

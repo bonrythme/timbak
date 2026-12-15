@@ -3,6 +3,8 @@ import {
   appendSignedVersion,
   archiveExternalDocument,
   createExternalDocument,
+  getDocumentEmailDraft,
+  prepareDocumentEmail,
   getExternalDocument,
   leaderSignatures,
   listExternalDocuments,
@@ -14,7 +16,7 @@ import {
   type OrgContext,
   type Role,
 } from "@timbak/db";
-import { documentSignRequestSchema, EXTERNAL_DOC_LIMITS, externalDocumentDtoSchema, externalDocumentListItemDtoSchema, localDate } from "@timbak/shared";
+import { documentEmailDraftSchema, documentFileName, documentEmailRequestSchema, documentEmailResponseSchema, documentSignRequestSchema, EXTERNAL_DOC_LIMITS, externalDocumentDtoSchema, externalDocumentListItemDtoSchema, localDate } from "@timbak/shared";
 import { isNull } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
@@ -56,13 +58,13 @@ export function parseTitle(raw: unknown): string | null {
  * `Content-Disposition` sûr : aucun saut de ligne, guillemet, barre ni point-virgule ; repli ASCII + forme encodée.
  */
 export function contentDisposition(title: string, signed: boolean): string {
-  const base = `${title.replace(/[\u0000-\u001f\u007f"\\/;:*?<>|]/g, " ").replace(/\s+/g, " ").trim().replace(/\.pdf$/i, "").slice(0, 100) || "document"}${signed ? " - signe" : ""}`;
-  const ascii = base
+  const name = documentFileName(title, signed);
+  const ascii = name
     .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^A-Za-z0-9 ._()-]/g, "_");
-  const encoded = encodeURIComponent(`${base}.pdf`).replace(/[!'()*~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-  return `attachment; filename="${ascii}.pdf"; filename*=UTF-8''${encoded}`;
+  const encoded = encodeURIComponent(name).replace(/[!'()*~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
 export function documentRoutes(app: FastifyInstance, deps: DocumentDeps): void {
@@ -158,6 +160,26 @@ export function documentRoutes(app: FastifyInstance, deps: DocumentDeps): void {
     if ("error" in r) return refuse(reply, r.status, r.error);
     req.log.info({ documentId: req.params.id, seq: r.seq, blocs: body.data.placements.length }, "document signé");
     return r;
+  });
+
+  const EMAIL_STATUS = { INTROUVABLE: 404, PAS_ENVOYABLE: 409, DOCUMENT_CHANGE: 409, FICHIER_PURGE: 409, ENVOI_EN_COURS: 409 } as const;
+
+  /** Envoi au client : texte d'un modèle fixe, adresse de la fiche du client relié, dernière version signée. */
+  app.get<{ Params: { id: string } }>("/documents/:id/email-draft", { config: ADMIN_ONLY }, async (req, reply) => {
+    const auth = authOf(req);
+    const r = await withOrgContext(deps.db, ctxOf(auth), (tx) => getDocumentEmailDraft(tx, req.params.id, auth.userId));
+    if ("error" in r) return refuse(reply, EMAIL_STATUS[r.error], r.error);
+    return documentEmailDraftSchema.parse(r);
+  });
+
+  /** Prépare l'envoi (niveau 2) ; l'écran le valide par `POST /actions/:id/approve`, puis 5 s d'annulation. */
+  app.post<{ Params: { id: string } }>("/documents/:id/email", { config: ADMIN_ONLY }, async (req, reply) => {
+    const body = documentEmailRequestSchema.safeParse(req.body);
+    if (!body.success) return refuse(reply, 400, "DONNEES_INVALIDES");
+    const auth = authOf(req);
+    const r = await withOrgContext(deps.db, ctxOf(auth), (tx) => prepareDocumentEmail(tx, { orgId: auth.orgId, userId: auth.userId, documentId: req.params.id, req: body.data }));
+    if ("error" in r) return refuse(reply, EMAIL_STATUS[r.error], r.error);
+    return reply.code(201).send(documentEmailResponseSchema.parse(r));
   });
 
   app.post<{ Params: { id: string } }>("/documents/:id/archive", { config: ADMIN_ONLY }, async (req, reply) => {

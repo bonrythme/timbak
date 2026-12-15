@@ -123,16 +123,22 @@ const listColumns = {
   updatedAt: externalDocuments.updatedAt,
   archivedAt: externalDocuments.archivedAt,
   hasPriorSignature: externalDocuments.hasPriorSignature,
+  // « Envoyé » : la dernière version est partie par email (ligne DOCUMENT_EMAILED avec son empreinte).
+  sent: sql<boolean>`exists (
+    select 1 from audit_logs al
+    where al.entity_type = 'EXTERNAL_DOCUMENT' and al.action = 'DOCUMENT_EMAILED' and al.entity_id = "external_documents"."id"
+      and al.sha256 = (select v.sha256 from external_document_versions v where v.document_id = "external_documents"."id" order by v.seq desc limit 1)
+  )`,
 };
 
-type Row = { id: string; title: string; clientId: string | null; clientName: string | null; state: "IMPORTE" | "SIGNE"; pageCount: number; createdAt: Date; updatedAt: Date; archivedAt: Date | null };
+type Row = { id: string; title: string; clientId: string | null; clientName: string | null; state: "IMPORTE" | "SIGNE"; pageCount: number; createdAt: Date; updatedAt: Date; archivedAt: Date | null; sent: boolean };
 
 const toItem = (r: Row): ExternalDocumentListItemDto => ({
   id: r.id,
   title: r.title,
   clientId: r.clientId,
   clientName: r.clientName,
-  state: r.state,
+  state: r.state === "SIGNE" && r.sent ? "ENVOYE" : r.state,
   pageCount: r.pageCount,
   createdAt: r.createdAt.toISOString(),
   updatedAt: r.updatedAt.toISOString(),

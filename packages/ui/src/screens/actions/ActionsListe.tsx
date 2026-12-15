@@ -13,6 +13,7 @@ export function actionLabel(a: PendingActionDto): string {
     return `${a.payload.invoiceNumber.startsWith("A-") ? "Avoir" : "Facture"} ${a.payload.invoiceNumber} à ${a.payload.toName ?? a.payload.to} — ${formatCents(a.payload.totalTtcCents)} TTC`;
   if (a.kind === "INVOICE_REMINDER")
     return `Relance ${a.payload.step}/3 · Facture ${a.payload.invoiceNumber} à ${a.payload.toName ?? a.payload.to} — ${formatCents(a.payload.balanceCents)} restant`;
+  if (a.kind === "DOCUMENT_EMAIL") return `Document signé à ${a.payload.toName ?? a.payload.to} — ${a.payload.fileName}`;
   return `Email à ${a.payload.toName ?? a.payload.to} — ${a.payload.subject}`;
 }
 
@@ -61,6 +62,8 @@ export function ActionsListe(props: { api: ApiClient; refreshKey: number; onOpen
             <p className="text-base text-text-muted">
               Pièce jointe : {invoiceAttachmentName(a.payload.invoiceNumber)}. Pour réessayer, ouvrez la facture et choisissez « Envoyer au client ».
             </p>
+          ) : a.kind === "DOCUMENT_EMAIL" ? (
+            <p className="text-base text-text-muted">Pièce jointe : {a.payload.fileName}. Pour réessayer, ouvrez le document et choisissez « Envoyer ».</p>
           ) : a.kind === "INVOICE_REMINDER" ? (
             <p className="text-base text-text-muted">{reminderRetryText(a.outcome)}</p>
           ) : (
