@@ -20,6 +20,14 @@
 - Mobile : fiche, liste et recherche en lecture ; pas d'export.
 - ADR-043 ; PROGRESS mis à jour.
 
+## Réponses de Nicolas (15/12 20:12 Réunion) — font foi
+- Q1 : case « Joindre les dossiers administratifs » décochée par défaut. Q2 : archivage permis après confirmation listant les en-cours ; **un client archivé ne casse ni ses relances d'impayés ni ses dossiers ouverts** (test, tâche 3/7). Q3 : documents signés jamais dans le ZIP.
+- V1 (tâches 5-6) : verrou d'export libéré dans un `finally`, même si le client coupe la connexion ; lecture base et écriture interrompues dès la fermeture HTTP ; 1re passe SHA-256 fichier par fichier, rien d'accumulé.
+- V2 (tâche 6) : `Ventes.csv` / `Achats.csv` au même format et avec la même protection anti-formule (`=`, `+`, `-`, `@`) que les CSV existants ; facture reçue hors euro : pas de faux montant en € (ADR-032) ; facture reçue sans fichier : signalée dans `Lisez-moi.pdf`, l'export ne échoue pas.
+- V3 (tâches 2-3) : test que `FOLD_FROM` et `FOLD_TO` ont exactement la même longueur (1 pour 1).
+- V4 (tâches 3-4-7) : « Mes clients » sans N+1 : résumé (factures à payer, dernière activité) en une requête agrégée (`GET /clients?summary=1`).
+- V5 (tâches 2-8) : « Facturé cette année » (année civile au fuseau du territoire) et « Reste à payer » réutilisent les fonctions partagées d'ADR-028/029 ; bouton « Télécharger » sans le mot ZIP.
+
 ## Points de vigilance de la revue (tests ajoutés dans les tâches)
 1. Recherche avec `%`, `_`, `\` ou apostrophe → traités comme du texte (tâche 3).
 2. « F-2026-12 » n'est jamais lu comme un montant ; « 450 » trouve 450,00 € TTC **ou** HT (tâche 2).
