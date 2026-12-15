@@ -257,7 +257,7 @@ export const quoteDocuments = pgTable(
   ],
 );
 
-export const auditAction = pgEnum("audit_action", ["QUOTE_SIGNED", "QUOTE_ACCEPTED", "QUOTE_REFUSED", "QUOTE_CANCELLED", "QUOTE_REPLACED", "QUOTE_EMAILED", "INVOICE_ISSUED", "CREDIT_NOTE_ISSUED", "INVOICE_EMAILED", "INVOICE_PAYMENT_RECORDED", "INVOICE_PAYMENT_CANCELLED", "BANK_IMPORTED", "BANK_IMPORT_WITHDRAWN", "BANK_MATCHED", "BANK_UNMATCHED", "EINVOICE_ACTIVATION_STARTED", "EINVOICE_ACTIVATION_REFUSED", "EINVOICE_CONNECTED", "EINVOICE_DISCONNECTED", "RECEIVED_INVOICE_APPROVED", "RECEIVED_INVOICE_REFUSED", "RECEIVED_INVOICE_PAID", "EINVOICE_STATUS_UNBLOCKED", "EINVOICE_SENT", "EINVOICE_SEND_FAILED", "EINVOICE_PAYMENT_REPORTED", "EINVOICE_REPORT_SENT", "EINVOICE_REPORT_RETRIED", "INVOICE_REMINDED"]);
+export const auditAction = pgEnum("audit_action", ["QUOTE_SIGNED", "QUOTE_ACCEPTED", "QUOTE_REFUSED", "QUOTE_CANCELLED", "QUOTE_REPLACED", "QUOTE_EMAILED", "INVOICE_ISSUED", "CREDIT_NOTE_ISSUED", "INVOICE_EMAILED", "INVOICE_PAYMENT_RECORDED", "INVOICE_PAYMENT_CANCELLED", "BANK_IMPORTED", "BANK_IMPORT_WITHDRAWN", "BANK_MATCHED", "BANK_UNMATCHED", "EINVOICE_ACTIVATION_STARTED", "EINVOICE_ACTIVATION_REFUSED", "EINVOICE_CONNECTED", "EINVOICE_DISCONNECTED", "RECEIVED_INVOICE_APPROVED", "RECEIVED_INVOICE_REFUSED", "RECEIVED_INVOICE_PAID", "EINVOICE_STATUS_UNBLOCKED", "EINVOICE_SENT", "EINVOICE_SEND_FAILED", "EINVOICE_PAYMENT_REPORTED", "EINVOICE_REPORT_SENT", "EINVOICE_REPORT_RETRIED", "INVOICE_REMINDED", "EXTERNAL_DOCUMENT_SIGNED", "DOCUMENT_EMAILED"]);
 
 /** Journal d'audit (CLAUDE.md §4, ADR-016) : ajout seulement, même pour le propriétaire de la base. Servira aussi à T2.3. */
 export const auditLogs = pgTable(
@@ -272,12 +272,15 @@ export const auditLogs = pgTable(
     entityType: text("entity_type").notNull(),
     entityId: uuid("entity_id").notNull(),
     sha256: text("sha256"),
+    /** Empreinte de la version de départ (signature libre T3.3 : avant / après). */
+    baseSha256: text("base_sha256"),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     foreignKey({ name: "audit_logs_user_same_org_fk", columns: [t.organizationId, t.userId], foreignColumns: [users.organizationId, users.id] }),
-    check("audit_logs_entity", sql`${t.entityType} IN ('QUOTE', 'INVOICE', 'INVOICE_PAYMENT', 'BANK_IMPORT', 'BANK_MATCH', 'EINVOICE_CONNECTION', 'RECEIVED_INVOICE', 'EINVOICE_REPORT')`),
-    check("audit_logs_sha256", sql`${t.sha256} IS NULL OR ${t.sha256} ~ '^[0-9a-f]{64}$'`),
+    check("audit_logs_entity", sql`${t.entityType} IN ('QUOTE', 'INVOICE', 'INVOICE_PAYMENT', 'BANK_IMPORT', 'BANK_MATCH', 'EINVOICE_CONNECTION', 'RECEIVED_INVOICE', 'EINVOICE_REPORT', 'EXTERNAL_DOCUMENT')`),
+    check("audit_logs_sha256", sql`(${t.sha256} IS NULL OR ${t.sha256} ~ '^[0-9a-f]{64}$') AND (${t.baseSha256} IS NULL OR ${t.baseSha256} ~ '^[0-9a-f]{64}$')`),
+    check("audit_logs_external_signed", sql`${t.action}::text <> 'EXTERNAL_DOCUMENT_SIGNED' OR (${t.sha256} IS NOT NULL AND ${t.baseSha256} IS NOT NULL AND ${t.userId} IS NOT NULL)`),
     check("audit_logs_signed_has_hash", sql`${t.action} <> 'QUOTE_SIGNED' OR (${t.sha256} IS NOT NULL AND ${t.userId} IS NOT NULL)`),
     // Comparaison en texte : les valeurs d'énumération ajoutées par la même migration ne sont pas utilisables autrement.
     check("audit_logs_issued_has_hash", sql`${t.action}::text NOT IN ('INVOICE_ISSUED', 'CREDIT_NOTE_ISSUED') OR (${t.sha256} IS NOT NULL AND ${t.userId} IS NOT NULL)`),
