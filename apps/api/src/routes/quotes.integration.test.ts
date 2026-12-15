@@ -106,7 +106,7 @@ describe("devis : routes du dirigeant", () => {
     expect((await req(t, "PUT", `/quotes/${id}`, token, { clientId, site: null, note: null, validityDays: 30, depositBp: null, lines: [] })).statusCode).toBe(409);
 
     const acc = await req(t, "POST", `/quotes/${id}/accept`, token);
-    expect(acc.json()).toEqual({ alreadyAccepted: false, reserved: [{ label: "Radiateur 1500 W", unit: "PIECE", qtyMilli: 2_000 }], toOrder: [{ label: "Radiateur 1500 W", unit: "PIECE", missingMilli: 1_000 }] });
+    expect(acc.json()).toEqual({ alreadyAccepted: false, reserved: [{ label: "Radiateur 1500 W", unit: "PIECE", qtyMilli: 2_000 }], toOrder: [{ label: "Radiateur 1500 W", unit: "PIECE", missingMilli: 1_000 }], folderId: null });
     expect((await req(t, "POST", `/quotes/${id}/accept`, token)).json()).toMatchObject({ alreadyAccepted: true });
     expect((await req(t, "GET", "/catalog", token)).json().items[0].stock).toMatchObject({ physicalMilli: 1_000, reservedMilli: 2_000, state: "A_COMMANDER" });
 

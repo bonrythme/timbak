@@ -215,6 +215,8 @@ export const acceptResultDtoSchema = z
     alreadyAccepted: z.boolean(),
     reserved: z.array(z.object({ label: z.string(), unit: z.enum(STOCK_UNITS), qtyMilli: z.number().int() }).strict()),
     toOrder: z.array(z.object({ label: z.string(), unit: z.enum(STOCK_UNITS), missingMilli: z.number().int() }).strict()),
+    /** Dossier administratif ouvert (ou déjà ouvert) pour ce devis, null si aucune liste de pièces n'est liée (T3.3). */
+    folderId: z.uuid().nullable(),
   })
   .strict();
 export type AcceptResultDto = z.infer<typeof acceptResultDtoSchema>;

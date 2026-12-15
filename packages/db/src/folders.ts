@@ -19,7 +19,7 @@ import type { FolderStore } from "./folder-store.js";
 import { withOrgContext, type Db, type Tx } from "./org-context.js";
 import { catalogItems } from "./schema/catalog.js";
 import { folderFiles, folderLinks, folderPieces, folders, pieceListCatalog, pieceListItems, pieceLists } from "./schema/folders.js";
-import { auditLogs, clients } from "./schema/quotes.js";
+import { auditLogs, clients, quoteLines, quotes } from "./schema/quotes.js";
 import { users } from "./schema/users.js";
 
 /*
@@ -146,6 +146,35 @@ export async function openFolder(tx: Tx, i: OpenFolderInput): Promise<{ id: stri
     );
   await tx.insert(auditLogs).values({ organizationId: ORG, userId: i.by, action: "FOLDER_OPENED", entityType: "FOLDER", entityId: f!.id, at: i.now });
   return { id: f!.id, created: true };
+}
+
+export async function folderIdForQuote(tx: Tx, quoteId: string): Promise<string | null> {
+  const [f] = await tx.select({ id: folders.id }).from(folders).where(eq(folders.quoteId, quoteId));
+  return f?.id ?? null;
+}
+
+/**
+ * À l'accord d'un devis (même transaction) : les listes de pièces liées aux articles et prestations du devis ouvrent
+ * un dossier. Aucune liste liée : rien. Déjà ouvert (accord rejoué) : le même dossier. Pas de mission à ce moment :
+ * une mission ne se relie qu'à un devis déjà accepté et retrouve le dossier par le devis.
+ */
+export async function openFolderForQuote(tx: Tx, quoteId: string): Promise<{ folderId: string } | null> {
+  const existing = await folderIdForQuote(tx, quoteId);
+  if (existing) return { folderId: existing };
+  const [q] = await tx.select({ clientId: quotes.clientId }).from(quotes).where(eq(quotes.id, quoteId));
+  if (!q?.clientId) return null;
+  const lists = await tx
+    .selectDistinct({ id: pieceLists.id, name: pieceLists.name })
+    .from(quoteLines)
+    .innerJoin(pieceListCatalog, eq(pieceListCatalog.catalogItemId, quoteLines.catalogItemId))
+    .innerJoin(pieceLists, eq(pieceLists.id, pieceListCatalog.listId))
+    .where(and(eq(quoteLines.quoteId, quoteId), isNull(pieceLists.archivedAt)))
+    .orderBy(asc(pieceLists.name), asc(pieceLists.id));
+  if (lists.length === 0) return null;
+  const [me] = await tx.execute<{ id: string }>(sql`select nullif(current_setting('app.user_id', true), '') as id`);
+  if (!me?.id) return null;
+  const r = await openFolder(tx, { clientId: q.clientId, listIds: lists.map((l) => l.id), quoteId, by: me.id, now: new Date() });
+  return "error" in r ? null : { folderId: r.id };
 }
 
 async function lockFolder(tx: Tx, folderId: string) {
@@ -432,6 +461,8 @@ export interface FolderDetail {
   clientName: string;
   clientEmail: string | null;
   quoteId: string | null;
+  /** Statut du devis d'origine (« Devis annulé » sur la fiche) ; null sans devis. */
+  quoteStatus: string | null;
   missionId: string | null;
   title: string;
   state: FolderState;
@@ -445,9 +476,10 @@ export interface FolderDetail {
 export async function getFolder(tx: Tx, id: string): Promise<FolderDetail | null> {
   if (!isUuid(id)) return null;
   const [f] = await tx
-    .select({ f: folders, clientName: clients.name, clientEmail: clients.email })
+    .select({ f: folders, clientName: clients.name, clientEmail: clients.email, quoteStatus: quotes.status })
     .from(folders)
     .innerJoin(clients, eq(clients.id, folders.clientId))
+    .leftJoin(quotes, eq(quotes.id, folders.quoteId))
     .where(eq(folders.id, id));
   if (!f) return null;
   const pieces = await tx.select().from(folderPieces).where(eq(folderPieces.folderId, id)).orderBy(asc(folderPieces.position));
@@ -482,6 +514,7 @@ export async function getFolder(tx: Tx, id: string): Promise<FolderDetail | null
     clientName: f.clientName,
     clientEmail: f.clientEmail,
     quoteId: f.f.quoteId,
+    quoteStatus: f.quoteStatus ?? null,
     missionId: f.f.missionId,
     title: f.f.title,
     state: folderStateOf(pieces.map((p) => p.status)),

@@ -19,7 +19,8 @@ import {
   type AddPieceFileInput,
 } from "./folders.js";
 import { withOrgContext, type ContextRole } from "./org-context.js";
-import { appDb, ownerDb, seedOrg, type SeededOrg } from "./test-helpers.js";
+import { acceptQuote, cancelQuote, correctQuote } from "./quotes.js";
+import { appDb, ownerDb, seedOrg, seedQuoteReadyOrg, seedSignedQuote, type SeededOrg } from "./test-helpers.js";
 
 /* T3.3 étape 2 (ADR-042) — modèles de pièces, dossiers, dépôts, décisions et effacement. */
 const owner = ownerDb();
@@ -251,5 +252,69 @@ describe("effacer un fichier (dirigeant seulement)", () => {
     const r = await deposit(A, { pieceId: pieces[0]!, linkId });
     if ("error" in r) throw new Error(r.error);
     await expect(as(A, "ADMIN", (tx) => store.purge(tx, r.fileId, new Date()))).rejects.toThrow();
+  });
+});
+
+describe("ouverture à l'accord du devis (openFolderForQuote)", () => {
+  let Q: SeededOrg;
+  const presta = async (label: string) => {
+    const [c] = await owner.db.execute<{ id: string }>(sql`insert into catalog_items (organization_id, kind, label, unit, unit_price_cents, vat_category, created_by)
+      values (${Q.orgId}, 'PRESTATION', ${label}, 'PIECE', 1000, 'NORMAL', ${Q.adminId}) returning id`);
+    return c!.id;
+  };
+  const list = async (name: string, labels: string[], cats: string[]) => {
+    const r = await as(Q, "ADMIN", (tx) => createPieceList(tx, { name, items: labels.map((l) => item(l)), catalogItemIds: cats }, Q.adminId, now));
+    if ("error" in r) throw new Error(r.error);
+    return r.id;
+  };
+  const accept = (id: string) => as(Q, "ADMIN", (tx) => acceptQuote(tx, id));
+  beforeAll(async () => {
+    Q = await seedQuoteReadyOrg(owner, "FoldQ");
+  });
+
+  it("une prestation liée : un dossier, pièces de la liste, titre = nom de la liste ; accord rejoué : même dossier", async () => {
+    const pac = await presta("Pose PAC");
+    await list("Aide PAC", ["Avis d'imposition", "Photo avant"], [pac]);
+    const q = await seedSignedQuote(app, Q, { catalogItemIds: [pac] });
+    const r = await accept(q.quoteId);
+    if ("error" in r) throw new Error(r.error);
+    expect(r.folderId).toEqual(expect.any(String));
+    const f = (await as(Q, "ADMIN", (tx) => getFolder(tx, r.folderId!)))!;
+    expect(f).toMatchObject({ title: "Aide PAC", quoteId: q.quoteId, missionId: null, clientId: q.clientId, quoteStatus: "ACCEPTE" });
+    expect(f.pieces.map((p) => p.label)).toEqual(["Avis d'imposition", "Photo avant"]);
+    const again = await accept(q.quoteId);
+    expect(again).toMatchObject({ alreadyAccepted: true, folderId: r.folderId });
+    const [n] = await owner.db.execute<{ n: number }>(sql`select count(*)::int as n from folders where quote_id = ${q.quoteId}`);
+    expect(n!.n).toBe(1);
+    // Devis annulé ensuite : le dossier reste, la fiche le dit.
+    expect(await as(Q, "ADMIN", (tx) => cancelQuote(tx, q.quoteId))).toBe("OK");
+    expect((await as(Q, "ADMIN", (tx) => getFolder(tx, r.folderId!)))!.quoteStatus).toBe("ANNULE");
+  });
+
+  it("2 listes : pièces fusionnées, « Dossier administratif » ; une liste rangée ne compte plus", async () => {
+    const a = await presta("Isolation");
+    const b = await presta("Fenêtres");
+    await list("Aide isolation", ["Facture", "Photo avant"], [a]);
+    await list("Garantie fenêtres", ["facture", "Attestation"], [b]);
+    const q = await seedSignedQuote(app, Q, { catalogItemIds: [a, b] });
+    const r = await accept(q.quoteId);
+    if ("error" in r) throw new Error(r.error);
+    const f = (await as(Q, "ADMIN", (tx) => getFolder(tx, r.folderId!)))!;
+    expect(f.title).toBe("Dossier administratif");
+    expect(f.pieces.map((p) => p.label).sort()).toEqual(["Attestation", "Facture", "Photo avant"]);
+  });
+
+  it("aucune liste liée : aucun dossier ; devis remplacé avant l'accord : aucun dossier pour l'ancien", async () => {
+    const lone = await presta("Dépannage");
+    const q = await seedSignedQuote(app, Q, { catalogItemIds: [lone] });
+    const r = await accept(q.quoteId);
+    expect(r).toMatchObject({ folderId: null });
+    const pac = await presta("Chauffe-eau");
+    await list("Aide chauffe-eau", ["Facture"], [pac]);
+    const old = await seedSignedQuote(app, Q, { catalogItemIds: [pac] });
+    const copy = await as(Q, "ADMIN", (tx) => correctQuote(tx, old.quoteId, Q.adminId));
+    if ("error" in copy) throw new Error(copy.error);
+    const [none] = await owner.db.execute<{ n: number }>(sql`select count(*)::int as n from folders where quote_id = ${old.quoteId}`);
+    expect(none!.n).toBe(0);
   });
 });

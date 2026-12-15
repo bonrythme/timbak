@@ -32,6 +32,7 @@ import {
 import { recordStockMovement } from "./catalog.js";
 import { depositsOfQuote, liveDeposits } from "./invoice-deposits.js";
 import { liveInvoiceForQuote } from "./invoices.js";
+import { folderIdForQuote, openFolderForQuote } from "./folders.js";
 import type { Tx } from "./org-context.js";
 import {
   auditLogs,
@@ -732,7 +733,7 @@ export class QuoteStockError extends Error {
 export async function acceptQuote(tx: Tx, id: string): Promise<AcceptResultDto | { error: FollowUpError }> {
   const q = await lockQuote(tx, id);
   if (!q) return { error: "INTROUVABLE" };
-  if (q.status === "ACCEPTE") return { alreadyAccepted: true, reserved: [], toOrder: [] };
+  if (q.status === "ACCEPTE") return { alreadyAccepted: true, reserved: [], toOrder: [], folderId: await folderIdForQuote(tx, id) };
   if (q.status !== "SIGNE") return { error: "STATUT_INCOMPATIBLE" };
 
   const lines = await tx
@@ -747,7 +748,7 @@ export async function acceptQuote(tx: Tx, id: string): Promise<AcceptResultDto |
     const cur = byItem.get(k);
     byItem.set(k, { qty: (cur?.qty ?? 0) + l.qty, label: l.label, unit: l.unit });
   }
-  const result: AcceptResultDto = { alreadyAccepted: false, reserved: [], toOrder: [] };
+  const result: AcceptResultDto = { alreadyAccepted: false, reserved: [], toOrder: [], folderId: null };
   for (const itemId of lockOrder(byItem.keys())) {
     const want = byItem.get(itemId)!;
     const r = await recordStockMovement(tx, { itemId, kind: "RESERVATION", qtyMilli: want.qty, source: { kind: "DEVIS", id } });
@@ -763,6 +764,8 @@ export async function acceptQuote(tx: Tx, id: string): Promise<AcceptResultDto |
   }
   await tx.update(quotes).set({ status: "ACCEPTE", acceptedAt: sql`now()`, updatedAt: sql`now()` }).where(eq(quotes.id, id));
   await audit(tx, "QUOTE_ACCEPTED", id);
+  // Dossier administratif ouvert dans la même transaction si une liste de pièces est liée aux prestations (T3.3).
+  result.folderId = (await openFolderForQuote(tx, id))?.folderId ?? null;
   return result;
 }
 

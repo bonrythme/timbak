@@ -359,7 +359,7 @@ describe("accord du client et stock", () => {
     expect(await level(o, rob)).toEqual({ physical: 1_000, reserved: 4_000 });
     expect((await as(o, (tx) => getQuote(tx, id, TODAY)))!.status).toBe("ACCEPTE");
     // Idempotent : un second accord ne réserve rien de plus.
-    expect(await as(o, (tx) => acceptQuote(tx, id))).toEqual({ alreadyAccepted: true, reserved: [], toOrder: [] });
+    expect(await as(o, (tx) => acceptQuote(tx, id))).toEqual({ alreadyAccepted: true, reserved: [], toOrder: [], folderId: null });
     expect(await level(o, rad)).toEqual({ physical: 5_000, reserved: 2_000 });
   });
 
