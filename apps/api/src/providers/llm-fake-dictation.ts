@@ -5,7 +5,20 @@ import type { Llm, LlmRequest } from "./llm.js";
  * Développement et tests de bout en bout uniquement (`MISTRAL_MODE=fake`) : imite la dictée d'un devis sans aucun
  * appel extérieur. Repère les noms d'articles du catalogue (donné dans les consignes) dans le texte dicté, avec le
  * nombre qui les précède ; « chez X » donne le client. Rien de reconnu → une ligne libre avec le texte entendu.
+ * « Analyser mon mois » (T2.6) : 3 constats qui recopient des valeurs reçues, sans rien calculer.
  */
+const FIGURES = "Chiffres du mois (déjà calculés) :\n";
+
+function fakeInsights(system: string) {
+  const f = JSON.parse(system.slice(system.indexOf(FIGURES) + FIGURES.length).split("\n\n")[0]!) as { mois: string; ventesHt: string; encaisse: string; devis: { signes: number } };
+  return {
+    insights: [
+      { title: "Vos ventes", observation: `Vous avez vendu ${f.ventesHt} en ${f.mois}.`, severity: "ok" },
+      { title: "Votre encaissé", observation: `Vous avez encaissé ${f.encaisse} ce mois-ci.`, severity: "ok" },
+      { title: "Vos devis", observation: `${f.devis.signes} devis signés ce mois-ci.`, severity: "attention", suggestedAction: "Relancez les devis en attente." },
+    ],
+  };
+}
 const CATALOG_LINE = /^([0-9a-f-]{36}) \| (.+) \| ([A-Z0-9_]+)$/gm;
 
 function dictatedText(req: LlmRequest): string {
@@ -18,6 +31,7 @@ export function createDictationFakeLlm(model = "mistral-small-latest"): Llm {
     model,
     async complete(req) {
       const system = req.messages.find((m) => m.role === "system")?.content ?? "";
+      if (system.includes(FIGURES)) return { ok: true, json: { step: { kind: "final", final: fakeInsights(system) } }, usage: { inputTokens: 300, outputTokens: 60 } };
       const text = dictatedText(req);
       const norm = normalizeName(text);
       const lines: { catalogItemId: string | null; label: string; qty: string; unit: string }[] = [];

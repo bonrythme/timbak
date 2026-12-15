@@ -5,6 +5,7 @@ import { createCatalogItem, recordStockMovement } from "./catalog.js";
 import { putInvoiceSettings } from "./invoice-settings.js";
 import { recordPayment } from "./invoice-payments.js";
 import { correctInvoice, draftDepositFromQuote, draftFromQuote, getInvoice, issueCreditNote, issueInvoice, listInvoices, saveDepositDraft, saveInvoiceDraft, type IssueDeps } from "./invoices.js";
+import { loadAnalyticsFacts } from "./analytics.js";
 import { withOrgContext, type OrgContext } from "./org-context.js";
 import { acceptQuote, cancelQuote, createClient, createDraft, getQuote, signQuote } from "./quotes.js";
 import { invoiceDepositDeductions, invoiceLines, invoiceVatTotals, invoices, stockLevels, stockMovements } from "./schema/index.js";
@@ -206,6 +207,12 @@ describe("facture de solde", () => {
     const issued = await as(A, (tx) => getInvoice(tx, bal, TODAY));
     expect(issued!.deductions.map((d) => d.number)).toEqual(["number" in keptNo ? keptNo.number : ""]);
     expect(issued!.worksTotals!.totalTtcCents).toBe(45_360);
+    // Analyse d'activité (T2.6) : le solde est reconnu, l'avoir d'acompte connaît la pièce qu'il annule.
+    const facts = await as(A, (tx) => loadAnalyticsFacts(tx, "2000-01-01", "2100-12-31"));
+    expect(facts.docs.find((d) => d.id === bal)?.isBalance).toBe(true);
+    expect(facts.docs.find((d) => d.id === kept)?.isBalance).toBe(false);
+    expect(facts.docs.filter((d) => d.kind === "AVOIR").every((d) => d.creditedKind === "ACOMPTE")).toBe(true);
+    expect(facts.docs.some((d) => d.kind === "AVOIR")).toBe(true);
   });
 
   it("travaux réduits sous les acomptes : bloqué, rien de numéroté", async () => {

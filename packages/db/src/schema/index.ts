@@ -15,3 +15,4 @@ export * from "./micro.js";
 export * from "./bank.js";
 export * from "./einvoice.js";
 export * from "./reminders.js";
+export * from "./analytics.js";

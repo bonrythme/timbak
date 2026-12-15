@@ -29,7 +29,7 @@ export interface MissingEmailHome {
   firstClientId: string;
 }
 
-export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; missingEmail?: MissingEmailHome | null; onMissingEmail?: (m: MissingEmailHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onLogout: () => void }) {
+export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; missingEmail?: MissingEmailHome | null; onMissingEmail?: (m: MissingEmailHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onAnalytics?: () => void; onLogout: () => void }) {
   const o = props.onboarding;
   // Une seule carte calme (ambre) quand les taux restent à confirmer ou ont changé depuis la confirmation.
   const taxesToCheck = o !== null && (o.taxes === null || o.taxesStale || o.taxesIncomplete);
@@ -170,6 +170,7 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
       )}
       {props.me.role === "ADMIN" && props.onQuotes && <SecondaryButton onClick={props.onQuotes}>Mes devis</SecondaryButton>}
       {props.me.role === "ADMIN" && props.onInvoices && <SecondaryButton onClick={props.onInvoices}>Mes factures</SecondaryButton>}
+      {props.me.role === "ADMIN" && props.onAnalytics && <SecondaryButton onClick={props.onAnalytics}>Analyse d'activité</SecondaryButton>}
       {props.me.role === "ADMIN" && props.micro && props.onFigures && <SecondaryButton onClick={() => props.onFigures?.("recettes")}>Mes chiffres</SecondaryButton>}
       {props.me.role === "ADMIN" && props.onReceived && <SecondaryButton onClick={props.onReceived}>Factures reçues</SecondaryButton>}
       {props.me.role === "ADMIN" && props.onBank && <SecondaryButton onClick={() => props.onBank?.("disponible")}>Ma banque</SecondaryButton>}

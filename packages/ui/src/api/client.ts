@@ -1,4 +1,7 @@
 import type {
+  ActivityInsight,
+  AnalyticsDto,
+  InsightsStatus,
   RemindersMissingEmail,
   AcceptResultDto,
   ActivationResponse,
@@ -242,6 +245,11 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     einvoiceCheck: (id: string, seen: IssueRequest) => call<EinvoiceCheck>("POST", `/invoices/${id}/einvoice-check`, seen),
     einvoiceSend: (id: string) => call<{ ok: true }>("POST", `/invoices/${id}/einvoice/send`, {}),
 
+    /** Analyse d'activité (T2.6, dirigeant seul) : chiffres calculés par le serveur, export, constats au clic. */
+    analytics: (from: string, to: string) => call<AnalyticsDto>("GET", `/analytics?from=${from}&to=${to}`),
+    analyticsExport: (format: "pdf" | "csv", from: string, to: string) => blob(`/analytics/export.${format}?from=${from}&to=${to}`),
+    analyticsInsights: (from: string, to: string) => call<{ insights: ActivityInsight[] | null; stale: boolean }>("GET", `/analytics/insights?from=${from}&to=${to}`),
+    analyzeMonth: (from: string, to: string) => call<{ status: InsightsStatus; insights?: ActivityInsight[] }>("POST", "/analytics/insights", { from, to }),
     /** Mes chiffres (T2.4) : livre des recettes, déclaration URSSAF, seuils. */
     microLedger: (year?: number) => call<LedgerDtoOut>("GET", `/micro/receipts${year ? `?year=${year}` : ""}`),
     addReceipt: (input: ReceiptInputDto) => call<{ id: string }>("POST", "/micro/receipts", input),

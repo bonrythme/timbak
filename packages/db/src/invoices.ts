@@ -459,6 +459,8 @@ function depositLineRows(inv: Pick<InvoiceRow, "id" | "organizationId">, comp: D
     backToStock: false,
     vatBp: null,
     lineTotalCents: null,
+    purchasePriceHtCents: null,
+    costFrozen: false,
     stocked: false,
   }));
 }
@@ -802,6 +804,23 @@ interface EmitInput {
  * Cœur commun à la facture et à l'avoir : compteur verrouillé (rang + 1), copies figées, totaux par taux, stock, PDF,
  * empreinte au journal, puis statut Émise. Toute erreur annule tout, numéro compris : aucun trou.
  */
+/**
+ * T2.6 (ADR-036) : prix d'achat figé sur les lignes, dans la transaction d'émission (la facture est encore un brouillon).
+ * Ligne d'avoir : l'état de sa ligne d'origine (prix et gel), pour que facture et avoir s'annulent toujours. Autre ligne :
+ * figée, avec le prix d'achat actuel de l'article quand il existe et que l'unité est la même ; sinon sans prix. Le prix
+ * ne va jamais dans la copie figée (PDF, plateforme).
+ */
+async function freezeCosts(tx: Tx, inv: InvoiceRow): Promise<void> {
+  if (inv.kind === "AVOIR") {
+    await tx.execute(sql`UPDATE invoice_lines l SET purchase_price_ht_cents = o.purchase_price_ht_cents, cost_frozen = o.cost_frozen
+      FROM invoice_lines o WHERE l.invoice_id = ${inv.id} AND o.id = l.credited_line_id`);
+    return;
+  }
+  await tx.execute(sql`UPDATE invoice_lines l SET cost_frozen = true,
+      purchase_price_ht_cents = (SELECT c.purchase_price_cents FROM catalog_items c WHERE c.id = l.catalog_item_id AND c.unit = l.unit)
+    WHERE l.invoice_id = ${inv.id}`);
+}
+
 async function emit(tx: Tx, e: EmitInput): Promise<{ number: string; sha256: string }> {
   const { inv, lines, totals } = e;
   const series: InvoiceSeries = seriesOf(inv.kind);
@@ -887,6 +906,7 @@ async function emit(tx: Tx, e: EmitInput): Promise<{ number: string; sha256: str
   for (const [i, l] of lines.entries()) {
     await tx.update(invoiceLines).set({ vatBp: e.vatBps[i]!, lineTotalCents: totals.lines[i]! }).where(eq(invoiceLines.id, l.id));
   }
+  await freezeCosts(tx, inv);
   for (const d of e.deductions ?? []) {
     await tx.insert(invoiceDepositDeductions).values(
       d.byRate.map((r) => ({ organizationId: ORG, invoiceId: inv.id, depositInvoiceId: d.id, depositNumber: d.number, depositIssuedOn: d.issuedOn, vatBp: r.vatBp, baseCents: r.baseCents, vatCents: r.vatCents })),

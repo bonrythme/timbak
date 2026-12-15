@@ -175,6 +175,10 @@ export const invoiceLines = pgTable(
     // Figés à l'émission.
     vatBp: integer("vat_bp"),
     lineTotalCents: bigint("line_total_cents", { mode: "number" }),
+    /** T2.6 (ADR-036) : prix d'achat HT unitaire de l'article, figé à l'émission (jamais sur le PDF ni l'email). */
+    purchasePriceHtCents: integer("purchase_price_ht_cents"),
+    /** T2.6 : vrai pour toute ligne émise depuis l'étape 1 — le prix (ou son absence) ne suit plus le catalogue. */
+    costFrozen: boolean("cost_frozen").notNull().default(false),
   },
   (t) => [
     uniqueIndex("invoice_lines_invoice_position_uq").on(t.invoiceId, t.position),
@@ -187,6 +191,7 @@ export const invoiceLines = pgTable(
     check("invoice_lines_price", sql`${t.unitPriceCents} BETWEEN 0 AND 100000000`),
     check("invoice_lines_vat", sql`${t.vatCategory} IN ${VAT_CATS} AND (${t.vatBp} IS NULL OR ${t.vatBp} BETWEEN 0 AND 10000)`),
     check("invoice_lines_frozen", sql`(${t.vatBp} IS NULL) = (${t.lineTotalCents} IS NULL) AND (${t.lineTotalCents} IS NULL OR ${t.lineTotalCents} >= 0)`),
+    check("invoice_lines_cost", sql`${t.purchasePriceHtCents} IS NULL OR (${t.costFrozen} AND ${t.purchasePriceHtCents} BETWEEN 0 AND 100000000)`),
     check("invoice_lines_stock", sql`NOT ${t.backToStock} OR (${t.creditedLineId} IS NOT NULL AND ${t.catalogItemId} IS NOT NULL)`),
     index("invoice_lines_org_item_idx").on(t.organizationId, t.catalogItemId),
     index("invoice_lines_org_credited_idx").on(t.organizationId, t.creditedLineId),

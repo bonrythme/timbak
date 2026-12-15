@@ -193,6 +193,25 @@ async function loadLedger(tx: Tx): Promise<LoadedLedger> {
   };
 }
 
+/**
+ * T2.6 (ADR-036) : les mouvements du livre (paiements nets des annulations, remboursements, recettes sans facture), dans
+ * l'ordre, pour toute entreprise — sans le refus « pas micro » de `listLedger`, qui reste réservé aux micro.
+ */
+export async function ledgerMovements(tx: Tx): Promise<LedgerMovement[]> {
+  return (await loadLedger(tx)).rows.map((r) => ({
+    id: r.id,
+    source: r.source,
+    date: r.date,
+    amountCents: r.amountCents,
+    method: r.method,
+    invoiceId: r.invoiceId,
+    nature: r.nature,
+    vatBp: r.vatBp ?? null,
+    clientLabel: r.clientLabel,
+    reference: r.reference,
+  }));
+}
+
 /** Factures émises vues par le livre : totaux et poids HT par nature (acompte : lignes du devis figé). */
 async function ledgerInvoices(tx: Tx, invoiceIds: readonly string[]): Promise<Map<string, LedgerInvoice & { kind: string; issuedOn: string | null; vatCents: number }>> {
   const invMap = new Map<string, LedgerInvoice & { kind: string; issuedOn: string | null; vatCents: number }>();
