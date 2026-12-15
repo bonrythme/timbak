@@ -29,6 +29,8 @@ import { onboardingRoutes } from "./routes/onboarding.js";
 import { signatureRoutes } from "./routes/signature.js";
 import { taxRateRoutes } from "./routes/tax-rates.js";
 import { teamRoutes } from "./routes/team.js";
+import { missionRoutes } from "./routes/missions.js";
+import { fieldRoutes } from "./routes/field.js";
 import { einvoiceRoutes, receivedInvoiceRoutes, redactUrl } from "./routes/einvoice.js";
 import type { EInvoicePlatform } from "./providers/einvoice.js";
 import type { EinvoiceQueue } from "./einvoice/bull-einvoice.js";
@@ -67,7 +69,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   void app.register(cors, {
     origin: deps.config.appOrigins,
     methods: ["GET", "POST", "PUT"],
-    allowedHeaders: ["authorization", "content-type", "x-audio-seconds"],
+    // En-têtes des envois terrain (ajustement 2 de Nicolas).
+    allowedHeaders: ["authorization", "content-type", "x-audio-seconds", "x-report-id", "x-captured-at", "x-duration-ms"],
   });
   registerAuth(app, { db: deps.db, now });
 
@@ -81,6 +84,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     }
     // Enregistrement vocal au-delà de la taille permise : même message que la durée dépassée.
     if (status === 413 && request.url.startsWith("/quotes/dictation/audio")) return reply.code(413).send({ error: "TROP_LONG" });
+    // Photo ou vocal au-delà du plafond de son type (T3.1).
+    if (status === 413 && /^\/missions\/[^/]+\/reports/.test(request.url)) return reply.code(413).send({ error: "TROP_GROS" });
     return reply.code(status).send({ error: "DONNEES_INVALIDES" });
   });
 
@@ -105,6 +110,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   microRoutes(app, { db: deps.db, now });
   analyticsRoutes(app, { db: deps.db, now, llm: deps.llm ?? null });
   expensesRoutes(app, { db: deps.db, now });
+  missionRoutes(app, { db: deps.db, now });
+  fieldRoutes(app, { db: deps.db, now });
   bankRoutes(app, { db: deps.db, now, reader: deps.documentReader ?? null });
   const einvoiceDeps = {
     db: deps.db,

@@ -1,3 +1,4 @@
+import type { AdminMissionDTO, MissionDraft, TradePack } from "@timbak/shared";
 import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, ClientDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, StatusRequestBody } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient, errorMessage, type TokenStorage } from "./api/client.js";
@@ -53,6 +54,13 @@ import { ActiverFactures } from "./screens/einvoice/ActiverFactures.js";
 import { FactureRecue } from "./screens/einvoice/FactureRecue.js";
 import { FacturesRecues } from "./screens/einvoice/FacturesRecues.js";
 import { MesDeclarations } from "./screens/einvoice/MesDeclarations.js";
+import { FicheMission } from "./screens/missions/FicheMission.js";
+import { MesMissions } from "./screens/missions/MesMissions.js";
+import { NouvelleMission } from "./screens/missions/NouvelleMission.js";
+import { missionTexts } from "./screens/missions/missions-label.js";
+import { CaptureButtons } from "./screens/terrain/CaptureButtons.js";
+import { MesChantiersTerrain } from "./screens/terrain/MesChantiersTerrain.js";
+import { MissionTerrain } from "./screens/terrain/MissionTerrain.js";
 
 type View =
   | { name: "chargement" }
@@ -100,7 +108,12 @@ type View =
   | { name: "facture-avoir"; invoice: InvoiceDetailDto }
   | { name: "facture-paye"; invoice: InvoiceDetailDto }
   | { name: "facture-envoi"; invoice: InvoiceDetailDto; initial: QuoteEmailForm | null }
-  | { name: "reglages-factures"; back: { name: "factures" } | { name: "facture-apercu"; id: string } };
+  | { name: "reglages-factures"; back: { name: "factures" } | { name: "facture-apercu"; id: string } }
+  | { name: "terrain"; me: Me; autoOpen: boolean }
+  | { name: "terrain-mission"; me: Me; id: string }
+  | { name: "missions" }
+  | { name: "mission"; id: string }
+  | { name: "mission-form"; draft?: MissionDraft | null; mission?: AdminMissionDTO | null; back: View };
 
 export interface AppProps {
   apiUrl: string;
@@ -140,6 +153,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
   const [refreshKey, setRefreshKey] = useState(0);
   /** Profil micro-entrepreneur confirmé (T2.4) : TVA facturée, activité mixte, vente. Null sinon. */
   const [micro, setMicro] = useState<{ chargesVat: boolean; mixed: boolean; sellsGoods: boolean; vatRates: number[] } | null>(null);
+  /** Métier choisi (T1.1) : libellé des missions, « Chantier », « Intervention »… (T3.1). */
+  const [pack, setPack] = useState<TradePack | null>(null);
   const messageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Saisies de stock (T2.1) et accords de devis (T2.2) en attente : enregistrés par l'écran à la fin des 5 s, sauf [Annuler].
   const localPending = useRef(new Map<string, () => Promise<void>>());
@@ -494,7 +509,9 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
   async function enter() {
     try {
       const me = await api.me();
-      if (me.role !== "ADMIN") return setView({ name: "accueil", me, onboarding: null, actionsToApprove: 0 });
+      setPack(me.organization.tradePack);
+      // Salarié (T3.1) : ses missions seulement, aucun autre écran n'est monté.
+      if (me.role !== "ADMIN") return setView({ name: "terrain", me, autoOpen: true });
       const onboarding = await api.onboarding();
       if (!onboarding.completed) return setView({ name: "parcours", me });
       const actions = await api.actions().catch(() => null);
@@ -594,11 +611,67 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           onReports={() => setView({ name: "declarations", back: "accueil" })}
           onAnalytics={() => setView({ name: "analyse" })}
           onExpenses={() => setView({ name: "frais" })}
+          missionsLabel={missionTexts(pack).list}
+          onMissions={() => setView({ name: "missions" })}
           onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
         />
       );
     case "equipe":
       return <Equipe api={api} onBack={() => void enter()} />;
+    case "terrain":
+      return (
+        <MesChantiersTerrain
+          api={api}
+          userName={view.me.user.displayName}
+          list={missionTexts(pack).list}
+          none={missionTexts(pack).noneForWorker}
+          autoOpen={view.autoOpen}
+          onOpen={(id) => setView({ name: "terrain-mission", me: view.me, id })}
+          onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
+        />
+      );
+    case "terrain-mission":
+      return (
+        <MissionTerrain
+          key={view.id}
+          api={api}
+          id={view.id}
+          userName={view.me.user.displayName}
+          closedNotice={missionTexts(pack).closedNotice}
+          showBack
+          onBack={() => setView({ name: "terrain", me: view.me, autoOpen: false })}
+        />
+      );
+    case "missions":
+      return <MesMissions api={api} pack={pack} refreshKey={refreshKey} onOpen={(id) => setView({ name: "mission", id })} onCreate={() => setView({ name: "mission-form", back: { name: "missions" } })} onBack={() => void enter()} />;
+    case "mission":
+      return (
+        <FicheMission
+          key={view.id}
+          api={api}
+          pack={pack}
+          id={view.id}
+          refreshKey={refreshKey}
+          onEdit={(mission) => setView({ name: "mission-form", mission, back: { name: "mission", id: mission.id } })}
+          // Sur mobile, le dirigeant a aussi Photo et Vocal (§ 3.3) ; le fil se recharge après chaque envoi.
+          {...(!canDownload ? { capture: (m: AdminMissionDTO) => <CaptureButtons api={api} missionId={m.id} onSent={() => setRefreshKey((k) => k + 1)} onClosed={() => setRefreshKey((k) => k + 1)} /> } : {})}
+          onBack={() => setView({ name: "missions" })}
+        />
+      );
+    case "mission-form":
+      return (
+        <NouvelleMission
+          api={api}
+          pack={pack}
+          draft={view.draft ?? null}
+          mission={view.mission ?? null}
+          onSaved={(id) => {
+            flash("Enregistré.", "ok");
+            setView({ name: "mission", id });
+          }}
+          onBack={() => setView(view.back)}
+        />
+      );
     case "client-fiche":
       return (
         <Screen title={view.client.name}>
@@ -856,6 +929,8 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           onInvoice={async (quote) => setView({ name: "facture-brouillon", invoice: await api.invoiceFromQuote(quote.id) })}
           onDeposit={async (quote) => setView({ name: "facture-acompte", invoice: await api.depositFromQuote(quote.id) })}
           onOpenInvoice={(id) => void openInvoice(id)}
+          missionLabel={missionTexts(pack).fromQuote}
+          onMission={async (quote) => setView({ name: "mission-form", draft: await api.missionDraft(quote.id), back: { name: "devis-signe", quote } })}
           onBack={() => setView({ name: "devis" })}
         />
       );

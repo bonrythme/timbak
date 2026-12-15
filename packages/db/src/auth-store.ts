@@ -45,12 +45,12 @@ export async function redeemPairingCode(db: Db, i: { codeHash: Buffer; now: Date
   return r ? { userId: r.user_id, orgId: r.org_id } : null;
 }
 
-/** Ouvre une session dans le contexte de l'entreprise (aucun privilège particulier). */
+/** Ouvre une session : acte du serveur après vérification du code, en contexte `SYSTEM` (le salarié n'a aucun droit d'ouvrir une session, ADR-038). */
 export async function createSession(
   db: Db,
   i: { userId: string; orgId: string; tokenHash: Buffer; expiresAt: Date },
 ): Promise<void> {
-  await withOrgContext(db, { orgId: i.orgId, userId: i.userId }, (tx) =>
+  await withOrgContext(db, { orgId: i.orgId, userId: i.userId, role: "SYSTEM" }, (tx) =>
     tx.insert(sessions).values({ organizationId: i.orgId, userId: i.userId, tokenHash: i.tokenHash, expiresAt: i.expiresAt }),
   );
 }

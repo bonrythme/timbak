@@ -70,6 +70,13 @@ import type {
   TaxPreviewResponse,
   TeamMember,
   TradePack,
+  AdminMissionDTO,
+  AdminReportDTO,
+  FieldMissionDTO,
+  FieldReportDTO,
+  MissionDraft,
+  MissionInput,
+  MissionStatus,
 } from "@timbak/shared";
 import type { EinvoiceCheck } from "../screens/einvoice/outgoing-label.js";
 
@@ -142,6 +149,21 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     return data as T;
   }
 
+  /** Photo ou vocal envoyé en octets bruts (T3.1) ; l'id créé ici rend un renvoi sans doublon. */
+  async function postMedia(path: string, body: Blob, headers: Record<string, string>): Promise<FieldReportDTO> {
+    const token = storage.getItem(TOKEN_KEY);
+    let res: Response;
+    try {
+      res = await fetch(`${baseUrl}${path}`, { method: "POST", headers: { ...headers, ...(token ? { authorization: `Bearer ${token}` } : {}) }, body });
+    } catch {
+      throw new ApiError(0, "RESEAU");
+    }
+    if (res.status === 401 && token) storage.removeItem(TOKEN_KEY);
+    const data: unknown = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ApiError(res.status, typeof data === "object" && data !== null && "error" in data ? String(data.error) : "ERREUR");
+    return data as FieldReportDTO;
+  }
+
   const keep = (s: SessionResponse) => {
     storage.setItem(TOKEN_KEY, s.token);
   };
@@ -202,6 +224,26 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     recount: (id: string, counted: string, note?: string) => call<CatalogItemAdminDto>("POST", `/catalog/${id}/recount`, note ? { counted, note } : { counted }),
     movements: async (id: string) => (await call<{ movements: StockMovementDto[] }>("GET", `/catalog/${id}/movements`)).movements,
     // Clients et devis (T2.2) : dirigeant uniquement.
+    // Missions (T3.1) : dirigeant.
+    missions: (state: "OPEN" | "CLOSED") => call<AdminMissionDTO[]>("GET", `/missions?state=${state}`),
+    mission: (id: string) => call<AdminMissionDTO>("GET", `/missions/${id}`),
+    createMission: (input: MissionInput) => call<{ id: string }>("POST", "/missions", input),
+    updateMission: (id: string, input: MissionInput) => call<AdminMissionDTO>("PUT", `/missions/${id}`, input),
+    missionStatus: (id: string, to: MissionStatus) => call<AdminMissionDTO>("POST", `/missions/${id}/status`, { to }),
+    missionDraft: (quoteId: string) => call<MissionDraft>("GET", `/quotes/${quoteId}/mission-draft`),
+    missionReports: (id: string) => call<AdminReportDTO[]>("GET", `/missions/${id}/reports`),
+    /** Fichier d'une remontée ; null si absent ou effacé. */
+    reportContent: (missionId: string, reportId: string) => blob(`/missions/${missionId}/reports/${reportId}/content`).catch((e: unknown) => (e instanceof ApiError && e.status === 410 ? null : Promise.reject(e))),
+    // Mode Terrain (T3.1) : salarié.
+    fieldMissions: () => call<FieldMissionDTO[]>("GET", "/field/missions"),
+    fieldMission: (id: string) => call<FieldMissionDTO>("GET", `/field/missions/${id}`),
+    sendReport: (missionId: string, r: { id: string; blob: Blob; capturedAt: string; durationMs: number | null }) =>
+      postMedia(`/missions/${missionId}/reports`, r.blob, {
+        "content-type": r.blob.type || "application/octet-stream",
+        "x-report-id": r.id,
+        "x-captured-at": r.capturedAt,
+        ...(r.durationMs !== null ? { "x-duration-ms": String(r.durationMs) } : {}),
+      }),
     clients: async (archived = false) => (await call<{ clients: ClientDto[] }>("GET", `/clients${archived ? "?archived=1" : ""}`)).clients,
     createClient: (input: ClientInput) => call<ClientDto>("POST", "/clients", input),
     updateClient: (id: string, input: ClientInput) => call<ClientDto>("PUT", `/clients/${id}`, input),
@@ -404,6 +446,19 @@ const MICRO_MESSAGES: Record<string, string> = {
   PAS_MICRO: "Cet écran est réservé aux micro-entreprises.",
 };
 
+/** Missions et Mode Terrain (T3.1). */
+const MISSION_MESSAGES: Record<string, string> = {
+  FERMEE: "Cette fiche est close : rouvrez-la pour la modifier.",
+  TRANSITION_INTERDITE: "Ce changement n'est plus possible : la fiche a changé entre-temps.",
+  SALARIE_INVALIDE: "Un des salariés choisis n'est plus actif. Rechargez la liste.",
+  LIEN_INVALIDE: "Ce client ou ce devis est introuvable.",
+  TROP_GROS: "Fichier trop lourd.",
+  TROP_LONG: "Vocal trop long : 2 minutes au plus.",
+  PHOTO_TROP_GRANDE: "Photo trop grande.",
+  FICHIER_INVALIDE: "Ce fichier n'a pas pu être envoyé.",
+  TROP_D_ENVOIS: "Trop d'envois d'un coup, réessayez dans un moment.",
+};
+
 /** Ma banque (T2.4 étape 2) : un message par refus, sans mot technique. */
 const BANK_MESSAGES: Record<string, string> = {
   TROP_DE_LIGNES: "Ce fichier contient plus de 5000 opérations : exportez une période plus courte, par exemple un mois.",
@@ -478,8 +533,9 @@ const EINVOICE_MESSAGES: Record<string, string> = {
 };
 
 /** Message simple pour le dirigeant ou le salarié, sans jargon. */
-export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" | "chiffres" | "banque" | "recues" | "frais" = "general"): string {
+export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" | "chiffres" | "banque" | "recues" | "frais" | "missions" = "general"): string {
   if (!(error instanceof ApiError)) return "Une erreur est survenue. Réessayez.";
+  if (context === "missions" && MISSION_MESSAGES[error.code]) return MISSION_MESSAGES[error.code]!;
   if (context === "frais" && EXPENSE_MESSAGES[error.code]) return EXPENSE_MESSAGES[error.code]!;
   if (context === "recues" && EINVOICE_MESSAGES[error.code]) return EINVOICE_MESSAGES[error.code]!;
   if (context === "banque" && BANK_MESSAGES[error.code]) return BANK_MESSAGES[error.code]!;

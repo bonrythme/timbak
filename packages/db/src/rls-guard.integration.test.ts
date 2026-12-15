@@ -52,11 +52,13 @@ describe("garde-fou RLS", () => {
       select tablename as table, policyname as policy, qual, with_check as check
       from pg_policies where schemaname = 'public' and 'timbak_app' = any(roles)`);
     expect(rows.length).toBeGreaterThanOrEqual(5);
+    // Une politique de lecture ou d'effacement n'a pas de WITH CHECK, une politique d'ajout n'a pas de USING (T3.1) :
+    // chaque expression présente filtre sur l'entreprise, et il y en a au moins une.
     for (const r of rows.filter((x) => !REFERENCE_TABLES.includes(x.table))) {
-      expect({ policy: `${r.table}.${r.policy}`, qual: r.qual?.includes("app.org_id"), check: r.check?.includes("app.org_id") }).toEqual({
+      const exprs = [r.qual, r.check].filter((e): e is string => e !== null);
+      expect({ policy: `${r.table}.${r.policy}`, filtered: exprs.length > 0 && exprs.every((e) => e.includes("app.org_id")) }).toEqual({
         policy: `${r.table}.${r.policy}`,
-        qual: true,
-        check: true,
+        filtered: true,
       });
     }
     // Aucune politique ouverte à tous les rôles.
@@ -162,6 +164,28 @@ describe("garde-fou RLS", () => {
       select privilege_type as p from information_schema.role_table_grants where grantee = 'timbak_jobs' and table_name = 'invoices'`);
     expect(grants.map((g) => g.p)).toEqual(["SELECT"]);
     const pol = await owner.db.execute<{ cmd: string }>(sql`select cmd from pg_policies where tablename = 'invoices' and 'timbak_jobs' = any(roles)`);
+    expect(pol.map((x) => x.cmd)).toEqual(["SELECT"]);
+  });
+
+  it("le nom et le métier pour le salarié : fonction de timbak_field_profile, qui ne lit que 2 colonnes (T3.1, ADR-038)", async () => {
+    const rows = await owner.db.execute<{ fn: string; owner: string; definer: boolean; config: string[] | null }>(sql`
+      select p.proname as fn, pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig as config
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'field_private' order by p.proname`);
+    expect(rows.map((r) => r.fn)).toEqual(["org_profile"]);
+    for (const r of rows) {
+      expect({ owner: r.owner, definer: r.definer, searchPath: r.config?.some((c) => c.startsWith("search_path=")) }).toEqual({ owner: "timbak_field_profile", definer: true, searchPath: true });
+    }
+    const pub = await owner.db.execute<{ ok: boolean }>(sql`select has_function_privilege('public', 'field_private.org_profile()', 'EXECUTE') as ok`);
+    expect(pub[0]?.ok).toBe(false);
+    const role = await owner.db.execute<{ login: boolean; bypass: boolean; superuser: boolean }>(sql`
+      select rolcanlogin as login, rolbypassrls as bypass, rolsuper as superuser from pg_roles where rolname = 'timbak_field_profile'`);
+    expect(role[0]).toEqual({ login: false, bypass: false, superuser: false });
+    const tables = await owner.db.execute<{ n: number }>(sql`select count(*)::int as n from information_schema.role_table_grants where grantee = 'timbak_field_profile'`);
+    expect(tables[0]?.n).toBe(0);
+    const cols = await owner.db.execute<{ c: string }>(sql`
+      select table_name || '.' || column_name || ':' || privilege_type as c from information_schema.column_privileges where grantee = 'timbak_field_profile' order by 1`);
+    expect(cols.map((c) => c.c)).toEqual(["organizations.name:SELECT", "organizations.trade_pack:SELECT"]);
+    const pol = await owner.db.execute<{ cmd: string }>(sql`select cmd from pg_policies where 'timbak_field_profile' = any(roles)`);
     expect(pol.map((x) => x.cmd)).toEqual(["SELECT"]);
   });
 

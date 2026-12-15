@@ -169,6 +169,13 @@
       "when": 1797303146691,
       "tag": "0023_expenses",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797312931533,
+      "tag": "0024_missions",
+      "breakpoints": true
     }
   ]
 }

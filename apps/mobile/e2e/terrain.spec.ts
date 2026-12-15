@@ -1,0 +1,163 @@
+import { mkdirSync } from "node:fs";
+import { expect, test, type APIRequestContext, type BrowserContextOptions, type Page } from "@playwright/test";
+import { API, checkReadable, FORBIDDEN_WORDS, lastCodeFor, uniqueEmail, watchErrors } from "./support.js";
+
+/* T3.1 — Mode Terrain : code d'accès, mission ouverte directement, Photo et Vocal, contraste ≥ 7:1, déconnexion. */
+const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T3.1";
+mkdirSync(CAPTURES, { recursive: true });
+const shot = (page: Page, name: string) => page.screenshot({ path: `${CAPTURES}/${name}.png`, fullPage: true });
+
+async function adminWithMission(request: APIRequestContext) {
+  const email = uniqueEmail("terrain");
+  const ip = { "x-forwarded-for": `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}` };
+  await request.post(`${API}/auth/signup`, { headers: ip, data: { organizationName: "Plomberie du Lagon", displayName: "Paul", email } });
+  const token = ((await (await request.post(`${API}/auth/login/verify`, { headers: ip, data: { email, code: await lastCodeFor(email) } })).json()) as { token: string }).token;
+  const headers = { authorization: `Bearer ${token}` };
+  await request.put(`${API}/company/trade-pack`, { headers, data: { tradePack: "CHANTIER" } });
+  const karim = (await (await request.post(`${API}/team/field-users`, { headers, data: { displayName: "Karim" } })).json()) as { userId: string; code: string };
+  const lea = (await (await request.post(`${API}/team/field-users`, { headers, data: { displayName: "Léa" } })).json()) as { userId: string; code: string };
+  const m = await request.post(`${API}/missions`, {
+    headers,
+    data: {
+      title: "Salle de bain Martin",
+      place: "12 rue des Lilas, 97400 Saint-Denis",
+      contactName: "Mme Martin",
+      contactPhone: "06 12 34 56 78",
+      steps: ["Dépose baignoire", "Pose receveur"],
+      instructions: "Clé chez la voisine",
+      assignees: [karim.userId],
+    },
+  });
+  expect(m.status()).toBe(201);
+  return { headers, karim, lea, missionId: ((await m.json()) as { id: string }).id };
+}
+
+async function pair(page: Page, code: string) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Je suis salarié : j'ai un code d'accès" }).click();
+  await page.getByLabel("Code d'accès").fill(code);
+  await page.getByRole("button", { name: "Me connecter" }).click();
+}
+
+/** Photo JPEG de 2 000 × 1 500 dessinée dans la page (le téléphone la réduira). */
+async function bigJpeg(page: Page): Promise<Buffer> {
+  const b64 = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 2000;
+    c.height = 1500;
+    const g = c.getContext("2d")!;
+    for (let i = 0; i < 300; i++) {
+      g.fillStyle = `hsl(${(i * 37) % 360} 60% 50%)`;
+      g.fillRect((i * 97) % 2000, (i * 53) % 1500, 120, 90);
+    }
+    return c.toDataURL("image/jpeg", 0.95).split(",")[1]!;
+  });
+  return Buffer.from(b64, "base64");
+}
+
+/** Couleurs du texte visible de l'écran et contraste minimal sur le fond de l'écran. */
+async function textContrast(page: Page): Promise<{ colors: string[]; min: number }> {
+  return page.evaluate(() => {
+    const lum = (rgb: string) => {
+      const [r, g, b] = rgb.match(/\d+/g)!.slice(0, 3).map(Number).map((v) => {
+        const c = v / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const bgOf = (el: Element | null): string => {
+      for (let e = el; e; e = e.parentElement) {
+        const c = getComputedStyle(e).backgroundColor;
+        if (c && !c.includes("rgba(0, 0, 0, 0)") && c !== "transparent") return c;
+      }
+      return getComputedStyle(document.body).backgroundColor;
+    };
+    const els = [...document.querySelectorAll("main *")].filter((e) => {
+      const r = e.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && [...e.childNodes].some((n) => n.nodeType === 3 && (n.textContent ?? "").trim() !== "");
+    });
+    const colors = [...new Set(els.map((e) => getComputedStyle(e).color))];
+    const ratios = els.map((e) => {
+      const a = lum(getComputedStyle(e).color);
+      const b = lum(bgOf(e));
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    });
+    return { colors, min: Math.min(...ratios) };
+  });
+}
+
+test("Mode Terrain : la mission s'ouvre directement, photo et vocal partent après 5 s, rien de financier", async ({ page, browser, request }) => {
+  test.setTimeout(90_000);
+  const errors = watchErrors(page);
+  const { karim, lea } = await adminWithMission(request);
+
+  await pair(page, karim.code);
+  // Une seule mission : elle s'ouvre directement.
+  await expect(page.getByRole("heading", { name: "Salle de bain Martin" })).toBeVisible();
+  await expect(page.getByText("Chantier", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "06 12 34 56 78" })).toHaveAttribute("href", "tel:0612345678");
+  // Rechargement : la session tient, la mission se rouvre.
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Salle de bain Martin" })).toBeVisible();
+  await shot(page, "terrain-01-mission");
+
+  // Photo : réduite sur le téléphone, bandeau 5 s, puis envoyée.
+  await page.getByLabel("Prendre une photo").setInputFiles({ name: "photo.jpg", mimeType: "image/jpeg", buffer: await bigJpeg(page) });
+  await expect(page.getByText("Photo prête")).toBeVisible();
+  await shot(page, "terrain-02-bandeau");
+  await expect(page.getByRole("region", { name: "Envoyé aujourd'hui" }).getByText(/✓ Photo \d\d:\d\d/)).toBeVisible({ timeout: 10_000 });
+
+  // [Annuler] : rien ne part.
+  await page.getByLabel("Prendre une photo").setInputFiles({ name: "photo2.jpg", mimeType: "image/jpeg", buffer: await bigJpeg(page) });
+  await page.getByRole("button", { name: /Annuler/ }).click();
+  await page.waitForTimeout(6000);
+  await expect(page.getByRole("region", { name: "Envoyé aujourd'hui" }).getByText(/✓ Photo/)).toHaveCount(1);
+
+  // Vocal : micro simulé, 2 s.
+  await page.getByRole("button", { name: "Vocal" }).click();
+  await expect(page.getByRole("button", { name: /Arrêter/ })).toBeVisible();
+  await page.waitForTimeout(2200);
+  await page.getByRole("button", { name: /Arrêter/ }).click();
+  await expect(page.getByText(/Vocal prêt/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Envoyé aujourd'hui" }).getByText(/✓ Vocal 0:0\d/)).toBeVisible({ timeout: 10_000 });
+  await shot(page, "terrain-03-envoye");
+
+  const text = await page.locator("main").innerText();
+  expect(text).not.toContain("€");
+  expect(text).not.toMatch(FORBIDDEN_WORDS);
+  const c = await textContrast(page);
+  expect(c.colors.every((x) => x === "rgb(255, 255, 255)" || x === "rgb(227, 227, 227)")).toBe(true);
+  expect(c.min).toBeGreaterThanOrEqual(7);
+  expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
+
+  // Déconnexion : retour à l'écran de connexion.
+  await page.getByRole("button", { name: "Retour à la liste" }).click();
+  await expect(page.getByRole("heading", { name: "Mes chantiers" })).toBeVisible();
+  await shot(page, "terrain-04-liste");
+  await page.getByRole("button", { name: "Me déconnecter" }).click();
+  await expect(page.getByRole("button", { name: "Je suis salarié : j'ai un code d'accès" })).toBeVisible();
+  expect(errors.filter((e) => !e.includes("401"))).toEqual([]);
+
+  // Une collègue non assignée ne voit rien.
+  const other = await (await browser.newContext(test.info().project.use as BrowserContextOptions)).newPage();
+  await pair(other, lea.code);
+  await expect(other.getByText("Aucun chantier pour vous en ce moment.")).toBeVisible();
+  await shot(other, "terrain-05-collegue");
+  await other.close();
+});
+
+test("quitter la mission pendant les 5 s : la photo part quand même (rien ne se perd en silence)", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  const errors = watchErrors(page);
+  const { headers, karim, missionId } = await adminWithMission(request);
+  await pair(page, karim.code);
+  await expect(page.getByRole("heading", { name: "Salle de bain Martin" })).toBeVisible();
+  await page.getByLabel("Prendre une photo").setInputFiles({ name: "photo.jpg", mimeType: "image/jpeg", buffer: await bigJpeg(page) });
+  await expect(page.getByText("Photo prête")).toBeVisible();
+  await page.getByRole("button", { name: "Retour à la liste" }).click();
+  await expect(page.getByRole("heading", { name: "Mes chantiers" })).toBeVisible();
+  await expect
+    .poll(async () => ((await (await request.get(`${API}/missions/${missionId}/reports`, { headers })).json()) as unknown[]).length, { timeout: 10_000 })
+    .toBe(1);
+  expect(errors).toEqual([]);
+});

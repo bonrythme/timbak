@@ -245,3 +245,22 @@ export * from "./reminders.js";
 export * from "./analytics.js";
 export * from "./insights.js";
 export * from "./expenses.js";
+export { PostgresMediaStore, type MediaStore } from "./media-store.js";
+export {
+  changeStatus,
+  createMission,
+  getFieldMission,
+  getMission,
+  insertReport,
+  listFieldMissions,
+  listMissions,
+  listReports,
+  purgeReportContent,
+  quoteForMission,
+  reportMeta,
+  setAssignees,
+  updateMission,
+  type InsertReportResult,
+  type MissionError,
+  type NewReport,
+} from "./missions.js";

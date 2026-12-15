@@ -53,7 +53,7 @@ describe("signature du dirigeant : cloisonnement entreprise + rôle", () => {
     const rows = await withOrgContext(app.db, asField(A), (tx) => tx.select().from(leaderSignatures));
     expect(rows).toHaveLength(0);
     await fails(withOrgContext(app.db, asField(A), (tx) => tx.insert(leaderSignatures).values(row(A, png(65)))));
-    const none = await withOrgContext(app.db, { orgId: A.orgId }, (tx) => tx.select().from(leaderSignatures));
+    const none = await withOrgContext(app.db, { orgId: A.orgId, role: "" as never }, (tx) => tx.select().from(leaderSignatures));
     expect(none).toHaveLength(0);
   });
 

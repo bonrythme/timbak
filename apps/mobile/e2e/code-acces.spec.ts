@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { checkReadable, createFieldUserViaApi, watchErrors } from "./support.js";
 
-test("le salarié se connecte avec son code d'accès et ne voit pas « Mon équipe »", async ({ page, request }) => {
+test("le salarié se connecte avec son code d'accès et ne voit que ses missions (T3.1)", async ({ page, request }) => {
   const errors = watchErrors(page);
   const code = await createFieldUserViaApi(request, "Léa");
 
@@ -15,7 +15,8 @@ test("le salarié se connecte avec son code d'accès et ne voit pas « Mon équi
 
   await page.getByLabel("Code d'accès").fill(code.toLowerCase().replace("-", " "));
   await page.getByRole("button", { name: "Me connecter" }).click();
-  await expect(page.getByRole("heading", { name: "Bonjour Léa" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Mes missions" })).toBeVisible();
+  await expect(page.getByText("Aucune mission pour vous en ce moment.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Mon équipe" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Votre entreprise" })).toHaveCount(0);
   await expect(page.getByText("Enregistrer votre signature")).toHaveCount(0);

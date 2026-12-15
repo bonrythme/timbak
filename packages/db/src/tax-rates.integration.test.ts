@@ -68,7 +68,7 @@ describe("table des taux (tax_rates)", () => {
   });
 
   it("l'API lit toutes les lignes avec une entreprise déclarée", async () => {
-    const rows = await withOrgContext(app.db, { orgId: A.orgId }, (tx) => tx.select().from(taxRates));
+    const rows = await withOrgContext(app.db, { orgId: A.orgId, role: "" as never }, (tx) => tx.select().from(taxRates));
     expect(rows).toHaveLength(TAX_RATES_2026.length);
   });
 

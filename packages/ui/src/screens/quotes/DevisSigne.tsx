@@ -35,6 +35,9 @@ export function DevisSigne(props: {
   /** Devis accepté : demander un acompte (T2.3 étape 2). */
   onDeposit?: (q: QuoteDetailDto) => Promise<void>;
   onOpenInvoice?: (invoiceId: string) => void;
+  /** Devis accepté : préparer une mission (T3.1), libellé au métier (« Créer le chantier »). */
+  onMission?: (q: QuoteDetailDto) => Promise<void>;
+  missionLabel?: string;
   onBack: () => void;
 }) {
   const q = props.quote;
@@ -61,6 +64,18 @@ export function DevisSigne(props: {
       await run(q);
     } catch (e) {
       setError(errorMessage(e, "facture"));
+      setBusy(false);
+    }
+  }
+
+  async function mission() {
+    if (!props.onMission) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await props.onMission(q);
+    } catch (e) {
+      setError(errorMessage(e, "missions"));
       setBusy(false);
     }
   }
@@ -201,6 +216,11 @@ export function DevisSigne(props: {
               Corriger ce devis
             </Button>
           </>
+        )}
+        {q.status === "ACCEPTE" && props.onMission && (
+          <Button variant="secondary" disabled={busy} onClick={() => void mission()}>
+            {props.missionLabel ?? "Créer la mission"}
+          </Button>
         )}
         {q.status === "ACCEPTE" && !q.invoice && liveDeposits.length === 0 && (
           <Button variant="link" disabled={busy} onClick={() => setConfirm("cancel")}>

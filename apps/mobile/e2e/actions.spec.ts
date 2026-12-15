@@ -35,7 +35,7 @@ test("salarié : aucune action visible, et le serveur refuse la liste", async ({
   await page.getByRole("button", { name: "Je suis salarié : j'ai un code d'accès" }).click();
   await page.getByLabel("Code d'accès").fill(code);
   await page.getByRole("button", { name: "Me connecter" }).click();
-  await expect(page.getByRole("heading", { name: "Bonjour Léo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Mes (missions|chantiers|interventions|commandes|dossiers)$/ })).toBeVisible();
   await expect(page.getByText(/à valider/)).toHaveCount(0);
   const token = await page.evaluate(() => window.localStorage.getItem("timbak.session"));
   expect((await request.get(`${API}/actions`, { headers: { authorization: `Bearer ${token}` } })).status()).toBe(403);

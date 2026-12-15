@@ -36,7 +36,7 @@ const tables = { users, sessions, loginCodes, pairingCodes } as const;
 
 describe("isolation entre entreprises (RLS)", () => {
   it("dans le contexte A, on ne voit que les utilisateurs et l'entreprise A", async () => {
-    const [rows, orgs] = await withOrgContext(app.db, { orgId: A.orgId }, async (tx) => [
+    const [rows, orgs] = await withOrgContext(app.db, { orgId: A.orgId, role: "ADMIN" }, async (tx) => [
       await tx.select().from(users),
       await tx.select().from(organizations),
     ]);
@@ -46,13 +46,13 @@ describe("isolation entre entreprises (RLS)", () => {
   });
 
   it("un utilisateur de B est invisible depuis A, même par son identifiant", async () => {
-    const rows = await withOrgContext(app.db, { orgId: A.orgId }, (tx) => tx.select().from(users).where(eq(users.id, B.adminId)));
+    const rows = await withOrgContext(app.db, { orgId: A.orgId, role: "ADMIN" }, (tx) => tx.select().from(users).where(eq(users.id, B.adminId)));
     expect(rows).toEqual([]);
   });
 
   for (const [name, table] of Object.entries(tables)) {
     it(`${name} : lecture limitée à A`, async () => {
-      const rows = await withOrgContext(app.db, { orgId: A.orgId }, (tx) => tx.select().from(table));
+      const rows = await withOrgContext(app.db, { orgId: A.orgId, role: "ADMIN" }, (tx) => tx.select().from(table));
       expect(rows.length).toBeGreaterThan(0);
       expect(rows.every((r) => r.organizationId === A.orgId)).toBe(true);
     });
@@ -60,7 +60,7 @@ describe("isolation entre entreprises (RLS)", () => {
     it(`${name} : modification et suppression des lignes de B sans effet`, async () => {
       const sqlName = table === users ? "users" : table === sessions ? "sessions" : table === loginCodes ? "login_codes" : "pairing_codes";
       const before = await countAs(owner, sqlName, `organization_id = '${B.orgId}'`);
-      await withOrgContext(app.db, { orgId: A.orgId }, async (tx) => {
+      await withOrgContext(app.db, { orgId: A.orgId, role: "ADMIN" }, async (tx) => {
         const updated = await tx.update(table).set({ createdAt: new Date(0) }).where(eq(table.organizationId, B.orgId)).returning();
         expect(updated).toEqual([]);
         const deleted = await tx.delete(table).where(eq(table.organizationId, B.orgId)).returning();
@@ -73,12 +73,12 @@ describe("isolation entre entreprises (RLS)", () => {
 
   it("insérer une ligne pour B depuis le contexte A est refusé", async () => {
     await expect(
-      withOrgContext(app.db, { orgId: A.orgId }, (tx) =>
+      withOrgContext(app.db, { orgId: A.orgId, role: "ADMIN" }, (tx) =>
         tx.insert(users).values({ organizationId: B.orgId, displayName: "Intrus", role: "FIELD" }),
       ),
     ).rejects.toThrow();
     await expect(
-      withOrgContext(app.db, { orgId: A.orgId }, (tx) =>
+      withOrgContext(app.db, { orgId: A.orgId, role: "ADMIN" }, (tx) =>
         tx.insert(sessions).values({ organizationId: B.orgId, userId: B.adminId, tokenHash: randomBytes(32), expiresAt: later() }),
       ),
     ).rejects.toThrow();
@@ -95,7 +95,7 @@ describe("isolation entre entreprises (RLS)", () => {
         .values({ organizationId: A.orgId, userId: A.fieldId, codeHash: randomBytes(32), expiresAt: later(), createdBy: B.adminId }),
     ).rejects.toThrow();
     await expect(
-      withOrgContext(app.db, { orgId: A.orgId }, (tx) =>
+      withOrgContext(app.db, { orgId: A.orgId, role: "ADMIN" }, (tx) =>
         tx.insert(loginCodes).values({ organizationId: A.orgId, userId: B.adminId, codeHash: randomBytes(32), expiresAt: later() }),
       ),
     ).rejects.toThrow();
@@ -109,7 +109,7 @@ describe("isolation entre entreprises (RLS)", () => {
 
   it("déplacer une ligne de A vers B est refusé", async () => {
     await expect(
-      withOrgContext(app.db, { orgId: A.orgId }, (tx) => tx.update(users).set({ organizationId: B.orgId }).where(eq(users.id, A.fieldId))),
+      withOrgContext(app.db, { orgId: A.orgId, role: "ADMIN" }, (tx) => tx.update(users).set({ organizationId: B.orgId }).where(eq(users.id, A.fieldId))),
     ).rejects.toThrow();
   });
 
@@ -120,15 +120,15 @@ describe("isolation entre entreprises (RLS)", () => {
   });
 
   it("refuse un identifiant d'entreprise qui n'est pas un UUID, sans requête", async () => {
-    await expect(withOrgContext(app.db, { orgId: "pas-un-uuid" }, async () => 1)).rejects.toThrow(/invalide/);
-    await expect(withOrgContext(app.db, { orgId: "' or 1=1 --" }, async () => 1)).rejects.toThrow(/invalide/);
+    await expect(withOrgContext(app.db, { orgId: "pas-un-uuid", role: "ADMIN" }, async () => 1)).rejects.toThrow(/invalide/);
+    await expect(withOrgContext(app.db, { orgId: "' or 1=1 --", role: "ADMIN" }, async () => 1)).rejects.toThrow(/invalide/);
   });
 
   it("le contexte ne survit pas à la transaction, même après une erreur", async () => {
-    await withOrgContext(app.db, { orgId: A.orgId }, (tx) => tx.select().from(users));
+    await withOrgContext(app.db, { orgId: A.orgId, role: "ADMIN" }, (tx) => tx.select().from(users));
     expect(await app.db.select().from(users)).toEqual([]);
     await expect(
-      withOrgContext(app.db, { orgId: A.orgId }, async () => {
+      withOrgContext(app.db, { orgId: A.orgId, role: "ADMIN" }, async () => {
         throw new Error("boum");
       }),
     ).rejects.toThrow("boum");
