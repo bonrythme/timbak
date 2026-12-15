@@ -61,7 +61,7 @@ describe("export de l'analyse", () => {
   it("frais : section seulement si l'entreprise a une source ; avoir fournisseur négatif, reste à classer en clair", async () => {
     const r = (key: string, category: ExpenseRow["category"], cents: number, o: Partial<ExpenseRow> = {}): ExpenseRow => ({
       key, source: "RECUE", id: key, on: "2026-12-10", supplier: "Point P", label: "Facture", number: "F-1", ttcCents: cents, isCreditNote: cents < 0, receivedState: "A_REGARDER",
-      status: "CLASSE", autoReason: null, category, notReason: null, vat: { mode: "FACTURE" }, countedCents: cents, vatUnknown: false, needsAmounts: false, linkedBankLineId: null,
+      status: "CLASSE", autoReason: null, category, notReason: null, vat: { mode: "FACTURE", rateBp: null, cents: null }, countedCents: cents, vatUnknown: false, needsAmounts: false, linkedBankLineId: null,
       linkProposal: null, suggestion: null, ...o,
     });
     const withExpenses = { ...facts, expenses: [r("a", "MATERIAUX", -24_000), r("b", null, 61_240, { status: "A_CLASSER", countedCents: null })], expenseSources: true };
