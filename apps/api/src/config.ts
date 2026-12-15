@@ -7,7 +7,7 @@ import { createFakeLlm, type Llm } from "./providers/llm.js";
 import { createGladiaTranscriber } from "./providers/gladia.js";
 import { createFakeDocumentReader, type DocumentReader } from "./providers/document-reader.js";
 import { checkMistralModel, createMistralDocumentReader, createMistralLlm } from "./providers/mistral.js";
-import { createFakeTranscriber, type Transcriber } from "./providers/transcriber.js";
+import { createFakeFieldTranscriber, createFakeTranscriber, type Transcriber } from "./providers/transcriber.js";
 
 /** Configuration de l'API, lue depuis les variables d'environnement (jamais depuis un fichier commité). */
 export interface Config {
@@ -171,6 +171,11 @@ export function transcriberFor(config: Config): Transcriber | null {
     : c.mode === "live"
       ? createGladiaTranscriber({ apiKey: c.apiKey, onIssue: (what) => console.warn(JSON.stringify({ assistant: "anomalie", what })) })
       : null;
+}
+
+/** Vocaux du terrain (worker, T3.2 étape 2) : même fournisseur ; en simulé, texte choisi par une marque dans le son. */
+export function fieldTranscriberFor(config: Config): Transcriber | null {
+  return config.ai.transcriber.mode === "fake" ? createFakeFieldTranscriber() : transcriberFor(config);
 }
 
 /** Lecteur de documents selon la configuration ; `null` = import de factures indisponible. */

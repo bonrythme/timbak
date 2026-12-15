@@ -2,7 +2,7 @@ import { createDb } from "@timbak/db";
 import { createBullScheduler } from "./actions/bull-scheduler.js";
 import { startReminderWorker } from "./actions/reminder-job.js";
 import { startActionWorker } from "./actions/worker-runtime.js";
-import { assertAiReady, einvoicePlatformFor, emailSenderFor, llmFor, loadConfig, transcriberFor } from "./config.js";
+import { assertAiReady, einvoicePlatformFor, emailSenderFor, fieldTranscriberFor, llmFor, loadConfig } from "./config.js";
 import { startEinvoiceWorker } from "./einvoice/bull-einvoice.js";
 import { startFieldWorker } from "./field-ai/bull-field.js";
 import { createDictationFakeLlm } from "./providers/llm-fake-dictation.js";
@@ -42,7 +42,7 @@ const reminderWorker = await startReminderWorker({
 const fieldWorker = await startFieldWorker({
   db,
   redisUrl: config.redisUrl,
-  transcriber: transcriberFor(config),
+  transcriber: fieldTranscriberFor(config),
   llm: config.ai.llm.mode === "fake" ? createDictationFakeLlm() : llmFor(config),
   log: (event, fields) => console.log(JSON.stringify({ terrain: event, ...fields })),
 });

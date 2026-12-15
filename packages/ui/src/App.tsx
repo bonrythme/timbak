@@ -1012,6 +1012,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           key={view.initialText ?? ""}
           api={api}
           {...(view.initialText !== undefined ? { initialText: view.initialText } : {})}
+          {...(view.back ? { backLabel: "Retour" } : {})}
           onDrafted={(quoteId, fromDictation) =>
             void api.quote(quoteId).then(
               (quote) => setView({ name: "devis-brouillon", quote, local: null, fromDictation }),

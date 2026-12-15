@@ -16,10 +16,11 @@ export function SuggestionCard(props: { suggestion: SuggestionDTO; missionStatus
       <p className="text-base text-text-primary">« {s.summary} »</p>
       <p className="text-base text-text-muted">{spokenBy(props.authorName).source}</p>
       <div className="flex flex-wrap gap-2">
-        <Button disabled={props.busy} onClick={() => props.onPrimary(card.primary)}>
+        {/* Un seul bouton principal par écran (CLAUDE.md § 7) : celui du bas de la fiche ; la carte garde un bouton plein contour. */}
+        <Button variant="secondary" disabled={props.busy} onClick={() => props.onPrimary(card.primary)}>
           {cardButton(card.primary, props.feminine)}
         </Button>
-        <Button variant="secondary" disabled={props.busy} onClick={props.onDismiss}>
+        <Button variant="link" disabled={props.busy} onClick={props.onDismiss}>
           Écarter
         </Button>
       </div>
