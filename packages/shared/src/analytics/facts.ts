@@ -2,6 +2,7 @@ import type { InvoiceKind, LineNature } from "../invoices/constants.js";
 import type { LedgerInvoice, LedgerMovement } from "../micro/ledger.js";
 import type { QuoteStatus } from "../quotes/status.js";
 import type { StockUnit } from "../stock/units.js";
+import type { ExpenseRow } from "../expenses/register.js";
 
 /*
  * T2.6 (ADR-036) — faits lus en base pour l'analyse d'activité. Tout est déjà figé (pièces émises, copies figées) ;
@@ -67,4 +68,8 @@ export interface AnalyticsFacts {
   ledgerInvoices: Map<string, LedgerInvoice>;
   quotes: FactQuote[];
   paid: FactPaid[];
+  /** T2.6 étape 2 (ADR-037) : frais de la fenêtre, déjà jugés (registre « Mes frais »). */
+  expenses?: ExpenseRow[];
+  /** L'entreprise a au moins une source de frais (relevé, facture reçue, saisie). */
+  expenseSources?: boolean;
 }

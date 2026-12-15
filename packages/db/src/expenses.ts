@@ -11,6 +11,7 @@ import {
   type EntryInput,
   type ExpenseFacts,
   type ExpenseRegisterDto,
+  type ExpenseRow,
   type ExpenseRowDto,
   type ExpenseSource,
   type ExpenseVatMode,
@@ -19,7 +20,7 @@ import {
 } from "@timbak/shared";
 import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { Tx } from "./org-context.js";
-import { bankLines, expenseClassifications, expenseEntries, expenseLinks, organizationTaxSettings, receivedInvoices, taxRates } from "./schema/index.js";
+import { bankImports, bankLines, expenseClassifications, expenseEntries, expenseLinks, organizationTaxSettings, receivedInvoices, taxRates } from "./schema/index.js";
 
 /*
  * T2.6 étape 2 (ADR-037) — Mes frais : lecture des faits, classement, saisie, liens. Dans le contexte de l'entreprise
@@ -185,6 +186,18 @@ export async function getExpenseRegister(tx: Tx, p: AnalyticsPeriod): Promise<Ex
     rows,
     summary: { byCategory: [...s.byCategory].map(([category, cents]) => ({ category, cents })), directCents: s.directCents, totalCents: s.totalCents, toClassify: s.toClassify, vatUnknownCents: s.vatUnknownCents },
   };
+}
+
+/** Lignes de frais pour l'analyse d'activité (fenêtre élargie pour les propositions de lien) et présence d'une source. */
+export async function loadExpenseRowsForAnalytics(tx: Tx, from: string, to: string): Promise<{ rows: ExpenseRow[]; hasSources: boolean }> {
+  const o = await expenseOptions(tx);
+  const facts = await loadExpenseFacts(tx, addDays(from, -LINK_MARGIN_DAYS), addDays(to, LINK_MARGIN_DAYS), o.territory);
+  const rows = expenseRows(facts, o).filter((r) => r.on >= from && r.on <= to);
+  if (rows.length > 0) return { rows, hasSources: true };
+  const [a] = await tx.select({ id: bankImports.id }).from(bankImports).limit(1);
+  const [b] = a ? [a] : await tx.select({ id: receivedInvoices.id }).from(receivedInvoices).limit(1);
+  const [c] = a || b ? [a ?? b] : await tx.select({ id: expenseEntries.id }).from(expenseEntries).where(isNull(expenseEntries.deletedAt)).limit(1);
+  return { rows, hasSources: Boolean(a || b || c) };
 }
 
 // ---------------------------------------------------------------- Classement

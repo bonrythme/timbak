@@ -2,6 +2,7 @@ import { parsePeriod, type ClassifyInput, type ParsedLine } from "@timbak/shared
 import { sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { commitImport, createAccount, withdrawImport, type ParsedStatement } from "./bank.js";
+import { getAnalytics } from "./analytics.js";
 import { addEntry, classifyExpense, deleteEntry, getExpenseRegister, linkExpense, unlinkExpense } from "./expenses.js";
 import { withOrgContext, type OrgContext } from "./org-context.js";
 import { organizationTaxSettings } from "./schema/index.js";
@@ -179,5 +180,18 @@ describe("saisie et liens", () => {
     const reg = await register(O);
     expect(reg.rows).toHaveLength(1);
     expect(reg.rows[0]).toMatchObject({ status: "A_CLASSER", suggestion: { category: "TELEPHONE", safe: true, vat: { mode: "TAUX", rateBp: 2000 } } });
+  });
+
+  it("analyse d'activité : frais classés comptés par catégorie, saisie non classée absente, sources détectées ; B ne voit rien", async () => {
+    const O = await org("AnaFrais");
+    const P = await org("AnaFraisB");
+    expect((await as(P, (tx) => getAnalytics(tx, DEC, "2027-01-10"))).figures.expenses.hasSources).toBe(false);
+    await as(O, (tx) => addEntry(tx, { spentOn: "2026-12-04", supplier: "Station Total", label: null, amountTtcCents: 6_000, classification: C({ category: "VEHICULE", vat: { mode: "TAUX", rateBp: 2000 } }) }, O.adminId));
+    const a = await as(O, (tx) => getAnalytics(tx, DEC, "2027-01-10"));
+    expect(a.figures.expenses.hasSources).toBe(true);
+    expect(a.figures.expenses.totalCents).toBe(5_000);
+    expect(a.figures.expenses.byCategory.map((c) => [c.category, c.cents])).toEqual([["VEHICULE", 5_000]]);
+    const b = await as(P, (tx) => getAnalytics(tx, DEC, "2027-01-10"));
+    expect(b.figures.expenses.totalCents).toBe(0);
   });
 });

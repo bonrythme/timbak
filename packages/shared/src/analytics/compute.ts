@@ -1,5 +1,7 @@
 import type { LineNature } from "../invoices/constants.js";
 import { buildLedger } from "../micro/ledger.js";
+import type { CountedCategory } from "../expenses/categories.js";
+import { summarizeExpenses, type ExpenseRow } from "../expenses/register.js";
 import type { AnalyticsFacts, FactDoc, FactLine } from "./facts.js";
 import { comparisonPeriod, inProgress, monthsEnding, previousMonths, within, type AnalyticsPeriod } from "./period.js";
 import { mulDivRound } from "./round.js";
@@ -59,6 +61,27 @@ export interface MonthFigures {
   cashedTtcCents: number;
   marginCents: number;
   coverageBp: number | null;
+  /** T2.6 étape 2 : frais classés du mois, ventes moins frais, frais encore à classer. */
+  expensesCents: number;
+  afterAllCents: number;
+  incomplete: boolean;
+}
+export interface ExpenseCategoryFigures {
+  category: CountedCategory;
+  cents: number;
+  /** Variation contre la moyenne des 3 mois finis d'avant (trimestre : le trimestre d'avant) ; null si non comparable. */
+  changeBp: number | null;
+  rising: boolean;
+}
+export interface ExpenseFigures {
+  hasSources: boolean;
+  byCategory: ExpenseCategoryFigures[];
+  directCents: number;
+  totalCents: number;
+  afterDirectCents: number;
+  afterAllCents: number;
+  toClassify: { count: number; cents: number };
+  vatUnknownCents: number;
 }
 export interface ActivityFigures {
   period: AnalyticsPeriod;
@@ -84,6 +107,7 @@ export interface ActivityFigures {
   collection: { avgDays: number | null; count: number };
   months: MonthFigures[];
   dropAlert: boolean;
+  expenses: ExpenseFigures;
 }
 
 export const FREE_LINES_KEY = "LIBRE";
@@ -231,6 +255,38 @@ function change(cur: number, prev: number): Change {
 }
 
 /** Ventes HT (pièces + recettes sans facture), encaissé et marge connue d'une période quelconque. */
+const CHANGE_FLOOR_CENTS = 5_000;
+const RISING_BP = 3_000;
+
+/** Frais par catégorie avec leur variation ; rien de comparé sur une période en cours ou incomplète. */
+function expensesOf(f: AnalyticsFacts, p: AnalyticsPeriod, today: string, soldHtCents: number): ExpenseFigures {
+  const rows: readonly ExpenseRow[] = f.expenses ?? [];
+  const cur = summarizeExpenses(rows, p);
+  const finished = !inProgress(p, today) && today > p.end;
+  const refs = p.kind === "MOIS" ? previousMonths(p, 3) : [comparisonPeriod(p, today)];
+  const refSums = refs.map((r) => ({ s: summarizeExpenses(rows, r), any: rows.some((x) => x.on >= r.start && x.on <= r.end) }));
+  const comparable = finished && cur.toClassify.count === 0 && refSums.every((r) => r.any && r.s.toClassify.count === 0);
+  const byCategory = [...cur.byCategory].map(([category, cents]) => {
+    let changeBp: number | null = null;
+    if (comparable) {
+      const sum = refSums.reduce((s, r) => s + (r.s.byCategory.get(category) ?? 0), 0);
+      // Moyenne = somme ÷ nombre de périodes ; variation = (actuel × n − somme) ÷ somme.
+      if (sum >= CHANGE_FLOOR_CENTS * refs.length) changeBp = mulDivRound(cents * refs.length - sum, 10_000, sum);
+    }
+    return { category, cents, changeBp, rising: changeBp !== null && changeBp > RISING_BP };
+  });
+  return {
+    hasSources: f.expenseSources ?? rows.length > 0,
+    byCategory,
+    directCents: cur.directCents,
+    totalCents: cur.totalCents,
+    afterDirectCents: soldHtCents - cur.directCents,
+    afterAllCents: soldHtCents - cur.totalCents,
+    toClassify: cur.toClassify,
+    vatUnknownCents: cur.vatUnknownCents,
+  };
+}
+
 export function periodTotals(f: AnalyticsFacts, p: Pick<AnalyticsPeriod, "start" | "end">) {
   const receipts = receiptBases(f);
   const s = soldOf(f, receipts, p);
@@ -246,7 +302,9 @@ export function computeAnalytics(f: AnalyticsFacts, p: AnalyticsPeriod, today: s
   const items = itemsOf(f, p);
   const months = monthsEnding(p.end, 12).map((m) => {
     const it = itemsOf(f, m);
-    return { period: m, soldHtCents: soldOf(f, receipts, m).htCents, cashedTtcCents: cashedOf(f, m), marginCents: it.marginCents, coverageBp: it.coverageBp };
+    const sold = soldOf(f, receipts, m).htCents;
+    const ex = summarizeExpenses(f.expenses ?? [], m);
+    return { period: m, soldHtCents: sold, cashedTtcCents: cashedOf(f, m), marginCents: it.marginCents, coverageBp: it.coverageBp, expensesCents: ex.totalCents, afterAllCents: sold - ex.totalCents, incomplete: ex.toClassify.count > 0 };
   });
   const running = inProgress(p, today);
   let dropAlert = false;
@@ -267,5 +325,6 @@ export function computeAnalytics(f: AnalyticsFacts, p: AnalyticsPeriod, today: s
     collection: collectionOf(f, p),
     months,
     dropAlert,
+    expenses: expensesOf(f, p, today, cur.htCents),
   };
 }
