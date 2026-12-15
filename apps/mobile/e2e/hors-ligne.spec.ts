@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
-import { API, lastCodeFor, uniqueEmail, watchErrors } from "./support.js";
+import { API, ownAddress, lastCodeFor, uniqueEmail, watchErrors } from "./support.js";
 
 /* T3.2 étape 1 — Mode Terrain sans réseau : prises gardées sur le téléphone, envoyées seules au retour du réseau. */
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T3.2";
@@ -25,6 +25,7 @@ async function adminWithMission(request: APIRequestContext) {
 }
 
 async function pair(page: Page, code: string) {
+  await ownAddress(page);
   await page.goto("/");
   await page.getByRole("button", { name: "Je suis salarié : j'ai un code d'accès" }).click();
   await page.getByLabel("Code d'accès").fill(code);

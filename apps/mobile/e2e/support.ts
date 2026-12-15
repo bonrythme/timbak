@@ -339,3 +339,12 @@ export function reminderPassAfter(adminEmail: string, numbers: readonly string[]
   const out = execFileSync("pnpm", args, { encoding: "utf8", env: { ...process.env, TIMBAK_DEV_SCRIPTS: "1", DATABASE_URL: process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak" } });
   return JSON.parse(out.trim().split("\n").at(-1)!) as { prepared: number };
 }
+
+/**
+ * Le code d'accès part depuis une adresse réseau fictive propre à la page (en-tête du proxy) : la suite complète
+ * reste sous le plafond de 10 essais par adresse et par quart d'heure, qui n'est pas affaibli pour les tests.
+ */
+export async function ownAddress(page: Page): Promise<void> {
+  const ip = `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}`;
+  await page.route("**/auth/pair", (route) => route.continue({ headers: { ...route.request().headers(), "x-forwarded-for": ip } }));
+}
