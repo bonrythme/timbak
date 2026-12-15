@@ -30,7 +30,7 @@ export interface MissingEmailHome {
   firstClientId: string;
 }
 
-export function Accueil(props: { me: Me; offlineSince?: number | null; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; missingEmail?: MissingEmailHome | null; onMissingEmail?: (m: MissingEmailHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onAnalytics?: () => void; onExpenses?: () => void; missionsLabel?: string; onMissions?: () => void; onDocuments?: () => void; onLogout: () => void }) {
+export function Accueil(props: { me: Me; offlineSince?: number | null; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; missingEmail?: MissingEmailHome | null; onMissingEmail?: (m: MissingEmailHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onAnalytics?: () => void; onExpenses?: () => void; missionsLabel?: string; onMissions?: () => void; onDocuments?: () => void; onFolders?: () => void; onLogout: () => void }) {
   const o = props.onboarding;
   /** T3.2 (§ 5 bis) : hors connexion, seuls « Mes devis » et les missions restent actifs ; aucune carte. */
   const offline = props.offlineSince ?? null;
@@ -194,6 +194,7 @@ export function Accueil(props: { me: Me; offlineSince?: number | null; onboardin
       {props.me.role === "ADMIN" && props.onReceived && <Net label="Factures reçues" onClick={props.onReceived} />}
       {props.me.role === "ADMIN" && props.onBank && <Net label="Ma banque" onClick={() => props.onBank?.("disponible")} />}
       {props.me.role === "ADMIN" && props.onCatalog && <Net label="Mon catalogue" onClick={props.onCatalog} />}
+      {props.me.role === "ADMIN" && props.onFolders && <Net label="Dossiers administratifs" onClick={props.onFolders} />}
       {props.me.role === "ADMIN" && props.onDocuments && <Net label="Signer un document" onClick={props.onDocuments} />}
       {offline !== null && <p className="text-base text-text-muted">Il faut du réseau pour les autres écrans.</p>}
       <SecondaryButton onClick={props.onLogout}>Me déconnecter</SecondaryButton>

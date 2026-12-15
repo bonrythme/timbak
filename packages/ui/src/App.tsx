@@ -1,4 +1,4 @@
-import type { AdminMissionDTO, ExternalDocumentDto, MissionDraft, TradePack } from "@timbak/shared";
+import type { AdminMissionDTO, ExternalDocumentDto, FolderDto, MissionDraft, TradePack } from "@timbak/shared";
 import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, ClientDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, StatusRequestBody } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient, errorMessage, type TokenStorage } from "./api/client.js";
@@ -29,6 +29,12 @@ import { DocumentSigne } from "./screens/documents/DocumentSigne.js";
 import { DOC_TEXT } from "./screens/documents/documents-text.js";
 import { EnvoyerDocument } from "./screens/documents/EnvoyerDocument.js";
 import { MesDocuments } from "./screens/documents/MesDocuments.js";
+import { DossierFiche } from "./screens/folders/DossierFiche.js";
+import { EnvoyerLien } from "./screens/folders/EnvoyerLien.js";
+import { FOLDER_TEXT } from "./screens/folders/folders-text.js";
+import { MesDossiers, NouveauDossier } from "./screens/folders/MesDossiers.js";
+import { MesListes } from "./screens/folders/MesListes.js";
+import { PieceDetail } from "./screens/folders/PieceDetail.js";
 import { SignerDocument, type SignBase } from "./screens/documents/SignerDocument.js";
 import { MesDevis } from "./screens/quotes/MesDevis.js";
 import { ReglagesDevis } from "./screens/quotes/ReglagesDevis.js";
@@ -128,6 +134,12 @@ type View =
   | { name: "document-signer"; id: string | null; base: SignBase }
   | { name: "document"; id: string; notice?: string | null }
   | { name: "document-envoi"; doc: ExternalDocumentDto; initial: QuoteEmailForm | null }
+  | { name: "dossiers" }
+  | { name: "dossier-nouveau"; clientId: string | null; missionId: string | null; back: View }
+  | { name: "dossier"; id: string; notice?: string | null }
+  | { name: "dossier-piece"; folder: FolderDto; pieceId: string }
+  | { name: "dossier-envoi"; folder: FolderDto; initial: QuoteEmailForm | null }
+  | { name: "listes-pieces"; back: View }
   | { name: "mission-form"; draft?: MissionDraft | null; mission?: AdminMissionDTO | null; back: View };
 
 export interface AppProps {
@@ -185,6 +197,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   const invoiceEmails = useRef(new Map<string, { invoice: InvoiceDetailDto; form: QuoteEmailForm }>());
   /** Envois de documents signés en délai d'annulation (T3.3). */
   const documentEmails = useRef(new Map<string, { doc: ExternalDocumentDto; form: QuoteEmailForm }>());
+  /** Envois du lien de dépôt en délai d'annulation (T3.3 étape 2). */
+  const folderEmails = useRef(new Map<string, { folder: FolderDto; form: QuoteEmailForm }>());
   // Statuts de factures reçues (T2.4 étape 3a) : demandés au serveur, qui envoie 5 s plus tard ; [Annuler] les retire.
   const receivedStatuses = useRef(new Map<string, string>());
 
@@ -227,6 +241,12 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     documentEmails.current.set(actionId, { doc, form });
     setScheduled((list) => [...list, { id: actionId, deadline: Date.now() + 5000, label: DOC_TEXT.sendScheduled }]);
     setView({ name: "document", id: doc.id });
+  }
+
+  function scheduleFolderEmail(folder: FolderDto, actionId: string, form: QuoteEmailForm) {
+    folderEmails.current.set(actionId, { folder, form });
+    setScheduled((list) => [...list, { id: actionId, deadline: Date.now() + 5000, label: FOLDER_TEXT.sendScheduled }]);
+    setView({ name: "dossier", id: folder.id });
   }
 
   function scheduleQuoteEmail(quote: QuoteDetailDto, actionId: string, form: QuoteEmailForm) {
@@ -451,6 +471,19 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       }
       return;
     }
+    const folderEmail = folderEmails.current.get(id);
+    if (folderEmail) {
+      folderEmails.current.delete(id);
+      try {
+        await api.cancelAction(id);
+        await api.rejectAction(id);
+        flash("Envoi annulé : rien n'est parti.", "info");
+        setView({ name: "dossier-envoi", folder: folderEmail.folder, initial: folderEmail.form });
+      } catch (e) {
+        flash(e instanceof ApiError && e.code === "TROP_TARD" ? "Trop tard, c'est déjà parti." : "Une erreur est survenue. Réessayez.", "info");
+      }
+      return;
+    }
     const receivedId = receivedStatuses.current.get(id);
     if (receivedId) {
       receivedStatuses.current.delete(id);
@@ -502,6 +535,10 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     }
     if (documentEmails.current.delete(id)) {
       // L'envoi part juste après le délai : l'état « Envoyé » est relu un peu plus tard.
+      for (const ms of [2500, 6000]) setTimeout(() => setRefreshKey((n) => n + 1), ms);
+    }
+    if (folderEmails.current.delete(id)) {
+      // L'envoi part juste après le délai : la date de partage du lien est relue un peu plus tard.
       for (const ms of [2500, 6000]) setTimeout(() => setRefreshKey((n) => n + 1), ms);
     }
     if (receivedStatuses.current.delete(id)) {
@@ -776,6 +813,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           missionsLabel={missionTexts(pack).list}
           onMissions={() => setView({ name: "missions" })}
           onDocuments={() => setView({ name: "document-signer", id: null, base: "latest" })}
+          onFolders={() => setView({ name: "dossiers" })}
           onLogout={() => void askLogout(view)}
         />
       );
@@ -836,6 +874,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
             )
           }
           onInvoice={async (quoteId) => setView({ name: "facture-brouillon", invoice: await api.invoiceFromQuote(quoteId) })}
+          onOpenFolder={(m) => setView({ name: "dossier-nouveau", clientId: m.clientId, missionId: m.id, back: { name: "mission", id: m.id } })}
           onBack={() => setView({ name: "missions" })}
         />
       );
@@ -1120,7 +1159,42 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           onOpenInvoice={(id) => void openInvoice(id)}
           missionLabel={missionTexts(pack).fromQuote}
           onMission={async (quote) => setView({ name: "mission-form", draft: await api.missionDraft(quote.id), back: { name: "devis-signe", quote } })}
+          onOpenFolder={(id) => setView({ name: "dossier", id })}
           onBack={() => setView({ name: "devis" })}
+        />
+      );
+    case "dossiers":
+      return <MesDossiers api={api} refreshKey={refreshKey} onOpen={(id) => setView({ name: "dossier", id })} onNew={() => setView({ name: "dossier-nouveau", clientId: null, missionId: null, back: { name: "dossiers" } })} onLists={() => setView({ name: "listes-pieces", back: { name: "dossiers" } })} onBack={() => void enter()} />;
+    case "dossier-nouveau":
+      return <NouveauDossier api={api} clientId={view.clientId} missionId={view.missionId} onOpened={(id) => setView({ name: "dossier", id })} onLists={() => setView({ name: "listes-pieces", back: view })} onBack={() => setView(view.back)} />;
+    case "listes-pieces":
+      return <MesListes api={api} tradePack={pack} onBack={() => setView(view.back)} />;
+    case "dossier":
+      return (
+        <DossierFiche
+          key={view.id}
+          api={api}
+          id={view.id}
+          refreshKey={refreshKey}
+          notice={view.notice ?? null}
+          sendPending={scheduled.some((s) => folderEmails.current.get(s.id)?.folder.id === view.id)}
+          onPiece={(folder, pieceId) => setView({ name: "dossier-piece", folder, pieceId })}
+          onSend={(folder) => setView({ name: "dossier-envoi", folder, initial: null })}
+          onCompleteCompany={() => api.me().then((me) => setView({ name: "parcours", me, only: "IDENTITY", then: view }), () => undefined)}
+          onBack={() => setView({ name: "dossiers" })}
+        />
+      );
+    case "dossier-piece":
+      return <PieceDetail key={view.pieceId} api={api} folder={view.folder} pieceId={view.pieceId} onChanged={(notice) => setView({ name: "dossier", id: view.folder.id, notice })} onBack={() => setView({ name: "dossier", id: view.folder.id })} />;
+    case "dossier-envoi":
+      return (
+        <EnvoyerLien
+          api={api}
+          folder={view.folder}
+          initial={view.initial}
+          onScheduled={(actionId, form) => scheduleFolderEmail(view.folder, actionId, form)}
+          onCompleteCompany={() => api.me().then((me) => setView({ name: "parcours", me, only: "IDENTITY", then: view }), () => undefined)}
+          onBack={() => setView({ name: "dossier", id: view.folder.id })}
         />
       );
     case "documents":
