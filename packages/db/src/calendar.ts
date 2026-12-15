@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
 import type { Db, Tx } from "./org-context.js";
-import { calendarBusy, calendarSources } from "./schema/planning.js";
+import { missions } from "./schema/missions.js";
+import { agendaFeeds, calendarBusy, calendarSources } from "./schema/planning.js";
 
 /*
  * Agendas lus (T4.1, ADR-044). L'adresse chiffrée n'est lue que par la lecture de l'agenda (`sourceForRefresh`) ;
@@ -115,4 +116,87 @@ export async function listOrgsWithCalendars(db: Db): Promise<string[]> {
     const rows = await tx.execute<{ id: string }>(sql`select o as id from calendar_private.orgs_with_sources() o`);
     return rows.map((r) => r.id);
   });
+}
+
+// ---------------------------------------------------------------- Flux publié des missions
+
+export interface AgendaFeedRow {
+  keyVersion: number;
+  tokenSha256: string;
+  showTitles: boolean;
+  revokedAt: Date | null;
+}
+
+export async function getAgendaFeed(tx: Tx): Promise<AgendaFeedRow | null> {
+  const [r] = await tx
+    .select({ keyVersion: agendaFeeds.keyVersion, tokenSha256: agendaFeeds.tokenSha256, showTitles: agendaFeeds.showTitles, revokedAt: agendaFeeds.revokedAt })
+    .from(agendaFeeds)
+    .limit(1);
+  return r ?? null;
+}
+
+/** Premier lien (version 1) ; rien si un flux existe déjà. `hashFor` calcule l'empreinte du jeton d'une version. */
+export async function ensureAgendaFeed(tx: Tx, hashFor: (keyVersion: number) => string): Promise<AgendaFeedRow> {
+  await tx.insert(agendaFeeds).values({ organizationId: orgId, keyVersion: 1, tokenSha256: hashFor(1) }).onConflictDoNothing();
+  return (await getAgendaFeed(tx))!;
+}
+
+/** [Nouveau lien] : version suivante, l'ancien lien ne marche plus ; le lien coupé redevient actif. */
+export async function renewAgendaFeed(tx: Tx, hashFor: (keyVersion: number) => string): Promise<AgendaFeedRow> {
+  const cur = await ensureAgendaFeed(tx, hashFor);
+  const v = cur.keyVersion + 1;
+  await tx.update(agendaFeeds).set({ keyVersion: v, tokenSha256: hashFor(v), revokedAt: null }).where(eq(agendaFeeds.organizationId, orgId));
+  return (await getAgendaFeed(tx))!;
+}
+
+/** [Couper le lien]. */
+export async function revokeAgendaFeed(tx: Tx, hashFor: (keyVersion: number) => string, now: Date): Promise<AgendaFeedRow> {
+  await ensureAgendaFeed(tx, hashFor);
+  await tx.update(agendaFeeds).set({ revokedAt: now }).where(and(eq(agendaFeeds.organizationId, orgId), sql`${agendaFeeds.revokedAt} IS NULL`));
+  return (await getAgendaFeed(tx))!;
+}
+
+export async function setAgendaFeedTitles(tx: Tx, hashFor: (keyVersion: number) => string, showTitles: boolean): Promise<AgendaFeedRow> {
+  await ensureAgendaFeed(tx, hashFor);
+  await tx.update(agendaFeeds).set({ showTitles }).where(eq(agendaFeeds.organizationId, orgId));
+  return (await getAgendaFeed(tx))!;
+}
+
+/**
+ * Entreprise d'un jeton (route publique, sans entreprise déclarée) : une seule fonction SECURITY DEFINER minimale,
+ * qui cherche l'empreinte dans l'index unique (ajustement 1 de Nicolas). Flux coupé ou inconnu : `null`.
+ */
+export async function resolveAgendaFeed(db: Db, tokenSha256: string): Promise<{ orgId: string; showTitles: boolean } | null> {
+  const rows = await db.execute<{ organization_id: string; show_titles: boolean }>(sql`select organization_id, show_titles from calendar_private.resolve_feed(${tokenSha256})`);
+  const r = rows[0];
+  return r ? { orgId: r.organization_id, showTitles: r.show_titles } : null;
+}
+
+export interface FeedMissionRow {
+  id: string;
+  title: string;
+  status: string;
+  scheduledOn: string;
+  startsAt: Date | null;
+  durationMinutes: number | null;
+  endsOn: string | null;
+}
+
+/** Missions du flux : non annulées, datées, qui recoupent [from, to] (dates locales). */
+export async function feedMissions(tx: Tx, from: string, to: string): Promise<FeedMissionRow[]> {
+  const rows = await tx
+    .select({
+      id: missions.id,
+      title: missions.title,
+      status: missions.status,
+      scheduledOn: missions.scheduledOn,
+      startsAt: missions.startsAt,
+      durationMinutes: missions.durationMinutes,
+      endsOn: missions.endsOn,
+    })
+    .from(missions)
+    .where(and(sql`${missions.status} <> 'ANNULEE'`, sql`${missions.scheduledOn} IS NOT NULL`, sql`${missions.scheduledOn} <= ${to}::date`, sql`coalesce(${missions.endsOn}, ${missions.scheduledOn}) >= ${from}::date`))
+    .orderBy(asc(missions.scheduledOn), asc(missions.startsAt))
+    .limit(2000);
+  return rows.map((r) => ({ ...r, scheduledOn: r.scheduledOn! }));
 }

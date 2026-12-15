@@ -38,7 +38,7 @@ const einvoice = {
 const fieldEnqueue = createBullFieldEnqueue(config.redisUrl);
 // File « dossiers » (T3.3 étape 2) : avis automatique sur chaque pièce reçue.
 const folderQueue = createBullFolderEnqueue(config.redisUrl);
-const server = buildServer({ db, config, email, directory, scheduler, documentReader, llm, transcriber, einvoice, fieldEnqueue, folderEnqueue: folderQueue.enqueue, depot: config.depot, logger: { level: config.isProduction ? "info" : "warn" } });
+const server = buildServer({ db, config, email, directory, scheduler, documentReader, llm, transcriber, einvoice, fieldEnqueue, folderEnqueue: folderQueue.enqueue, depot: config.depot, agenda: config.agenda, logger: { level: config.isProduction ? "info" : "warn" } });
 const port = Number(process.env["PORT"] ?? 3000);
 
 server.listen({ port, host: "0.0.0.0" }).catch((error: unknown) => {
