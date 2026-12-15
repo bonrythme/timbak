@@ -1,6 +1,7 @@
 import { reopenTarget, type AdminMissionDTO, type AdminReportDTO, type MissionStatus, type TradePack } from "@timbak/shared";
 import { useEffect, useState, type ReactNode } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
+import { offlineBanner, readThrough, type OfflineSession } from "../../offline/session.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
@@ -46,27 +47,30 @@ function ReportMedia(props: { api: ApiClient; missionId: string; report: AdminRe
  * Fiche d'une mission (T3.1) : infos, salariés, statut (À faire → Commencé → Terminé, ou Annulé ; Rouvrir) et
  * fil des remontées du plus récent au plus ancien, groupé par jour. Rien n'est modifiable ni supprimable dans le fil.
  */
-export function FicheMission(props: { api: ApiClient; pack: TradePack | null; id: string; refreshKey: number; capture?: (m: AdminMissionDTO) => ReactNode; onEdit: (m: AdminMissionDTO) => void; onBack: () => void }) {
+export function FicheMission(props: { api: ApiClient; offline?: OfflineSession | null; pack: TradePack | null; id: string; refreshKey: number; capture?: (m: AdminMissionDTO) => ReactNode; onEdit: (m: AdminMissionDTO) => void; onBack: () => void }) {
   const t = missionTexts(props.pack);
   const [m, setM] = useState<AdminMissionDTO | null>(null);
   const [reports, setReports] = useState<AdminReportDTO[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [cachedAt, setCachedAt] = useState<number | null>(null);
 
   useEffect(() => {
     let alive = true;
-    Promise.all([props.api.mission(props.id), props.api.missionReports(props.id)])
+    // T3.2 (§ 5 bis) : la fiche est gardée sur l'appareil ; le fil des envois demande le réseau.
+    Promise.all([readThrough(props.offline ?? null, `mission:${props.id}`, () => props.api.mission(props.id)), props.api.missionReports(props.id).catch(() => null)])
       .then(([mm, rr]) => {
         if (!alive) return;
-        setM(mm);
-        setReports(rr);
+        setM(mm.value);
+        setCachedAt(mm.fromCache ? mm.fetchedAt : null);
+        setReports(rr ?? []);
       })
       .catch((e) => alive && setError(errorMessage(e, "missions")));
     return () => {
       alive = false;
     };
-  }, [props.api, props.id, props.refreshKey]);
+  }, [props.api, props.offline, props.id, props.refreshKey]);
 
   async function go(to: MissionStatus) {
     setBusy(true);
@@ -107,6 +111,8 @@ export function FicheMission(props: { api: ApiClient; pack: TradePack | null; id
 
   return (
     <StepScreen step={null} title={m.title}>
+      {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt)}</Message>}
+      {cachedAt !== null && <p className="text-base text-text-body">Il faut du réseau pour voir les envois.</p>}
       <p className={`text-base font-semibold ${TONE_CLASS[st.tone]}`}>{st.text}</p>
       <dl className="flex flex-col gap-2 text-base">
         {m.clientName && <Info label="Client" value={m.clientName} />}

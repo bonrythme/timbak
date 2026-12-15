@@ -1,6 +1,7 @@
 import type { AdminMissionDTO, TradePack } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
+import { offlineBanner, readThrough, type OfflineSession } from "../../offline/session.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
@@ -8,24 +9,29 @@ import { frDate } from "../quotes/quote-label.js";
 import { missionStatusLabel, missionTexts, reportCountLabel } from "./missions-label.js";
 
 /** Mes chantiers (T3.1) : En cours / Terminés, un seul bouton principal « Nouveau chantier ». */
-export function MesMissions(props: { api: ApiClient; pack: TradePack | null; refreshKey: number; onOpen: (id: string) => void; onCreate: () => void; onBack: () => void }) {
+export function MesMissions(props: { api: ApiClient; offline?: OfflineSession | null; pack: TradePack | null; refreshKey: number; onOpen: (id: string) => void; onCreate: () => void; onBack: () => void }) {
   const t = missionTexts(props.pack);
   const [state, setState] = useState<"OPEN" | "CLOSED">("OPEN");
   const [rows, setRows] = useState<AdminMissionDTO[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [cachedAt, setCachedAt] = useState<number | null>(null);
 
   useEffect(() => {
     let alive = true;
     setRows(null);
     setError(null);
-    props.api
-      .missions(state)
-      .then((r) => alive && setRows(r))
+    // T3.2 (§ 5 bis) : sans réseau, la dernière liste gardée sur l'appareil.
+    readThrough(props.offline ?? null, `missions:${state}`, () => props.api.missions(state))
+      .then((r) => {
+        if (!alive) return;
+        setRows(r.value);
+        setCachedAt(r.fromCache ? r.fetchedAt : null);
+      })
       .catch((e) => alive && setError(errorMessage(e, "missions")));
     return () => {
       alive = false;
     };
-  }, [props.api, state, props.refreshKey]);
+  }, [props.api, props.offline, state, props.refreshKey]);
 
   const tab = (s: "OPEN" | "CLOSED", label: string) => (
     <button
@@ -41,6 +47,7 @@ export function MesMissions(props: { api: ApiClient; pack: TradePack | null; ref
 
   return (
     <StepScreen step={null} title={t.list}>
+      {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt)}</Message>}
       <div role="tablist" className="flex gap-2">
         {tab("OPEN", "En cours")}
         {tab("CLOSED", t.feminine ? "Terminées" : "Terminés")}

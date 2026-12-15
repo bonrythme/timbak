@@ -367,8 +367,10 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   async function openQuote(id: string) {
     try {
       const session = offlineRef.current;
-      const quote = session ? (await readThrough(session, `quote:${id}`, () => api.quote(id))).value : await api.quote(id);
       const local = session ? ((await session.store.drafts.list()).find((d) => d.quoteId === id) ?? null) : null;
+      // Sans réseau, un brouillon jamais ouvert en ligne n'a pas sa fiche en cache : celle de l'appareil suffit.
+      const quote = session ? await readThrough(session, `quote:${id}`, () => api.quote(id)).then((r) => r.value, (e: unknown) => (local ? null : Promise.reject(e))) : await api.quote(id);
+      if (!quote) return setView({ name: "devis-brouillon", quote: null, local });
       setView(quote.status === "BROUILLON" || local?.dirty ? { name: "devis-brouillon", quote, local } : { name: "devis-signe", quote });
     } catch (e) {
       flash(errorMessage(e), "info");
@@ -631,6 +633,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       readThrough(session, "catalog", () => api.catalog()),
       readThrough(session, "quote-settings", () => api.quoteSettings()),
     ]).catch(() => null);
+    const missions = await readThrough(session, "missions:OPEN", () => api.missions("OPEN")).catch(() => null);
+    for (const m of (missions?.value ?? []).slice(0, 30)) await readThrough(session, `mission:${m.id}`, () => api.mission(m.id)).catch(() => null);
     const quotes = await readThrough(session, "quotes", () => api.quotes()).catch(() => null);
     for (const q of (quotes?.value ?? []).filter((q) => q.status === "BROUILLON").slice(0, 20)) {
       await readThrough(session, `quote:${q.id}`, () => api.quote(q.id)).catch(() => null);
@@ -760,12 +764,13 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
         />
       );
     case "missions":
-      return <MesMissions api={api} pack={pack} refreshKey={refreshKey} onOpen={(id) => setView({ name: "mission", id })} onCreate={() => setView({ name: "mission-form", back: { name: "missions" } })} onBack={() => void enter()} />;
+      return <MesMissions api={api} offline={offline} pack={pack} refreshKey={refreshKey} onOpen={(id) => setView({ name: "mission", id })} onCreate={() => setView({ name: "mission-form", back: { name: "missions" } })} onBack={() => void enter()} />;
     case "mission":
       return (
         <FicheMission
           key={view.id}
           api={api}
+          offline={offline}
           pack={pack}
           id={view.id}
           refreshKey={refreshKey}
