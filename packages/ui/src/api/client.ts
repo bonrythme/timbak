@@ -114,18 +114,43 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
       if (!Number.isNaN(t)) offsetMs = clockOffsetMs(data.serverTime, Date.now());
     }
   };
-  async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: object): Promise<T> {
+  const unauthorized = new Set<() => void>();
+  /**
+   * 401 (revue I5, I6) : le jeton n'est oublié — et l'application prévenue, quel que soit l'écran — que s'il est
+   * encore celui de la requête. Une vieille requête de la personne d'avant ne déconnecte jamais la suivante.
+   */
+  function expired(token: string | null) {
+    if (!token || storage.getItem(TOKEN_KEY) !== token) return;
+    storage.removeItem(TOKEN_KEY);
+    unauthorized.forEach((f) => f());
+  }
+  /**
+   * Requête avec délai d'attente (revue I7) : sans réponse, elle finit comme une coupure (statut 0) et ne bloque
+   * jamais la file d'envoi. `signal` permet d'arrêter un envoi en cours (déconnexion, changement de personne).
+   */
+  async function send(url: string, init: RequestInit, timeoutMs: number, signal?: AbortSignal): Promise<Response> {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    const stop = () => ctl.abort();
+    signal?.addEventListener("abort", stop);
+    try {
+      if (signal?.aborted) throw new Error("arrêté");
+      return await fetch(url, { ...init, signal: ctl.signal });
+    } catch {
+      throw new ApiError(0, signal?.aborted ? "ARRETE" : "RESEAU");
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
+    }
+  }
+  async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: object, opt: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<T> {
     const token = storage.getItem(TOKEN_KEY);
     const headers: Record<string, string> = {};
     if (body) headers["content-type"] = "application/json";
     if (token) headers["authorization"] = `Bearer ${token}`;
-    let res: Response;
-    try {
-      res = await fetch(`${baseUrl}${path}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
-    } catch {
-      throw new ApiError(0, "RESEAU");
-    }
-    if (res.status === 401 && token) storage.removeItem(TOKEN_KEY);
+    // Délai large par défaut : certaines routes attendent l'assistant (dictée, analyse).
+    const res = await send(`${baseUrl}${path}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) }, opt.timeoutMs ?? 120_000, opt.signal);
+    if (res.status === 401) expired(token);
     if (res.status === 204) return undefined as T;
     const data: unknown = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -139,14 +164,9 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
   /** Image servie par l'API (signature, tampon) : `null` si absente (404) ou pas encore possible (409). */
   async function blob(path: string): Promise<Blob | null> {
     const token = storage.getItem(TOKEN_KEY);
-    let res: Response;
-    try {
-      res = await fetch(`${baseUrl}${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
-    } catch {
-      throw new ApiError(0, "RESEAU");
-    }
+    const res = await send(`${baseUrl}${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }, 120_000);
     if (res.status === 404 || res.status === 409) return null;
-    if (res.status === 401 && token) storage.removeItem(TOKEN_KEY);
+    if (res.status === 401) expired(token);
     if (!res.ok) throw new ApiError(res.status, "ERREUR");
     return res.blob();
   }
@@ -154,28 +174,18 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
   /** Envoie un PDF brut (import de factures, ADR-024). */
   async function postPdf<T>(path: string, pdf: Blob): Promise<T> {
     const token = storage.getItem(TOKEN_KEY);
-    let res: Response;
-    try {
-      res = await fetch(`${baseUrl}${path}`, { method: "POST", headers: { "content-type": "application/pdf", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: pdf });
-    } catch {
-      throw new ApiError(0, "RESEAU");
-    }
-    if (res.status === 401 && token) storage.removeItem(TOKEN_KEY);
+    const res = await send(`${baseUrl}${path}`, { method: "POST", headers: { "content-type": "application/pdf", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: pdf }, 300_000);
+    if (res.status === 401) expired(token);
     const data: unknown = await res.json().catch(() => ({}));
     if (!res.ok) throw new ApiError(res.status, typeof data === "object" && data !== null && "error" in data ? String(data.error) : "ERREUR");
     return data as T;
   }
 
   /** Photo ou vocal envoyé en octets bruts (T3.1) ; l'id créé ici rend un renvoi sans doublon. */
-  async function postMedia(path: string, body: Blob, headers: Record<string, string>): Promise<FieldReportDTO> {
+  async function postMedia(path: string, body: Blob, headers: Record<string, string>, signal?: AbortSignal): Promise<FieldReportDTO> {
     const token = storage.getItem(TOKEN_KEY);
-    let res: Response;
-    try {
-      res = await fetch(`${baseUrl}${path}`, { method: "POST", headers: { ...headers, ...(token ? { authorization: `Bearer ${token}` } : {}) }, body });
-    } catch {
-      throw new ApiError(0, "RESEAU");
-    }
-    if (res.status === 401 && token) storage.removeItem(TOKEN_KEY);
+    const res = await send(`${baseUrl}${path}`, { method: "POST", headers: { ...headers, ...(token ? { authorization: `Bearer ${token}` } : {}) }, body }, 60_000, signal);
+    if (res.status === 401) expired(token);
     const data: unknown = await res.json().catch(() => ({}));
     if (!res.ok) throw new ApiError(res.status, typeof data === "object" && data !== null && "error" in data ? String(data.error) : "ERREUR", res.status === 429 ? retryAfterOf(res) : undefined);
     return data as FieldReportDTO;
@@ -189,6 +199,11 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     hasSession: () => storage.getItem(TOKEN_KEY) !== null,
     /** Écart d'horloge connu (T3.2) ; null tant qu'aucune réponse ne l'a donné. */
     clockOffset: () => offsetMs,
+    /** Prévenu à chaque 401 du jeton courant, quel que soit l'écran qui l'a reçu (revue I6). */
+    onUnauthorized: (fn: () => void) => {
+      unauthorized.add(fn);
+      return () => void unauthorized.delete(fn);
+    },
     signup: (organizationName: string, displayName: string, email: string) =>
       call<{ ok: true }>("POST", "/auth/signup", { organizationName, displayName, email }),
     requestCode: (email: string) => call<{ ok: true }>("POST", "/auth/login/request", { email }),
@@ -196,12 +211,12 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     pair: async (code: string) => keep(await call<SessionResponse>("POST", "/auth/pair", { code })),
     logout: async () => {
       try {
-        await call<void>("POST", "/auth/logout", {});
+        await call<void>("POST", "/auth/logout", {}, { timeoutMs: 10_000 });
       } finally {
         storage.removeItem(TOKEN_KEY);
       }
     },
-    me: () => call<Me>("GET", "/me"),
+    me: () => call<Me>("GET", "/me", undefined, { timeoutMs: 20_000 }),
     team: () => call<TeamMember[]>("GET", "/team"),
     addFieldUser: (displayName: string) => call<PairingCodeResponse>("POST", "/team/field-users", { displayName }),
     newPairingCode: (userId: string) => call<PairingCodeResponse>("POST", `/team/${userId}/pairing-code`, {}),
@@ -256,13 +271,18 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     // Mode Terrain (T3.1) : salarié.
     fieldMissions: () => call<FieldMissionDTO[]>("GET", "/field/missions"),
     fieldMission: (id: string) => call<FieldMissionDTO>("GET", `/field/missions/${id}`),
-    sendReport: (missionId: string, r: { id: string; blob: Blob; capturedAt: string; durationMs: number | null }) =>
-      postMedia(`/missions/${missionId}/reports`, r.blob, {
-        "content-type": r.blob.type || "application/octet-stream",
-        "x-report-id": r.id,
-        "x-captured-at": r.capturedAt,
-        ...(r.durationMs !== null ? { "x-duration-ms": String(r.durationMs) } : {}),
-      }),
+    sendReport: (missionId: string, r: { id: string; blob: Blob; capturedAt: string; durationMs: number | null }, signal?: AbortSignal) =>
+      postMedia(
+        `/missions/${missionId}/reports`,
+        r.blob,
+        {
+          "content-type": r.blob.type || "application/octet-stream",
+          "x-report-id": r.id,
+          "x-captured-at": r.capturedAt,
+          ...(r.durationMs !== null ? { "x-duration-ms": String(r.durationMs) } : {}),
+        },
+        signal,
+      ),
     clients: async (archived = false) => (await call<{ clients: ClientDto[] }>("GET", `/clients${archived ? "?archived=1" : ""}`)).clients,
     createClient: (input: ClientInput) => call<ClientDto>("POST", "/clients", input),
     updateClient: (id: string, input: ClientInput) => call<ClientDto>("PUT", `/clients/${id}`, input),
@@ -273,10 +293,10 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     createQuote: (input: QuoteDraftInput) => call<QuoteDetailDto>("POST", "/quotes", input),
     saveQuote: (id: string, input: QuoteDraftInput) => call<QuoteDetailDto>("PUT", `/quotes/${id}`, input),
     /** Brouillon fait sur l'appareil (T3.2) : création idempotente, ou enregistrement avec garde de version. */
-    syncQuote: (d: { localDraftId: string; quoteId: string | null; input: QuoteDraftInput; baseEditedAt: string | null }, editedAt: string) =>
+    syncQuote: (d: { localDraftId: string; quoteId: string | null; input: QuoteDraftInput; baseEditedAt: string | null }, editedAt: string, signal?: AbortSignal) =>
       d.quoteId
-        ? call<QuoteDetailDto>("PUT", `/quotes/${d.quoteId}`, { ...d.input, editedAt, baseEditedAt: d.baseEditedAt })
-        : call<QuoteDetailDto>("POST", "/quotes", { ...d.input, localDraftId: d.localDraftId, editedAt, baseEditedAt: d.baseEditedAt }),
+        ? call<QuoteDetailDto>("PUT", `/quotes/${d.quoteId}`, { ...d.input, editedAt, baseEditedAt: d.baseEditedAt }, { timeoutMs: 30_000, ...(signal ? { signal } : {}) })
+        : call<QuoteDetailDto>("POST", "/quotes", { ...d.input, localDraftId: d.localDraftId, editedAt, baseEditedAt: d.baseEditedAt }, { timeoutMs: 30_000, ...(signal ? { signal } : {}) }),
     discardQuote: (id: string) => call<void>("POST", `/quotes/${id}/discard`, {}),
     /** Signature et tampon apposés par le serveur, à la demande du dirigeant connecté (niveau 3 : jamais l'assistant). */
     signAndStamp: (id: string, seen: { updatedAt: string; totalTtcCents: number }) => call<QuoteDetailDto>("POST", `/quotes/${id}/sign`, seen),

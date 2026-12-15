@@ -555,6 +555,10 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     setOffline(null);
     void onUnauthorized(backing, session).finally(() => setView({ name: "connexion" }));
   }
+  // Un 401 reçu par n'importe quel écran ferme la session et verrouille la base (revue I6, § 4.2).
+  const expiredRef = useRef(sessionExpired);
+  expiredRef.current = sessionExpired;
+  useEffect(() => api.onUnauthorized(() => expiredRef.current()), [api]);
   /** Démarrage ou retour sans réseau : écrans réduits, sur ce qui est en cache. */
   function goOffline(me: Me, fetchedAt: number | null) {
     setPack(me.organization.tradePack);

@@ -60,7 +60,7 @@ describe("file des remontées", () => {
     await store.outbox.put(item("a"));
     await engine.run();
     expect(await state(store, "a")).toMatchObject({ state: "ENVOYE", blob: null });
-    expect(sendReport).toHaveBeenCalledWith("m1", expect.objectContaining({ id: "a", capturedAt: "2026-12-15T09:00:00.000Z" }));
+    expect(sendReport).toHaveBeenCalledWith("m1", expect.objectContaining({ id: "a", capturedAt: "2026-12-15T09:00:00.000Z" }), expect.anything());
   });
 
   it("réseau coupé : 3 passages → 3 essais, rien perdu", async () => {
@@ -246,5 +246,26 @@ describe("écritures concurrentes sur l'appareil (revue I2)", () => {
     reply(quote("q1", "2026-12-15T12:00:00.000Z"));
     await Promise.all([pass, save]);
     expect(await store.drafts.get("d1")).toMatchObject({ input: input("v2"), dirty: true, state: "A_SYNCHRONISER", quoteId: "q1", baseEditedAt: "2026-12-15T12:00:00.000Z" });
+  });
+});
+
+describe("arrêt du moteur (revue I5)", () => {
+  it("stop() pendant un passage : l'envoi en cours est interrompu, rien d'autre ne part, aucun 401 signalé", async () => {
+    let started!: () => void;
+    const first = new Promise<void>((r) => (started = r));
+    const sendReport = vi.fn((_m: string, _r: unknown, signal?: AbortSignal) => {
+      started();
+      return new Promise<FieldReportDTO>((_ok, ko) => signal?.addEventListener("abort", () => ko(new ApiError(0, "ARRETE"))));
+    });
+    const { store, engine, onSession } = await setup({ sendReport });
+    await store.outbox.put(item("a", { capturedAtLocal: 1 }));
+    await store.outbox.put(item("b", { capturedAtLocal: 2 }));
+    const pass = engine.run();
+    await first;
+    engine.stop();
+    await pass;
+    expect(sendReport).toHaveBeenCalledTimes(1);
+    expect(onSession).not.toHaveBeenCalled();
+    expect(await state(store, "a")).toMatchObject({ state: "A_ENVOYER", attempts: 0 });
   });
 });

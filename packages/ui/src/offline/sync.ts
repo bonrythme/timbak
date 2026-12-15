@@ -8,9 +8,9 @@ import type { LocalDraft, OutboxItem, ScopedStore } from "./store.js";
  */
 
 export interface SyncApi {
-  sendReport(missionId: string, r: { id: string; blob: Blob; capturedAt: string; durationMs: number | null }): Promise<FieldReportDTO>;
+  sendReport(missionId: string, r: { id: string; blob: Blob; capturedAt: string; durationMs: number | null }, signal?: AbortSignal): Promise<FieldReportDTO>;
   /** POST /quotes (création idempotente) ou PUT /quotes/:id, avec l'heure corrigée et la version vue. */
-  syncQuote(d: LocalDraft, editedAt: string): Promise<QuoteDetailDto>;
+  syncQuote(d: LocalDraft, editedAt: string, signal?: AbortSignal): Promise<QuoteDetailDto>;
   /** Écart d'horloge connu (serveur − appareil), ou null. */
   clockOffset(): number | null;
 }
@@ -60,6 +60,8 @@ export function createSyncEngine(o: {
 }): SyncEngine {
   const isOnline = o.isOnline ?? (() => (globalThis.navigator as { onLine?: boolean } | undefined)?.onLine !== false);
   let forceDue = false;
+  // Arrêt (déconnexion, autre personne) : l'envoi en cours est interrompu, rien d'autre ne part (revue I5).
+  const halt = new AbortController();
   const now = o.now ?? Date.now;
   const newId = o.newId ?? (() => crypto.randomUUID());
   let running: Promise<void> | null = null;
@@ -74,6 +76,8 @@ export function createSyncEngine(o: {
   ): { patch: Partial<T>; outcome: Outcome; definitive: string | null } {
     const status = e instanceof ApiError ? e.status : 0;
     const code = e instanceof ApiError ? e.code : "RESEAU";
+    // Arrêté volontairement : ni essai compté, ni session signalée ; l'élément attend la prochaine ouverture.
+    if (stopped) return { patch: {} as Partial<T>, outcome: "STOP", definitive: null };
     const kind = classifyFailure(status);
     if (kind === "SESSION") {
       o.onSession();
@@ -94,7 +98,7 @@ export function createSyncEngine(o: {
     if (!i.blob) return "SUITE";
     await o.store.outbox.update(i.id, { state: "ENVOI" });
     try {
-      await o.api.sendReport(i.missionId, { id: i.id, blob: i.blob, capturedAt: correctedIso(i.capturedAtLocal, o.api.clockOffset()), durationMs: i.durationMs });
+      await o.api.sendReport(i.missionId, { id: i.id, blob: i.blob, capturedAt: correctedIso(i.capturedAtLocal, o.api.clockOffset()), durationMs: i.durationMs }, halt.signal);
       await o.store.outbox.markSent(i.id, now());
       o.onChange();
       return "SUITE";
@@ -108,7 +112,7 @@ export function createSyncEngine(o: {
 
   async function syncDraft(d: LocalDraft, queue: LocalDraft[]): Promise<Outcome> {
     try {
-      const q = await o.api.syncQuote(d, correctedIso(d.editedAtLocal, o.api.clockOffset()));
+      const q = await o.api.syncQuote(d, correctedIso(d.editedAtLocal, o.api.clockOffset()), halt.signal);
       // La saisie faite pendant l'envoi est relue au moment même de l'écriture (revue I2).
       await o.store.drafts.modify(d.localDraftId, (current) => mergeServerReply(current ?? d, d, q));
       o.onChange();
@@ -142,11 +146,11 @@ export function createSyncEngine(o: {
     forceDue = false;
     const due = (x: { nextTryAt: number }) => all || x.nextTryAt <= now();
     for (const i of (await o.store.outbox.list()).filter((x) => x.state === "A_ENVOYER" && due(x))) {
-      if ((await sendOne(i)) === "STOP") return;
+      if (stopped || (await sendOne(i)) === "STOP") return;
     }
     const queue = (await o.store.drafts.list()).filter((d) => d.dirty && d.state === "A_SYNCHRONISER" && due(d)).sort((a, b) => a.editedAtLocal - b.editedAtLocal);
     while (queue.length > 0) {
-      if ((await syncDraft(queue.shift()!, queue)) === "STOP") return;
+      if (stopped || (await syncDraft(queue.shift()!, queue)) === "STOP") return;
     }
   }
 
@@ -192,6 +196,7 @@ export function createSyncEngine(o: {
     },
     stop: () => {
       stopped = true;
+      halt.abort();
       if (timer) clearTimeout(timer);
     },
   };

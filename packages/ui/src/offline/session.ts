@@ -18,8 +18,13 @@ export interface OfflineSession {
   volatile: boolean;
   subscribe(fn: () => void): () => void;
   notify(): void;
+  /** Retour du réseau : `/me` relu (heure du serveur, session encore valable ?), puis tout repart. */
+  reconnect(): Promise<void>;
   close(): void;
 }
+
+/** Écart d'horloge appris en ligne, gardé pour un démarrage sans réseau (§ 6.3). */
+const CLOCK_KEY = "clock-offset";
 
 export async function startOfflineSession(o: {
   backing: OfflineStore;
@@ -27,6 +32,8 @@ export async function startOfflineSession(o: {
   organizationId: string | null;
   api: Pick<ApiClient, "sendReport" | "syncQuote" | "clockOffset">;
   onSession: () => void;
+  /** Relit `/me` (heure du serveur, session valable). */
+  refresh?: () => Promise<unknown>;
 }): Promise<OfflineSession> {
   let volatile = false;
   let store: ScopedStore;
@@ -41,13 +48,34 @@ export async function startOfflineSession(o: {
   await store.outbox.recover();
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((f) => f());
+  let savedOffset = (await store.cache.get<number>(CLOCK_KEY).catch(() => null))?.value ?? null;
+  const clockOffset = () => {
+    const live = o.api.clockOffset();
+    if (live === null) return savedOffset;
+    if (live !== savedOffset) {
+      savedOffset = live;
+      void store.cache.set(CLOCK_KEY, live, Date.now()).catch(() => undefined);
+    }
+    return live;
+  };
+  clockOffset();
   const engine = createSyncEngine({
     store,
-    api: { sendReport: (m, r) => o.api.sendReport(m, r), syncQuote: (d, at) => o.api.syncQuote(d, at), clockOffset: () => o.api.clockOffset() },
+    api: { sendReport: (m, r, signal) => o.api.sendReport(m, r, signal), syncQuote: (d, at, signal) => o.api.syncQuote(d, at, signal), clockOffset },
     onChange: notify,
     onSession: o.onSession,
   });
-  const online = () => engine.resume();
+  let closed = false;
+  async function reconnect() {
+    try {
+      await o.refresh?.();
+      clockOffset();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) return o.onSession();
+    }
+    if (!closed) engine.resume();
+  }
+  const online = () => void reconnect();
   const visible = () => {
     if (document.visibilityState === "visible") engine.kick();
   };
@@ -64,7 +92,9 @@ export async function startOfflineSession(o: {
       return () => listeners.delete(fn);
     },
     notify,
+    reconnect,
     close: () => {
+      closed = true;
       engine.stop();
       listeners.clear();
       if (typeof window !== "undefined") window.removeEventListener("online", online);
@@ -100,7 +130,12 @@ export const ME_KEY = "me";
 export async function bootOffline(o: { backing: OfflineStore; api: BootApi; onSession: () => void; nowMs?: number }): Promise<Boot> {
   const now = o.nowMs ?? Date.now();
   await sweepLockedScopes(o.backing, now).catch(() => undefined);
-  if (!o.api.hasSession()) return { kind: "CONNEXION", reason: "SANS_SESSION" };
+  if (!o.api.hasSession()) {
+    // Jeton retiré après un 401 vu par un écran : la personne mémorisée est verrouillée, son cache effacé (revue I6).
+    const cur = await o.backing.getCurrent().catch(() => null);
+    if (cur) await onUnauthorized(o.backing, null, cur.userId);
+    return { kind: "CONNEXION", reason: "SANS_SESSION" };
+  }
   let me: Me;
   try {
     me = await o.api.me();
@@ -113,7 +148,7 @@ export async function bootOffline(o: { backing: OfflineStore; api: BootApi; onSe
     const cur = await o.backing.getCurrent().catch(() => null);
     if (!cur) return { kind: "CONNEXION", reason: "HORS_LIGNE_INCONNU" };
     try {
-      const session = await startOfflineSession({ backing: o.backing, userId: cur.userId, organizationId: cur.organizationId, api: o.api, onSession: o.onSession });
+      const session = await startOfflineSession({ backing: o.backing, userId: cur.userId, organizationId: cur.organizationId, api: o.api, onSession: o.onSession, refresh: () => o.api.me() });
       const cached = await session.store.cache.get<Me>(ME_KEY);
       return { kind: "HORS_LIGNE", me: cached?.value ?? null, fetchedAt: cached?.fetchedAt ?? null, session };
     } catch (err) {
@@ -130,7 +165,7 @@ export async function openFor(backing: OfflineStore, me: Me, api: BootApi, onSes
   // Un verrou ne se lève que pour la personne qu'il protège (même identifiant renvoyé par /me).
   if ((await backing.getScope(me.user.id).catch(() => null))?.lockedAt != null) await unlockScope(backing, me.user.id);
   await backing.setCurrent({ userId: me.user.id, organizationId }).catch(() => undefined);
-  const session = await startOfflineSession({ backing, userId: me.user.id, organizationId, api, onSession });
+  const session = await startOfflineSession({ backing, userId: me.user.id, organizationId, api, onSession, refresh: () => api.me() });
   await session.store.cache.set(ME_KEY, me, nowMs).catch(() => undefined);
   return session;
 }

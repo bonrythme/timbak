@@ -138,3 +138,55 @@ describe("cache de lecture", () => {
     boot.session.close();
   });
 });
+
+describe("heure du téléphone fausse et démarrage sans réseau (revue I3)", () => {
+  it("l'écart d'horloge appris en ligne est gardé sur l'appareil et sert après un démarrage hors ligne", async () => {
+    const backing = createMemoryOfflineStore();
+    const online = fakeApi(async () => worker("u1"));
+    (online as unknown as { clockOffset: () => number | null }).clockOffset = () => -3_600_000;
+    const first = await bootOffline({ backing, api: online, onSession: () => undefined });
+    if (first.kind !== "EN_LIGNE") throw new Error("attendu en ligne");
+    first.session.close();
+    const sendReport = vi.fn(async () => ({}));
+    const offline = fakeApi(async () => Promise.reject(new ApiError(0, "RESEAU")));
+    (offline as unknown as { sendReport: unknown }).sendReport = sendReport;
+    const boot = await bootOffline({ backing, api: offline, onSession: () => undefined });
+    if (boot.kind !== "HORS_LIGNE") throw new Error("attendu hors ligne");
+    await boot.session.store.outbox.put({ ...item("x"), capturedAtLocal: Date.parse("2026-12-15T10:00:00Z"), nextTryAt: 0 });
+    await boot.session.engine.run();
+    expect(sendReport).toHaveBeenCalledWith("m1", expect.objectContaining({ capturedAt: "2026-12-15T09:00:00.000Z" }), expect.anything());
+    boot.session.close();
+  });
+
+  it("retour du réseau : /me relu avant d'envoyer ; 401 à ce moment → session close", async () => {
+    const backing = createMemoryOfflineStore();
+    const first = await bootOffline({ backing, api: fakeApi(async () => worker("u1")), onSession: () => undefined });
+    if (first.kind !== "EN_LIGNE") throw new Error("attendu en ligne");
+    first.session.close();
+    let answer: () => Promise<Me> = async () => Promise.reject(new ApiError(0, "RESEAU"));
+    const api = fakeApi(() => answer());
+    const onSession = vi.fn();
+    const boot = await bootOffline({ backing, api, onSession });
+    if (boot.kind !== "HORS_LIGNE") throw new Error("attendu hors ligne");
+    answer = async () => Promise.reject(new ApiError(401, "NON_CONNECTE"));
+    await boot.session.reconnect();
+    expect(onSession).toHaveBeenCalled();
+    boot.session.close();
+  });
+});
+
+describe("401 vu ailleurs que par le moteur (revue I6)", () => {
+  it("plus de jeton mais une personne mémorisée → sa base est verrouillée et son cache effacé au démarrage", async () => {
+    const backing = createMemoryOfflineStore();
+    const first = await bootOffline({ backing, api: fakeApi(async () => admin("u1")), onSession: () => undefined });
+    if (first.kind !== "EN_LIGNE") throw new Error("attendu en ligne");
+    await first.session.store.cache.set("clients", [1], 5);
+    first.session.close();
+    const boot = await bootOffline({ backing, api: fakeApi(async () => admin("u1"), false), onSession: () => undefined });
+    expect(boot.kind).toBe("CONNEXION");
+    expect((await backing.getScope("u1"))?.lockedAt).not.toBeNull();
+    expect(await backing.getCurrent()).toBeNull();
+    const raw = await backing.openRaw("u1");
+    expect(await raw.cache.get("clients")).toBeNull();
+  });
+});
