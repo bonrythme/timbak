@@ -4,6 +4,8 @@ import {
   getInvoicePdf,
   getQuotePdf,
   organizations,
+  readVersionFile,
+  recordDocumentEmailed,
   recordInvoiceEmailed,
   recordInvoiceReminded,
   recordQuoteEmailed,
@@ -50,7 +52,8 @@ export async function processActionJob(deps: ProcessDeps, job: ActionJob): Promi
   const loadQuotePdf = (quoteId: string) => withOrgContext(deps.db, system, (tx) => getQuotePdf(tx, quoteId));
   const loadInvoicePdf = (invoiceId: string) => withOrgContext(deps.db, system, (tx) => getInvoicePdf(tx, invoiceId));
   const loadReminderState = (invoiceId: string) => withOrgContext(deps.db, system, (tx) => reminderGuardState(tx, invoiceId));
-  const result = await executeAction(action.kind, action.payload, { email: deps.email, loadQuotePdf, loadInvoicePdf, loadReminderState }, claim.context);
+  const loadDocumentFile = (documentId: string, seq: number) => withOrgContext(deps.db, system, (tx) => readVersionFile(tx, documentId, seq));
+  const result = await executeAction(action.kind, action.payload, { email: deps.email, loadQuotePdf, loadInvoicePdf, loadReminderState, loadDocumentFile }, claim.context);
   await withOrgContext(deps.db, system, async (tx) => {
     await finishPendingAction(tx, { id: job.actionId, outcome: result.ok ? null : result.outcome });
     if (result.ok && action.kind === "QUOTE_EMAIL") {
@@ -64,6 +67,10 @@ export async function processActionJob(deps: ProcessDeps, job: ActionJob): Promi
     if (result.ok && action.kind === "INVOICE_REMINDER") {
       const p = parseActionPayload("INVOICE_REMINDER", action.payload);
       if (p.ok) await recordInvoiceReminded(tx, { invoiceId: p.payload.invoiceId, userId: action.approvedBy, sha256: p.payload.pdfSha256 });
+    }
+    if (result.ok && action.kind === "DOCUMENT_EMAIL") {
+      const p = parseActionPayload("DOCUMENT_EMAIL", action.payload);
+      if (p.ok) await recordDocumentEmailed(tx, { documentId: p.payload.documentId, userId: action.approvedBy, sha256: p.payload.sha256 });
     }
   });
   return result.ok ? "DONE" : "FAILED";

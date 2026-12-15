@@ -107,6 +107,9 @@ test("vocal → ce qu'a dit Karim + carte → [Marquer terminé] après 5 s → 
   await expect(page.getByText("Terminé", { exact: true })).toBeVisible();
   await expect(cards).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Préparer la facture" })).toBeVisible();
+  // Suivi T3.2 (Nicolas, 15/12) : « Préparer la facture » est l'action principale, « Rouvrir » passe en secondaire.
+  await expect(page.getByRole("button", { name: "Préparer la facture" })).toHaveAttribute("data-variant", "primary");
+  await expect(page.getByRole("button", { name: "Rouvrir" })).toHaveAttribute("data-variant", "secondary");
   await shot(page, "desktop-04-termine-facture");
 
   // Carte « Opportunité » : la dictée s'ouvre préremplie (rien n'est créé avant « Préparer le brouillon »).
@@ -114,8 +117,18 @@ test("vocal → ce qu'a dit Karim + carte → [Marquer terminé] après 5 s → 
   await expect(page.getByRole("heading", { name: "Dicter un devis" })).toBeVisible();
   await expect(page.locator("textarea")).toHaveValue("Pour Mme Payet : Le client demande aussi un devis pour la terrasse.");
   await shot(page, "desktop-05-devis-prerempli");
+  // « Retour » sans brouillon : la carte reste à valider (suivi T3.2).
   await page.getByRole("button", { name: "Retour", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Mme Payet" })).toBeVisible();
+  await expect(cards).toHaveCount(1);
+  // Brouillon réellement créé depuis la dictée : la carte disparaît.
+  await cards.getByRole("button", { name: "Préparer un devis" }).click();
+  await page.getByRole("button", { name: "Préparer le brouillon" }).click();
+  await expect(page.getByText("Brouillon préparé depuis votre dictée.", { exact: false })).toBeVisible();
+  await page.goto("/");
+  await page.getByRole("button", { name: "Mes chantiers" }).click();
+  await page.getByRole("tab", { name: "Terminés" }).click();
+  await page.getByRole("button", { name: /Mme Payet/ }).click();
   await expect(cards).toHaveCount(0);
 
   // Purge à 90 jours : le son est effacé, le texte reste.

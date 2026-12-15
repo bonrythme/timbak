@@ -1,5 +1,5 @@
-import { createDraft, getQuoteSettings, listCatalog, listClients, withOrgContext, type Db, type Role } from "@timbak/db";
-import { buildDraftFromDictation, dictationResponseSchema, dictationTextRequestSchema, quoteDraftInputSchema, type DictationResult } from "@timbak/shared";
+import { createDraft, getQuoteSettings, markOpportunityDone, listCatalog, listClients, withOrgContext, type Db, type Role } from "@timbak/db";
+import { buildDraftFromDictation, dictationAudioQuerySchema, dictationResponseSchema, dictationTextRequestSchema, quoteDraftInputSchema, type DictationResult } from "@timbak/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { meteredTranscriber } from "../ai/metered.js";
 import { runAgent } from "../ai/run-agent.js";
@@ -26,7 +26,7 @@ export interface DictationDeps {
 export function quoteDictationRoutes(app: FastifyInstance, deps: DictationDeps): void {
   const refuse = (reply: FastifyReply, status: number, error: string) => reply.code(status).send({ error });
 
-  async function draftFrom(auth: AuthContext, heard: string, reply: FastifyReply) {
+  async function draftFrom(auth: AuthContext, heard: string, reply: FastifyReply, suggestionId?: string) {
     if (!deps.llm) return refuse(reply, 503, "DICTEE_INDISPONIBLE");
     const ctx = { orgId: auth.orgId, userId: auth.userId, role: auth.role };
     const { catalog, clients, settings } = await withOrgContext(deps.db, ctx, async (tx) => ({
@@ -50,7 +50,11 @@ export function quoteDictationRoutes(app: FastifyInstance, deps: DictationDeps):
     if (built.draft.lines.length === 0) return refuse(reply, 422, "DICTEE_INCOMPRISE");
     const draft = quoteDraftInputSchema.safeParse(built.draft);
     if (!draft.success) return refuse(reply, 422, "DICTEE_INCOMPRISE");
-    const created = await withOrgContext(deps.db, ctx, (tx) => createDraft(tx, draft.data, auth.userId));
+    const created = await withOrgContext(deps.db, ctx, async (tx) => {
+      const c = await createDraft(tx, draft.data, auth.userId);
+      if (!("error" in c) && suggestionId) await markOpportunityDone(tx, { suggestionId, by: auth.userId, now: deps.now() });
+      return c;
+    });
     if ("error" in created) return refuse(reply, 422, "DICTEE_INCOMPRISE");
     reply.log.info({ lignes: built.draft.lines.length, aVerifier: built.unmatchedLines }, "devis dicté");
     return reply.code(201).send(dictationResponseSchema.parse({ quoteId: created.id, heard, unmatchedLines: built.unmatchedLines, clientHeard: built.clientHeard }));
@@ -59,7 +63,7 @@ export function quoteDictationRoutes(app: FastifyInstance, deps: DictationDeps):
   app.post("/quotes/dictation", { config: ADMIN_ONLY }, async (req, reply) => {
     const body = dictationTextRequestSchema.safeParse(req.body);
     if (!body.success) return refuse(reply, 400, "DONNEES_INVALIDES");
-    return draftFrom(authOf(req), body.data.text, reply);
+    return draftFrom(authOf(req), body.data.text, reply, body.data.suggestionId);
   });
 
   void app.register(async (scope) => {
@@ -68,6 +72,8 @@ export function quoteDictationRoutes(app: FastifyInstance, deps: DictationDeps):
 
     /** Audio brut ; durée annoncée par l'appareil dans `x-audio-seconds` (refus avant envoi au-delà de 5 min). */
     scope.post("/quotes/dictation/audio", { config: ADMIN_ONLY, bodyLimit: MAX_AUDIO_BYTES }, async (req, reply) => {
+      const query = dictationAudioQuerySchema.safeParse(req.query);
+      if (!query.success) return refuse(reply, 400, "DONNEES_INVALIDES");
       const audio = req.body;
       const rawSeconds = req.headers["x-audio-seconds"];
       const seconds = typeof rawSeconds === "string" && /^\d+(\.\d+)?$/.test(rawSeconds.trim()) ? Number(rawSeconds) : NaN;
@@ -89,7 +95,7 @@ export function quoteDictationRoutes(app: FastifyInstance, deps: DictationDeps):
       }
       const heard = t.text.trim();
       if (!heard) return refuse(reply, 422, "DICTEE_INCOMPRISE");
-      return draftFrom(auth, heard, reply);
+      return draftFrom(auth, heard, reply, query.data.suggestionId);
     });
   });
 }

@@ -18,3 +18,4 @@ export * from "./analytics/index.js";
 export * from "./expenses/index.js";
 export * from "./missions/index.js";
 export * from "./offline/index.js";
+export * from "./external-documents/index.js";

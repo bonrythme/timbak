@@ -14,8 +14,8 @@ export type SuggestionState = (typeof SUGGESTION_STATES)[number];
 export type StatusHint = "COMMENCEE" | "TERMINEE";
 
 export const MAX_FIELD_AI_ATTEMPTS = 3;
-/** Délai avant le 2e, puis le 3e essai (et la marge du 3e) : 1 min, 5 min, 30 min. */
-export const TRANSCRIBE_RETRY_DELAYS_MS = [60_000, 300_000, 1_800_000] as const;
+/** Délai avant le 2e, puis le 3e essai : 5 min, puis 30 min (Nicolas, 15/12). */
+export const TRANSCRIBE_RETRY_DELAYS_MS = [300_000, 1_800_000] as const;
 /** Une prise « en cours » depuis plus longtemps est reprise (worker arrêté au milieu). */
 export const FIELD_AI_CLAIM_STALE_MS = 10 * 60_000;
 export const VOCAL_RETENTION_DAYS = 90;
@@ -45,13 +45,12 @@ export interface NewSuggestion {
 /** Contexte de confiance (écrit par le dirigeant) : métier, mission, étapes, catalogue. Jamais aucun prix. */
 export function routingContext(input: {
   tradeLabel: string;
-  missionTitle: string;
   steps: readonly string[];
   catalog: readonly { id: string; label: string; unit: string }[];
 }): string {
   const steps = input.steps.length ? input.steps.map((s) => `- ${s}`).join("\n") : "(aucune)";
   const catalog = input.catalog.map((c) => `${c.id} | ${c.label} | ${c.unit}`).join("\n") || "(vide)";
-  return `Type de mission : ${input.tradeLabel}\nMission : ${input.missionTitle}\nÉtapes prévues :\n${steps}\nCatalogue (identifiant | nom | unité) :\n${catalog}`;
+  return `Type de mission : ${input.tradeLabel}\nÉtapes prévues :\n${steps}\nCatalogue (identifiant | nom | unité) :\n${catalog}`;
 }
 
 // eslint-disable-next-line no-control-regex

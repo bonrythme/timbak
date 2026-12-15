@@ -94,6 +94,12 @@ export function VerifierAvantEnvoi(props: {
                 </div>
               </>
             )}
+            {action.kind === "DOCUMENT_EMAIL" && (
+              <div className="flex flex-wrap gap-2">
+                <dt className="text-text-muted">Pièce jointe :</dt>
+                <dd className="break-all text-text-primary">{action.payload.fileName}</dd>
+              </div>
+            )}
             {action.kind === "INVOICE_REMINDER" && (
               <>
                 <div className="flex flex-wrap gap-2">

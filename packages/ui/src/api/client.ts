@@ -78,6 +78,12 @@ import type {
   MissionDraft,
   MissionInput,
   MissionStatus,
+  DocumentEmailDraft,
+  DocumentEmailRequest,
+  DocumentEmailResponse,
+  DocumentSignRequest,
+  ExternalDocumentDto,
+  ExternalDocumentListItemDto,
 } from "@timbak/shared";
 import { clockOffsetMs } from "@timbak/shared";
 import type { EinvoiceCheck } from "../screens/einvoice/outgoing-label.js";
@@ -173,9 +179,9 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
   }
 
   /** Envoie un PDF brut (import de factures, ADR-024). */
-  async function postPdf<T>(path: string, pdf: Blob): Promise<T> {
+  async function postPdf<T>(path: string, pdf: Blob, extra: Record<string, string> = {}): Promise<T> {
     const token = storage.getItem(TOKEN_KEY);
-    const res = await send(`${baseUrl}${path}`, { method: "POST", headers: { "content-type": "application/pdf", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: pdf }, 300_000);
+    const res = await send(`${baseUrl}${path}`, { method: "POST", headers: { ...extra, "content-type": "application/pdf", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: pdf }, 300_000);
     if (res.status === 401) expired(token);
     const data: unknown = await res.json().catch(() => ({}));
     if (!res.ok) throw new ApiError(res.status, typeof data === "object" && data !== null && "error" in data ? String(data.error) : "ERREUR");
@@ -313,6 +319,16 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     correctQuote: (id: string) => call<QuoteDetailDto>("POST", `/quotes/${id}/correct`, {}),
     quotePdf: (id: string) => blob(`/quotes/${id}/pdf`),
     // Envoi au client (T2.2 étape 2) : préparé ici, parti seulement après `approveAction` puis 5 s.
+    // Documents importés à signer (T3.3) : la pose de la signature ne part qu'après le bandeau de 5 s de l'écran.
+    importDocument: (pdf: Blob, title: string, clientId: string | null) =>
+      postPdf<ExternalDocumentDto>("/documents", pdf, { "x-document-title": encodeURIComponent(title), ...(clientId ? { "x-client-id": clientId } : {}) }),
+    documents: (archived = false, q = "") => call<ExternalDocumentListItemDto[]>("GET", `/documents?archived=${archived ? "1" : "0"}${q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ""}`),
+    document: (id: string) => call<ExternalDocumentDto>("GET", `/documents/${id}`),
+    documentFile: (id: string, seq: number) => blob(`/documents/${id}/versions/${seq}/file`),
+    signDocument: (id: string, req: DocumentSignRequest) => call<{ seq: number; sha256: string }>("POST", `/documents/${id}/sign`, req),
+    archiveDocument: (id: string) => call<void>("POST", `/documents/${id}/archive`, {}),
+    documentEmailDraft: (id: string) => call<DocumentEmailDraft>("GET", `/documents/${id}/email-draft`),
+    prepareDocumentEmail: (id: string, req: DocumentEmailRequest) => call<DocumentEmailResponse>("POST", `/documents/${id}/email`, req),
     quoteEmailDraft: (id: string) => call<QuoteEmailDraft>("GET", `/quotes/${id}/email-draft`),
     prepareQuoteEmail: (id: string, req: QuoteEmailRequest) => call<QuoteEmailResponse>("POST", `/quotes/${id}/email`, req),
     // Dictée d'un devis (T2.2 étape 2) : crée un brouillon, rien ne part.
@@ -396,12 +412,12 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     invoiceEmailDraft: (id: string) => call<InvoiceEmailDraft>("GET", `/invoices/${id}/email-draft`),
     prepareInvoiceEmail: (id: string, req: QuoteEmailRequest) => call<QuoteEmailResponse>("POST", `/invoices/${id}/email`, req),
 
-    dictateText: (text: string) => call<DictationResponse>("POST", "/quotes/dictation", { text }),
-    dictateAudio: async (audio: Blob, seconds: number): Promise<DictationResponse> => {
+    dictateText: (text: string, suggestionId?: string) => call<DictationResponse>("POST", "/quotes/dictation", suggestionId ? { text, suggestionId } : { text }),
+    dictateAudio: async (audio: Blob, seconds: number, suggestionId?: string): Promise<DictationResponse> => {
       const token = storage.getItem(TOKEN_KEY);
       let res: Response;
       try {
-        res = await fetch(`${baseUrl}/quotes/dictation/audio`, {
+        res = await fetch(`${baseUrl}/quotes/dictation/audio${suggestionId ? `?suggestionId=${encodeURIComponent(suggestionId)}` : ""}`, {
           method: "POST",
           headers: { "content-type": audio.type || "audio/webm", "x-audio-seconds": String(seconds), ...(token ? { authorization: `Bearer ${token}` } : {}) },
           body: audio,

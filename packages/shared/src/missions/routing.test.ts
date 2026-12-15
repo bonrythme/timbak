@@ -32,15 +32,15 @@ const card = (s: Partial<SuggestionDTO>): SuggestionDTO => ({
 });
 
 describe("routeur des remontées (T3.2 étape 2)", () => {
-  it("le contexte envoyé au modèle ne contient aucun prix", () => {
+  it("le contexte envoyé au modèle ne contient aucun prix ni titre de mission", () => {
     const text = routingContext({
       tradeLabel: "Chantier",
-      missionTitle: "Salle de bain Martin",
       steps: ["Dépose", "Pose"],
       catalog: [{ id: item, label: "Sac de colle 25 kg", unit: "u", unitPriceCents: 123456, purchasePriceCents: 98765 } as never],
     });
     expect(text).toContain("Sac de colle 25 kg");
-    expect(text).toContain("Salle de bain Martin");
+    expect(text).toContain("Dépose");
+    expect(text).not.toMatch(/Mission :/);
     expect(text).not.toMatch(/123456|98765|1234,56|€/);
   });
 
@@ -118,7 +118,7 @@ describe("routeur des remontées (T3.2 étape 2)", () => {
   });
 
   it("délais d'attente et purge à 90 jours", () => {
-    expect(TRANSCRIBE_RETRY_DELAYS_MS).toEqual([60_000, 300_000, 1_800_000]);
+    expect(TRANSCRIBE_RETRY_DELAYS_MS).toEqual([300_000, 1_800_000]);
     const t = new Date("2026-09-01T10:00:00Z");
     expect(isVocalPurgeDue(t, new Date(t.getTime() + 89 * 86_400_000))).toBe(false);
     expect(isVocalPurgeDue(t, new Date(t.getTime() + 90 * 86_400_000))).toBe(false);

@@ -8,7 +8,7 @@ export const STUCK_EXECUTING_MS = 600_000;
 /** Une action validée dont le réveil n'est pas venu depuis plus longtemps est replanifiée. */
 export const LOST_WAKEUP_MS = 60_000;
 
-export const ACTION_KINDS = ["EMAIL", "QUOTE_EMAIL", "INVOICE_EMAIL", "INVOICE_REMINDER"] as const;
+export const ACTION_KINDS = ["EMAIL", "QUOTE_EMAIL", "INVOICE_EMAIL", "INVOICE_REMINDER", "DOCUMENT_EMAIL"] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
 export const ACTION_OUTCOMES = ["REFUSE", "ERREUR", "INCERTAIN"] as const;
 export type ActionOutcome = (typeof ACTION_OUTCOMES)[number];
@@ -109,6 +109,30 @@ export const invoiceReminderPayloadSchema = z
   .strict();
 export type InvoiceReminderPayload = z.infer<typeof invoiceReminderPayloadSchema>;
 
+/**
+ * Envoi d'un document importé puis signé (T3.3, ADR-041). Le PDF n'est pas recopié : l'exécuteur relit la version
+ * `seq` et refuse d'envoyer si ses octets sont effacés ou si leur empreinte n'est plus `sha256`. Jamais proposé à l'IA.
+ */
+// eslint-disable-next-line no-control-regex
+const FILE_NAME_UNSAFE = /[\u0000-\u001f\u007f"\\/;]/;
+export const documentEmailPayloadSchema = z
+  .object({
+    documentId: z.uuid(),
+    seq: z.number().int().min(0),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    fileName: z
+      .string()
+      .min(5)
+      .max(120)
+      .refine((v) => v.endsWith(".pdf") && !FILE_NAME_UNSAFE.test(v), "nom de fichier interdit"),
+    to: z.email().max(254),
+    toName: line(100).optional(),
+    subject: emailSubjectSchema,
+    text: emailTextSchema,
+  })
+  .strict();
+export type DocumentEmailPayload = z.infer<typeof documentEmailPayloadSchema>;
+
 /** Types d'action dont le dirigeant peut ajuster l'objet et le texte. */
 export const ADJUSTABLE_KINDS = ["EMAIL", "INVOICE_REMINDER"] as const satisfies readonly ActionKind[];
 
@@ -117,6 +141,7 @@ export const actionPayloadSchemas = {
   QUOTE_EMAIL: quoteEmailPayloadSchema,
   INVOICE_EMAIL: invoiceEmailPayloadSchema,
   INVOICE_REMINDER: invoiceReminderPayloadSchema,
+  DOCUMENT_EMAIL: documentEmailPayloadSchema,
 } as const satisfies Record<ActionKind, z.ZodType>;
 export type ActionPayloadOf<K extends ActionKind> = z.infer<(typeof actionPayloadSchemas)[K]>;
 export type ActionPayload = ActionPayloadOf<ActionKind>;
@@ -135,6 +160,7 @@ export const pendingActionDtoSchema = z.discriminatedUnion("kind", [
   z.object({ ...actionDtoBase, kind: z.literal("QUOTE_EMAIL"), payload: quoteEmailPayloadSchema }).strict(),
   z.object({ ...actionDtoBase, kind: z.literal("INVOICE_EMAIL"), payload: invoiceEmailPayloadSchema }).strict(),
   z.object({ ...actionDtoBase, kind: z.literal("INVOICE_REMINDER"), payload: invoiceReminderPayloadSchema }).strict(),
+  z.object({ ...actionDtoBase, kind: z.literal("DOCUMENT_EMAIL"), payload: documentEmailPayloadSchema }).strict(),
 ]);
 export type PendingActionDto = z.infer<typeof pendingActionDtoSchema>;
 
