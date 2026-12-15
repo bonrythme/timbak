@@ -1,5 +1,6 @@
 import { normalizeName } from "@timbak/shared";
-import type { Llm, LlmRequest } from "./llm.js";
+import { FAKE_PIECE_SCHEMA, fakePieceVerdict } from "./fake-piece-verdict.js";
+import { messageText, type Llm, type LlmRequest } from "./llm.js";
 
 /**
  * Développement et tests de bout en bout uniquement (`MISTRAL_MODE=fake`) : imite la dictée d'un devis sans aucun
@@ -24,7 +25,8 @@ function fakeInsights(system: string) {
 const CATALOG_LINE = /^([0-9a-f-]{36}) \| (.+) \| ([A-Z0-9_]+)$/gm;
 
 function dictatedText(req: LlmRequest): string {
-  const raw = req.messages.find((m) => m.role === "user" && m.content.startsWith("<untrusted_data"))?.content ?? "";
+  const m = req.messages.find((x) => x.role === "user" && messageText(x).startsWith("<untrusted_data"));
+  const raw = m ? messageText(m) : "";
   return raw.replace(/^<untrusted_data[^>]*>\n?/, "").replace(/\n?<\/untrusted_data>$/, "").trim();
 }
 
@@ -47,7 +49,12 @@ export function createDictationFakeLlm(model = "mistral-small-latest"): Llm {
   return {
     model,
     async complete(req) {
-      const system = req.messages.find((m) => m.role === "system")?.content ?? "";
+      const sys = req.messages.find((x) => x.role === "system");
+      const system = sys ? messageText(sys) : "";
+      if (req.schemaName === FAKE_PIECE_SCHEMA) {
+        const v = fakePieceVerdict(system);
+        return v.ok ? { ...v, usage: { inputTokens: 900, outputTokens: 30 } } : v;
+      }
       if (system.includes(FIGURES)) return { ok: true, json: { step: { kind: "final", final: fakeInsights(system) } }, usage: { inputTokens: 300, outputTokens: 60 } };
       const text = dictatedText(req);
       if (system.includes(ROUTING)) return { ok: true, json: { step: { kind: "final", final: fakeRouting(text) } }, usage: { inputTokens: 200, outputTokens: 30 } };

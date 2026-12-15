@@ -1,4 +1,4 @@
-import { activityInsightsSchema, dictationResultSchema, routingResultSchema, emailSubjectSchema, MAX_STEPS, STOCK_UNITS, type ToolName } from "@timbak/shared";
+import { activityInsightsSchema, aiVerdictSchema, dictationResultSchema, routingResultSchema, emailSubjectSchema, MAX_STEPS, STOCK_UNITS, type ToolName } from "@timbak/shared";
 import { z } from "zod";
 
 /**
@@ -104,4 +104,17 @@ export const FIELD_ROUTING: AiTask = Object.freeze({
   finalSchema: z.toJSONSchema(routingResultSchema),
   finalZod: routingResultSchema,
   maxTokens: 600,
+});
+
+/**
+ * Avis sur une pièce déposée par un client (T3.3 étape 2, ADR-042) : facultatif, aucun outil, une seule réponse
+ * (appel direct par le compteur, sans boucle d'agent). Seulement un avis : le dirigeant tranche toujours.
+ */
+export const PIECE_CHECK = Object.freeze({
+  name: "dossier_controle",
+  essential: false,
+  schemaName: "avis_piece",
+  finalSchema: z.toJSONSchema(aiVerdictSchema),
+  finalZod: aiVerdictSchema,
+  maxTokens: 400,
 });

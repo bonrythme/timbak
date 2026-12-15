@@ -2,6 +2,7 @@ import { formatCents, invoiceAttachmentName, quoteAttachmentName, type PendingAc
 import { useEffect, useState } from "react";
 import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
 import { Notice, PrimaryButton, Screen, SecondaryButton } from "../../components/ui.js";
+import { shownText } from "./ActionsListe.js";
 
 /** Message simple selon le refus du serveur. */
 function approveError(e: unknown): string {
@@ -63,6 +64,8 @@ export function VerifierAvantEnvoi(props: {
     }
   }
 
+  // Lien de dépôt plus valable (révoqué, renouvelé, expiré) : rien à valider, le dossier propose un nouveau lien.
+  const expired = action?.kind === "DEPOT_EMAIL" && !action.linkUrl;
   return (
     <Screen title="Vérifier avant envoi">
       {error && <Notice tone="warning">{error}</Notice>}
@@ -113,16 +116,19 @@ export function VerifierAvantEnvoi(props: {
               </>
             )}
           </dl>
+          {expired && <Notice tone="warning">Ce lien n'est plus valable : créez un nouveau lien depuis le dossier.</Notice>}
           <p className="whitespace-pre-wrap break-words rounded-[16px] border border-[var(--border-card)] bg-chrome-surface p-4 text-base text-text-primary">
-            {action.payload.text}
+            {shownText(action)}
           </p>
           <div className="flex gap-3">
-            {(action.kind === "EMAIL" || action.kind === "INVOICE_REMINDER") && <SecondaryButton onClick={() => props.onAdjust(action)}>Ajuster</SecondaryButton>}
+            {(action.kind === "EMAIL" || action.kind === "INVOICE_REMINDER" || (action.kind === "DEPOT_EMAIL" && !expired)) && <SecondaryButton onClick={() => props.onAdjust(action)}>Ajuster</SecondaryButton>}
             <SecondaryButton onClick={() => void reject()}>Ignorer</SecondaryButton>
           </div>
-          <PrimaryButton type="button" disabled={busy} onClick={() => void approve()}>
-            Valider et envoyer
-          </PrimaryButton>
+          {!expired && (
+            <PrimaryButton type="button" disabled={busy} onClick={() => void approve()}>
+              Valider et envoyer
+            </PrimaryButton>
+          )}
         </>
       )}
       <SecondaryButton onClick={props.onDone}>Retour</SecondaryButton>

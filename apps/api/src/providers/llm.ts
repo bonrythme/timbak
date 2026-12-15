@@ -2,9 +2,17 @@
  * Interface neutre du modèle de langage (T1.3, ADR-023) : le reste du code ne connaît pas le fournisseur.
  * Toujours en sortie structurée (schéma JSON imposé) ; le résultat est revalidé par l'appelant.
  */
+/** Partie d'un message : texte, ou image passée en octets (T3.3, avis sur les pièces) ; le module du fournisseur la traduit. */
+export type LlmContentPart = { type: "text"; text: string } | { type: "image"; mime: "image/jpeg" | "image/png"; data: Uint8Array };
 export interface LlmMessage {
   role: "system" | "user" | "assistant";
-  content: string;
+  /** Texte seul (cas courant) ou parties texte et image (message `user` seulement). */
+  content: string | LlmContentPart[];
+}
+
+/** Texte d'un message (les images sont ignorées) : pour les faux de développement et de test. */
+export function messageText(m: LlmMessage): string {
+  return typeof m.content === "string" ? m.content : m.content.map((p) => (p.type === "text" ? p.text : "")).join("\n");
 }
 export interface LlmRequest {
   messages: LlmMessage[];

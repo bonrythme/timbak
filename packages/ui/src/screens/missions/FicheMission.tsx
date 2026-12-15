@@ -71,6 +71,8 @@ export function FicheMission(props: {
   onOpenItem?: (itemId: string) => void;
   /** « Préparer la facture » d'une mission terminée reliée à un devis accepté non facturé. */
   onInvoice?: (quoteId: string) => Promise<void>;
+  /** T3.3 étape 2 : ouvrir un dossier administratif pour le client de cette mission. */
+  onOpenFolder?: (m: AdminMissionDTO) => void;
 }) {
   const t = missionTexts(props.pack);
   const [m, setM] = useState<AdminMissionDTO | null>(null);
@@ -341,6 +343,11 @@ export function FicheMission(props: {
         {reopen && (
           <Button variant={invoiceable && m.quoteId && props.onInvoice ? "secondary" : "primary"} disabled={busy} onClick={() => void go(reopen)}>
             Rouvrir
+          </Button>
+        )}
+        {m.clientId && props.onOpenFolder && (
+          <Button variant="secondary" disabled={busy} onClick={() => props.onOpenFolder?.(m)}>
+            Ouvrir un dossier administratif
           </Button>
         )}
         {open && (

@@ -1,3 +1,4 @@
+import type { DepotLinkConfig } from "./folders/depot-link.js";
 import { hasPrice } from "@timbak/shared";
 import { createBrevoSender } from "./providers/brevo.js";
 import { createConsoleSender, type EmailSender } from "./providers/email.js";
@@ -39,6 +40,29 @@ export interface Config {
   einvoice:
     | { mode: "off" | "fake"; tokenKey: Buffer; dailyActivations: number }
     | { mode: "sandbox" | "production"; clientId: string; clientSecret: string; redirectUri: string; tokenKey: Buffer; dailyActivations: number };
+  /** Lien de dépôt des dossiers administratifs (T3.3, ADR-042) : absent = dossiers utilisables, lien indisponible. */
+  depot: DepotLinkConfig | null;
+}
+
+/**
+ * `DEPOT_PUBLIC_URL` + `DEPOT_LINK_SECRET` (≥ 32 octets) + `DEPOT_LINK_KEY_VERSION` (1 par défaut). En production,
+ * l'un sans l'autre est refusé, et la page publique exige `TRUST_PROXY` (sinon les limites par adresse IP
+ * s'appliqueraient au proxy). Le secret n'est jamais journalisé.
+ */
+export function loadDepot(env: NodeJS.ProcessEnv, isProduction: boolean): DepotLinkConfig | null {
+  const url = env["DEPOT_PUBLIC_URL"]?.trim() || "";
+  const secret = env["DEPOT_LINK_SECRET"] ?? "";
+  if (!url && !secret) return null;
+  if (!url || !secret) {
+    if (isProduction) throw new Error("DEPOT_PUBLIC_URL et DEPOT_LINK_SECRET vont ensemble.");
+    return null;
+  }
+  if (Buffer.byteLength(secret, "utf8") < 32) throw new Error("DEPOT_LINK_SECRET doit faire au moins 32 octets.");
+  if (isProduction && !/^https:\/\/[^\s#?]+$/.test(url)) throw new Error("DEPOT_PUBLIC_URL doit être une adresse https.");
+  if (isProduction && !/^\d+$/.test(env["TRUST_PROXY"] ?? "")) throw new Error("La page de dépôt exige TRUST_PROXY en production.");
+  const kv = env["DEPOT_LINK_KEY_VERSION"]?.trim() || "1";
+  if (!/^[1-9]\d{0,3}$/.test(kv)) throw new Error("DEPOT_LINK_KEY_VERSION doit être un entier positif.");
+  return { publicUrl: url.replace(/\/+$/, ""), secret: Buffer.from(secret, "utf8"), keyVersion: Number(kv) };
 }
 
 /** Clé de développement du mode simulé seulement (aucune donnée réelle n'est chiffrée avec). */
@@ -112,6 +136,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const einvoice = loadEinvoice(env, isProduction);
   return {
     einvoice,
+    depot: loadDepot(env, isProduction),
     sirene,
     ai: { llm, transcriber, documents },
     appDatabaseUrl,

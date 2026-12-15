@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { invoiceAttachmentName, parseActionPayload, quoteAttachmentName, type ActionKind } from "@timbak/shared";
+import { invoiceAttachmentName, LINK_MARK, parseActionPayload, quoteAttachmentName, type ActionKind } from "@timbak/shared";
 import type { EmailSender, SendResult } from "../providers/email.js";
 
 /**
@@ -16,6 +16,11 @@ export interface ExecutorDeps {
   loadReminderState?: (invoiceId: string) => Promise<{ status: string; balanceCents: number; excluded: boolean } | null>;
   /** Octets d'une version d'un document signé (null si effacés), relus dans l'entreprise de l'action (T3.3). */
   loadDocumentFile?: (documentId: string, seq: number) => Promise<{ sha256: string; content: Uint8Array | null } | null>;
+  /**
+   * Lien de dépôt relu juste avant l'envoi (T3.3, ADR-042) : adresse du lien actif s'il est encore valable (null
+   * sinon), dossier rangé, pièces encore à demander.
+   */
+  loadDepotState?: (folderId: string) => Promise<{ archived: boolean; linkId: string | null; url: string | null; openPieceIds: string[] } | null>;
 }
 /** Ce que le serveur ajoute au contenu validé (jamais modifiable par l'IA) : nom de l'entreprise, adresse de réponse. */
 export interface ExecutionContext {
@@ -114,6 +119,22 @@ const executors: Record<ActionKind, Executor> = {
       ...context,
       attachments: [{ name: p.fileName, content: file.content }],
     });
+  },
+  /**
+   * Lien de dépôt (T3.3, ADR-042) : le repère du texte est remplacé par l'adresse seulement ici. Rien ne part si le
+   * dossier est rangé, si le lien n'est plus celui validé (révoqué, renouvelé, expiré, secret changé) ou si les
+   * pièces à demander ne sont plus exactement celles listées dans le message.
+   */
+  DEPOT_EMAIL: async (payload, deps, context) => {
+    const parsed = parseActionPayload("DEPOT_EMAIL", payload);
+    if (!parsed.ok || !deps.loadDepotState) return { ok: false, outcome: "ERREUR" };
+    const p = parsed.payload;
+    const state = await deps.loadDepotState(p.folderId).catch(() => null);
+    if (!state || state.archived || state.linkId !== p.linkId || !state.url) return { ok: false, outcome: "ERREUR" };
+    const open = [...state.openPieceIds].sort();
+    const listed = [...p.pieceIds].sort();
+    if (open.length === 0 || open.length !== listed.length || open.some((id, i) => id !== listed[i])) return { ok: false, outcome: "ERREUR" };
+    return deps.email.sendEmail({ to: p.to, toName: p.toName, subject: p.subject, text: p.text.replace(LINK_MARK, state.url), ...context });
   },
 };
 

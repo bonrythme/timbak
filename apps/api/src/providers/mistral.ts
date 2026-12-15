@@ -1,5 +1,5 @@
 import type { DocumentReader, DocumentReadResult } from "./document-reader.js";
-import type { Llm, LlmResult } from "./llm.js";
+import type { Llm, LlmMessage, LlmResult } from "./llm.js";
 
 /**
  * Seul point d'entrée vers Mistral AI (CLAUDE.md §8, ADR-015, ADR-023). Adresse européenne uniquement.
@@ -10,6 +10,8 @@ import type { Llm, LlmResult } from "./llm.js";
  *  - lecture de document (ADR-024) : `POST /v1/ocr`, PDF en ligne `document_url: "data:application/pdf;base64,…"`
  *    (sans l'API Files, absente de l'adresse UE), `pages` (base 0), `document_annotation_format` (json_schema strict),
  *    réponse imposée dans `document_annotation` (chaîne JSON), pages lues dans `usage_info.pages_processed`.
+ *  - vision (docs.mistral.ai « Vision », consultée le 15/12/2026) : contenu en parties, image en
+ *    `{ type: "image_url", image_url: "data:image/jpeg;base64,…" }` (chaîne), JPEG ou PNG, 10 Mo et 8 images au plus.
  * Aucun nouvel essai automatique (sauf lecture de document : un seul, page 0, si les pages demandées sont refusées),
  * aucun corps d'erreur lu, aucun contenu journalisé.
  */
@@ -18,6 +20,15 @@ const TIMEOUT_MS = 30_000;
 
 const headers = (apiKey: string) => ({ authorization: `Bearer ${apiKey}`, "content-type": "application/json", accept: "application/json" });
 const isCount = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+
+/** Seul endroit qui traduit une image en partie `image_url` de Mistral. */
+function toMistralMessage(m: LlmMessage): object {
+  if (typeof m.content === "string") return { role: m.role, content: m.content };
+  return {
+    role: m.role,
+    content: m.content.map((p) => (p.type === "text" ? { type: "text", text: p.text } : { type: "image_url", image_url: `data:${p.mime};base64,${Buffer.from(p.data).toString("base64")}` })),
+  };
+}
 
 export function createMistralLlm(o: { apiKey: string; model: string; fetchFn?: typeof fetch }): Llm {
   const fetchFn = o.fetchFn ?? fetch;
@@ -32,7 +43,7 @@ export function createMistralLlm(o: { apiKey: string; model: string; fetchFn?: t
           signal: AbortSignal.timeout(TIMEOUT_MS),
           body: JSON.stringify({
             model: o.model,
-            messages: req.messages,
+            messages: req.messages.map(toMistralMessage),
             temperature: 0,
             max_tokens: req.maxTokens,
             response_format: { type: "json_schema", json_schema: { name: req.schemaName, schema: req.schema, strict: true } },

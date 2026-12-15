@@ -73,13 +73,13 @@ export async function seedQuoteReadyOrg(owner: DbHandle, label: string): Promise
 export const fakeQuotePdf = async (f: FrozenQuote, png: Uint8Array): Promise<Uint8Array> => new TextEncoder().encode(`%PDF-1.7 ${f.number} ${f.totalTtcCents} ${png.length} `.padEnd(200, "x"));
 
 /** Devis signé d'une ligne (189 € HT, TVA normale), pour un client donné. Entreprise préparée par `seedQuoteReadyOrg`. */
-export async function seedSignedQuote(app: DbHandle, org: SeededOrg, o: { clientEmail?: string | null; now?: Date } = {}): Promise<{ quoteId: string; clientId: string; number: string; sha256: string }> {
+export async function seedSignedQuote(app: DbHandle, org: SeededOrg, o: { clientEmail?: string | null; now?: Date; catalogItemIds?: string[] } = {}): Promise<{ quoteId: string; clientId: string; number: string; sha256: string }> {
   const ctx = { orgId: org.orgId, userId: org.adminId, role: "ADMIN" as const };
   return withOrgContext(app.db, ctx, async (tx) => {
     const client = await createClient(tx, { name: "Mme Payet", email: o.clientEmail ?? null, phone: null, addressLine1: "1 chemin", addressLine2: null, postalCode: "97410", city: "Saint-Pierre" }, org.adminId);
     const draft = await createDraft(
       tx,
-      { clientId: client.id, site: null, note: null, validityDays: 30, depositBp: null, lines: [{ catalogItemId: null, label: "Radiateur 1500 W", unit: "PIECE", qtyMilli: 1000, unitPriceCents: 18_900, vatCategory: "NORMAL" }] },
+      { clientId: client.id, site: null, note: null, validityDays: 30, depositBp: null, lines: (o.catalogItemIds ?? [null]).map((catalogItemId) => ({ catalogItemId, label: "Radiateur 1500 W", unit: "PIECE" as const, qtyMilli: 1000, unitPriceCents: 18_900, vatCategory: "NORMAL" as const })) },
       org.adminId,
     );
     if ("error" in draft) throw new Error(draft.error);

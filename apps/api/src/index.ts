@@ -6,6 +6,7 @@ import { createDictationFakeLlm } from "./providers/llm-fake-dictation.js";
 import { offDirectory, createSireneDirectory } from "./providers/sirene.js";
 import { createFakeDirectory } from "./providers/sirene-fake.js";
 import { createBullFieldEnqueue } from "./field-ai/bull-field.js";
+import { createBullFolderEnqueue } from "./folders/bull-folders.js";
 import { buildServer } from "./server.js";
 
 const config = loadConfig(process.env);
@@ -35,7 +36,9 @@ const einvoice = {
 
 // File « terrain » (T3.2 étape 2) : le worker met les vocaux par écrit et les range.
 const fieldEnqueue = createBullFieldEnqueue(config.redisUrl);
-const server = buildServer({ db, config, email, directory, scheduler, documentReader, llm, transcriber, einvoice, fieldEnqueue, logger: { level: config.isProduction ? "info" : "warn" } });
+// File « dossiers » (T3.3 étape 2) : avis automatique sur chaque pièce reçue.
+const folderQueue = createBullFolderEnqueue(config.redisUrl);
+const server = buildServer({ db, config, email, directory, scheduler, documentReader, llm, transcriber, einvoice, fieldEnqueue, folderEnqueue: folderQueue.enqueue, depot: config.depot, logger: { level: config.isProduction ? "info" : "warn" } });
 const port = Number(process.env["PORT"] ?? 3000);
 
 server.listen({ port, host: "0.0.0.0" }).catch((error: unknown) => {

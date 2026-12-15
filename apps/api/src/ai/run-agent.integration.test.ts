@@ -149,10 +149,10 @@ describe("exécuteur d'agent borné", () => {
     expect(sent.messages[0]!.role).toBe("system");
     expect(sent.messages[0]!.content).not.toContain("pirate");
     expect(sent.messages[0]!.content).toContain("Menuiserie Hoarau");
-    const user = sent.messages.find((m) => m.content.includes("pirate"))!;
+    const user = sent.messages.find((m) => String(m.content).includes("pirate"))!;
     expect(user.role).toBe("user");
-    expect(user.content.startsWith('<untrusted_data origin="email">')).toBe(true);
-    expect(user.content.match(/<\/untrusted_data>/g)).toHaveLength(1);
+    expect(String(user.content).startsWith('<untrusted_data origin="email">')).toBe(true);
+    expect(String(user.content).match(/<\/untrusted_data>/g)).toHaveLength(1);
     const schema = JSON.stringify(sent.schema);
     expect(schema).toContain("create_draft_email");
     expect(schema).not.toContain("pay_invoice");

@@ -2,9 +2,10 @@ import { createDb } from "@timbak/db";
 import { createBullScheduler } from "./actions/bull-scheduler.js";
 import { startReminderWorker } from "./actions/reminder-job.js";
 import { startActionWorker } from "./actions/worker-runtime.js";
-import { assertAiReady, einvoicePlatformFor, emailSenderFor, fieldTranscriberFor, llmFor, loadConfig } from "./config.js";
+import { assertAiReady, checkDocumentsReady, documentReaderFor, einvoicePlatformFor, emailSenderFor, fieldTranscriberFor, llmFor, loadConfig } from "./config.js";
 import { startEinvoiceWorker } from "./einvoice/bull-einvoice.js";
 import { startFieldWorker } from "./field-ai/bull-field.js";
+import { startFolderWorker } from "./folders/bull-folders.js";
 import { createDictationFakeLlm } from "./providers/llm-fake-dictation.js";
 
 /** Worker des actions validées (T1.2, ADR-022), lancé à part de l'API : un redémarrage de l'API ne coupe pas un envoi. */
@@ -19,6 +20,7 @@ const worker = startActionWorker({
   redisUrl: config.redisUrl,
   scheduler,
   sweepEveryMs: 60_000,
+  depot: config.depot,
   log: (event, fields) => console.log(JSON.stringify({ worker: event, ...fields })),
 });
 // Factures électroniques (T2.4 étape 3a, ADR-032) : lecture toutes les 15 minutes et envois de statuts.
@@ -46,6 +48,16 @@ const fieldWorker = await startFieldWorker({
   llm: config.ai.llm.mode === "fake" ? createDictationFakeLlm() : llmFor(config),
   log: (event, fields) => console.log(JSON.stringify({ terrain: event, ...fields })),
 });
+// Pièces reçues des clients (T3.3 étape 2, ADR-042) : avis automatique facultatif (ADR-011), rattrapage 5 min.
+const folderLlm = config.ai.llm.mode === "fake" ? createDictationFakeLlm() : llmFor(config);
+const folderReader = (await checkDocumentsReady(config)) ? documentReaderFor(config) : null;
+const folderWorker = await startFolderWorker({
+  db,
+  redisUrl: config.redisUrl,
+  llm: folderLlm,
+  reader: folderReader,
+  log: (event, fields) => console.log(JSON.stringify({ dossiers: event, ...fields })),
+});
 console.log(JSON.stringify({ worker: "pret" }));
 
 let stopping = false;
@@ -56,6 +68,7 @@ async function stop(): Promise<void> {
   await einvoiceWorker?.close();
   await reminderWorker.close();
   await fieldWorker.close();
+  await folderWorker.close();
   await scheduler.close();
   await closeDb();
   process.exit(0);

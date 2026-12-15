@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { ADJUSTABLE_KINDS, CANCEL_WINDOW_MS, LOST_WAKEUP_MS, STUCK_EXECUTING_MS, parseActionPayload, payloadHashInput, type ActionKind, type ActionOutcome } from "@timbak/shared";
+import { ADJUSTABLE_KINDS, CANCEL_WINDOW_MS, linkMarkCount, LOST_WAKEUP_MS, STUCK_EXECUTING_MS, parseActionPayload, payloadHashInput, type ActionKind, type ActionOutcome } from "@timbak/shared";
 import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import type { Db, Tx } from "./org-context.js";
 import { pendingActionEvents, pendingActions } from "./schema/index.js";
@@ -114,15 +114,17 @@ export async function withdrawPendingAction(tx: Tx, id: string): Promise<boolean
   return true;
 }
 
-/** Ajuster (email, relance d'impayé — ADR-035) : objet et texte seulement ; destinataire, montant et pièce ne changent pas. */
+/** Ajuster (email, relance d'impayé — ADR-035, lien de dépôt — ADR-042) : objet et texte seulement ; destinataire, montant et pièce ne changent pas. */
 export async function adjustPendingAction(
   tx: Tx,
   input: { id: string; userId: string; subject: string; text: string },
-): Promise<{ ok: true; row: PendingActionRow } | Refusal<"INTROUVABLE" | "DEJA_TRAITEE">> {
+): Promise<{ ok: true; row: PendingActionRow } | Refusal<"INTROUVABLE" | "DEJA_TRAITEE" | "LIEN_MANQUANT">> {
   const row = await lockAction(tx, input.id);
   if (!row) return { ok: false, reason: "INTROUVABLE" };
   const kind = ADJUSTABLE_KINDS.find((k) => k === row.kind);
   if (row.status !== "PENDING_APPROVAL" || !kind) return { ok: false, reason: "DEJA_TRAITEE" };
+  // Lien de dépôt (ADR-042) : le texte ajusté doit garder le repère du lien exactement une fois.
+  if (kind === "DEPOT_EMAIL" && linkMarkCount(input.text) !== 1) return { ok: false, reason: "LIEN_MANQUANT" };
   const parsed = parseActionPayload(kind, { ...(row.payload as object), subject: input.subject, text: input.text });
   if (!parsed.ok) throw new Error("adjustPendingAction : contenu invalide");
   const sha = payloadSha256(kind, parsed.payload);

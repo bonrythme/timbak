@@ -1,3 +1,5 @@
+import { FAKE_PIECE_SCHEMA, fakePieceVerdict } from "./fake-piece-verdict.js";
+
 /**
  * Interface neutre de lecture de document (ADR-024) : le reste du code ne connaît pas le fournisseur.
  * Toujours avec une réponse imposée (schéma JSON) ; le résultat est revalidé par l'appelant.
@@ -45,7 +47,11 @@ export function createFakeDocumentReader(script: unknown[] | "from-pdf", model =
       if (script === "from-pdf") {
         const text = new TextDecoder("utf-8").decode(req.pdf);
         const at = text.indexOf(FAKE_DOCUMENT_MARKER);
-        if (at < 0) return { ok: true, json: structuredClone(DEMO_INVOICE), pages: 1 };
+        if (at < 0) {
+          if (req.schemaName !== FAKE_PIECE_SCHEMA) return { ok: true, json: structuredClone(DEMO_INVOICE), pages: 1 };
+          const v = fakePieceVerdict(req.prompt);
+          return v.ok ? { ...v, pages: 1 } : v;
+        }
         const line = text.slice(at + FAKE_DOCUMENT_MARKER.length).split(/\r?\n/)[0] ?? "";
         try {
           return { ok: true, json: JSON.parse(line), pages: 1 };

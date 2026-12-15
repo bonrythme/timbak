@@ -38,6 +38,8 @@ export function DevisSigne(props: {
   /** Devis accepté : préparer une mission (T3.1), libellé au métier (« Créer le chantier »). */
   onMission?: (q: QuoteDetailDto) => Promise<void>;
   missionLabel?: string;
+  /** Dossier administratif ouvert à l'accord (T3.3) : l'ouvrir. */
+  onOpenFolder?: (folderId: string) => void;
   onBack: () => void;
 }) {
   const q = props.quote;
@@ -163,6 +165,16 @@ export function DevisSigne(props: {
               À commander : {x.label} × {formatQuantity(x.missingMilli, x.unit)}
             </p>
           ))}
+          {r.folderId && (
+            <p className="text-base text-text-body">
+              Dossier administratif ouvert.{" "}
+              {props.onOpenFolder && (
+                <Button variant="link" onClick={() => props.onOpenFolder?.(r.folderId!)}>
+                  Voir le dossier
+                </Button>
+              )}
+            </p>
+          )}
         </section>
       )}
       {q.status === "REMPLACE" && <p className="text-base text-text-muted">Ce devis a été remplacé par une version corrigée.</p>}
