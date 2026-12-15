@@ -198,6 +198,10 @@ export const quoteDetailDtoSchema = z
     deposits: z
       .array(z.object({ id: z.uuid(), number: z.string().nullable(), totalTtcCents: z.number().int().nullable(), state: z.enum(["BROUILLON", "A_PAYER", "EN_RETARD", "PAYEE", "ANNULEE_PAR_AVOIR", "A_REMBOURSER"]) }).strict()),
     updatedAt: z.string(),
+    /** Dernière modification voulue (T3.2, ADR-039) : la base de la garde de version des brouillons. */
+    editedAt: z.string(),
+    /** Identifiant local du brouillon s'il a été créé sur un appareil (T3.2), sinon null. */
+    localDraftId: z.uuid().nullable(),
     /** Dernier envoi réussi au client (T2.2 étape 2). */
     lastEmail: lastEmailSchema.nullable(),
   })
