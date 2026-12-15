@@ -103,7 +103,7 @@ describe("Missions : routes du dirigeant", () => {
       contactPhone: null,
       steps: ["Radiateur 1500 W"],
     });
-    expect(d.body).not.toMatch(/Cents|qty|18900|189/i);
+    expect(d.body.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>")).not.toMatch(/Cents|qty|18900|189/i);
     const c = await req(t, "POST", "/missions", token, d.json());
     expect(c.statusCode).toBe(201);
     expect((await req(t, "GET", `/missions/${c.json().id}`, token)).json().quoteNumber).toBe(q.number);

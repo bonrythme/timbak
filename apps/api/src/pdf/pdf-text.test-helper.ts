@@ -5,7 +5,9 @@ const CP1252: Record<number, string> = { 0x80: "€", 0x8c: "Œ", 0x9c: "œ", 0x
 export function pdfTexts(pdf: Uint8Array): string[] {
   const s = Buffer.from(pdf).toString("latin1");
   const out: string[] = [];
-  const re = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  // pdf-lib écrit « stream\n…\nendstream » : un « \r » juste avant appartient aux données compressées (sinon un flux
+  // qui finit par l'octet 0x0D était tronqué et son texte perdu, une fois sur quelques centaines).
+  const re = /stream\r?\n([\s\S]*?)\nendstream/g;
   for (let m = re.exec(s); m; m = re.exec(s)) {
     const raw = Buffer.from(m[1]!, "latin1");
     let content: string;
@@ -34,7 +36,7 @@ export interface TextRun {
 export function pdfTextRuns(pdf: Uint8Array): TextRun[] {
   const s = Buffer.from(pdf).toString("latin1");
   const out: TextRun[] = [];
-  for (const m of s.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+  for (const m of s.matchAll(/stream\r?\n([\s\S]*?)\nendstream/g)) {
     let content: string;
     try {
       content = inflateSync(Buffer.from(m[1]!, "latin1")).toString("latin1");

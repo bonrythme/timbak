@@ -338,4 +338,11 @@ describe("préparation des relances", () => {
     expect(await as(B, (tx) => withdrawStaleReminders(tx, i.invoiceId), "SYSTEM")).toBe(0);
     expect(await prepare(A, "2027-01-18")).toMatchObject({ prepared: 1 });
   });
+
+  it("client archivé (Classeur, ADR-043) : ses relances d'impayés continuent", async () => {
+    const o = await org("RelArch");
+    const i = await sentInvoice(o);
+    await as(o, (tx) => tx.update(clients).set({ archivedAt: new Date() }).where(eq(clients.id, i.clientId)));
+    expect(await prepare(o, "2027-01-18")).toEqual({ prepared: 1, missingEmail: [] });
+  });
 });

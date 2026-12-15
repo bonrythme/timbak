@@ -158,4 +158,11 @@ describe("relances des dossiers incomplets (T3.3 tâche 10)", () => {
     await runRe("2026-07-05");
     expect((await reminders(f.folderId)).map((x) => x.step)).toEqual([1]);
   });
+
+  it("client archivé (Classeur, ADR-043) : son dossier ouvert est toujours relancé", async () => {
+    const f = await folder(A, { sharedOn: "2026-08-03" });
+    await owner.db.execute(sql`update clients set archived_at = now() where id = (select client_id from folders where id = ${f.folderId})`);
+    await run("2026-08-06");
+    expect((await reminders(f.folderId)).map((x) => x.step)).toEqual([1]);
+  });
 });

@@ -1,5 +1,5 @@
 import cors from "@fastify/cors";
-import type { Db } from "@timbak/db";
+import type { Db, FolderStore } from "@timbak/db";
 import type { Server } from "node:http";
 import Fastify, { type FastifyError, type FastifyHttpOptions, type FastifyInstance, type FastifyServerOptions } from "fastify";
 import type { ActionScheduler } from "./actions/scheduler.js";
@@ -11,6 +11,8 @@ import { bankRoutes } from "./routes/bank.js";
 import { analyticsRoutes } from "./routes/analytics.js";
 import { expensesRoutes } from "./routes/expenses.js";
 import { microRoutes } from "./routes/micro.js";
+import { classeurRoutes } from "./routes/classeur.js";
+import { exportRoutes } from "./routes/exports.js";
 import { quoteRoutes } from "./routes/quotes.js";
 import { documentRoutes } from "./routes/documents.js";
 import { folderRoutes } from "./routes/folders.js";
@@ -61,6 +63,10 @@ export interface ServerDeps {
   depot?: DepotLinkConfig | null;
   /** Avis automatique sur les pièces déposées (T3.3, ADR-042) : absent = pas d'avis. */
   folderEnqueue?: FolderEnqueue | null;
+  /** Plafond du ZIP « Pour mon comptable » (ADR-043), 300 Mo par défaut ; réglable pour les tests. */
+  exportMaxBytes?: number;
+  /** Lecture des fichiers de dossiers pendant l'export (tests : lecture lente pour couper au milieu). */
+  exportStore?: FolderStore;
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
@@ -156,6 +162,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   aiBudgetRoutes(app, { db: deps.db, now });
   catalogRoutes(app, { db: deps.db, now });
   quoteRoutes(app, { db: deps.db, now, buildPdf: buildQuotePdf });
+  classeurRoutes(app, { db: deps.db, now });
+  exportRoutes(app, { db: deps.db, now, ...(deps.exportMaxBytes === undefined ? {} : { maxBytes: deps.exportMaxBytes }), ...(deps.exportStore ? { store: deps.exportStore } : {}) });
   invoiceRoutes(app, {
     db: deps.db,
     now,

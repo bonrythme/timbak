@@ -20,3 +20,5 @@ export * from "./missions/index.js";
 export * from "./offline/index.js";
 export * from "./external-documents/index.js";
 export * from "./folders/index.js";
+export * from "./classeur/index.js";
+export * from "./zip/index.js";

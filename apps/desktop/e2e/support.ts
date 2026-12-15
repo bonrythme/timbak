@@ -65,7 +65,30 @@ export const FAKE_SIRETS = { plombierReunion: "99900000100019", boutiqueMetropol
 export const FORBIDDEN_WORDS = /\b(SIRENE|Sirene|NAF|API|RLS|OCR|Factur-X|DSP2|BIC)\b/;
 
 /** Crée un compte dirigeant et connecte la page ; s'arrête au premier écran du parcours d'inscription. */
+/**
+ * Donne à la page une adresse réseau fictive à elle (en-tête du proxy, l'API e2e tourne avec TRUST_PROXY=1) pour toutes
+ * les routes de connexion : la suite complète reste sous le plafond d'essais par adresse, qui n'est pas affaibli pour les
+ * tests (cause du parcours Desktop instable du 15/12 : « Trop d'essais » après une vingtaine d'inscriptions).
+ */
+export async function ownAddress(page: Page): Promise<void> {
+  const ip = `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}`;
+  await page.route("**/auth/**", (route) => route.continue({ headers: { ...route.request().headers(), "x-forwarded-for": ip } }));
+}
+
+/**
+ * Quitte la session du navigateur sans course : la page en cours est d'abord fermée (about:blank), sinon un appel encore
+ * en vol de l'ancienne page part sans jeton et laisse une erreur 401 dans la console.
+ */
+export async function leaveSession(page: Page): Promise<void> {
+  await page.goto("about:blank");
+  await page.goto("/");
+  await page.evaluate(() => window.localStorage.clear());
+  await page.goto("about:blank");
+  await page.goto("/");
+}
+
 export async function signupAndLogin(page: Page, name: string, email = uniqueEmail(name.toLowerCase())): Promise<string> {
+  await ownAddress(page);
   await page.goto("/");
   await page.getByRole("button", { name: "Créer mon compte" }).click();
   await page.getByLabel("Nom de votre entreprise").fill(`Entreprise de ${name}`);
@@ -196,6 +219,7 @@ export async function signupViaApi(page: Page, request: APIRequestContext, name:
   const verify = await request.post(`${API}/auth/login/verify`, { headers, data: { email, code: await lastCodeFor(email) } });
   if (!verify.ok()) throw new Error(`connexion par l'API : ${verify.status()}`);
   const { token } = (await verify.json()) as { token: string };
+  await ownAddress(page);
   await page.goto("/");
   await page.evaluate((t) => window.localStorage.setItem("timbak.session", t), token);
   await page.reload();

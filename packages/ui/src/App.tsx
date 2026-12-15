@@ -1,4 +1,4 @@
-import type { AdminMissionDTO, ExternalDocumentDto, FolderDto, MissionDraft, TradePack } from "@timbak/shared";
+import type { AdminMissionDTO, ExternalDocumentDto, FolderDto, MissionDraft, OverviewLine, OverviewSection, SearchGroup, SearchItem, TradePack } from "@timbak/shared";
 import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, ClientDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, StatusRequestBody } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient, errorMessage, type TokenStorage } from "./api/client.js";
@@ -10,6 +10,11 @@ import { VerifierAvantEnvoi } from "./screens/actions/VerifierAvantEnvoi.js";
 import { Accueil, type MissingEmailHome, type RefusedHome } from "./screens/Accueil.js";
 import { Screen } from "./components/ui.js";
 import { ClientRapide } from "./screens/quotes/ClientRapide.js";
+import { CLIENTS_TEXT } from "./screens/clients/clients-text.js";
+import { FicheClient } from "./screens/clients/FicheClient.js";
+import { MesClients } from "./screens/clients/MesClients.js";
+import { Recherche } from "./screens/clients/Recherche.js";
+import { PourMonComptable } from "./screens/export/PourMonComptable.js";
 import { CodeAcces } from "./screens/CodeAcces.js";
 import { Connexion } from "./screens/Connexion.js";
 import { Equipe } from "./screens/Equipe.js";
@@ -85,7 +90,12 @@ type View =
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
   | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; offlineSince?: number | null; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null }
-  | { name: "client-fiche"; client: ClientDto }
+  | { name: "client-fiche"; client: ClientDto; back?: View }
+  | { name: "clients"; archived: boolean }
+  | { name: "client"; id: string }
+  | { name: "client-nouveau" }
+  | { name: "recherche"; q: string }
+  | { name: "comptable"; company: string }
   | { name: "banque-import" }
   | { name: "banque-pointer" }
   | { name: "banque-dispo" }
@@ -152,6 +162,8 @@ export interface AppProps {
 }
 
 const acceptKey = (quoteId: string) => `devis-accord-${quoteId}`;
+/** Listes vers lesquelles reviennent les écrans de pièces (devis, factures, dossiers…). */
+const LIST_VIEWS = new Set<View["name"]>(["devis", "factures", "dossiers", "missions", "documents", "recues"]);
 /** Actions sur une facture en délai d'annulation (rien n'est envoyé au serveur avant la fin des 5 s). */
 type InvoiceStep = "emission" | "avoir" | "correction" | "paiement";
 /** Brouillon : une facture d'acompte s'ouvre sur son choix de montant, les autres sur leurs lignes. */
@@ -177,7 +189,24 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   /** Session hors-ligne de la personne connectée (T3.2) : sa file d'envoi, ses brouillons, son cache. */
   const [offline, setOffline] = useState<OfflineSession | null>(null);
   const offlineRef = useRef<OfflineSession | null>(null);
-  const [view, setView] = useState<View>({ name: "chargement" });
+  const [view, setViewState] = useState<View>({ name: "chargement" });
+  /**
+   * Classeur (ADR-043) : une pièce ouverte depuis la fiche client ou la recherche y revient par « Retour ». Les écrans
+   * existants reviennent à leur liste ; ce retour-là est redirigé une fois vers l'écran d'origine.
+   */
+  const returnTo = useRef<View | null>(null);
+  const lastQuery = useRef("");
+  const setView = (v: View | ((prev: View) => View)) => {
+    if (typeof v !== "function") {
+      const back = returnTo.current;
+      if (back && LIST_VIEWS.has(v.name)) {
+        returnTo.current = null;
+        return setViewState(back);
+      }
+      if (v.name === "accueil" || v.name === "client" || v.name === "recherche") returnTo.current = null;
+    }
+    setViewState(v);
+  };
   // Envois validés en délai d'annulation (bandeau), et message bref après coup.
   const [scheduled, setScheduled] = useState<Scheduled[]>([]);
   /** Étapes dont le bandeau est fini mais dont la réponse du serveur n'est pas encore arrivée. */
@@ -387,13 +416,13 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   }
 
   /** T3.2 (§ 6) : un nouveau devis naît sur l'appareil, puis part au serveur (même hors ligne). */
-  async function newQuote() {
+  async function newQuote(clientId: string | null = null) {
     const session = offlineRef.current;
     if (!session) throw new Error("Session pas prête.");
     const { value: settings } = await readThrough(session, "quote-settings", () => api.quoteSettings());
     const local = await saveLocalDraft(
       session.store,
-      { localDraftId: crypto.randomUUID(), quoteId: null, baseEditedAt: null, input: { clientId: null, site: null, note: null, validityDays: settings.validityDays, depositBp: settings.depositBp, lines: [] } },
+      { localDraftId: crypto.randomUUID(), quoteId: null, baseEditedAt: null, input: { clientId, site: null, note: null, validityDays: settings.validityDays, depositBp: settings.depositBp, lines: [] } },
       Date.now(),
     );
     session.notify();
@@ -593,6 +622,33 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     if (declaration && late && late.start !== declaration.period.start) declaration = await api.microDeclaration(late.start).catch(() => declaration);
     const thresholds = await api.microThresholds().catch(() => null);
     return { today, declaration, thresholds };
+  }
+
+  /** Ouvre une pièce depuis la fiche client ou la recherche ; « Retour » y ramène. */
+  function openFrom(back: View, open: () => void) {
+    open();
+    returnTo.current = back;
+  }
+  function openLine(clientId: string, section: OverviewSection, l: OverviewLine) {
+    const back: View = { name: "client", id: clientId };
+    openFrom(back, () => {
+      if (section === "QUOTES") void openQuote(l.id);
+      else if (section === "INVOICES") void openInvoice(l.id);
+      else if (section === "FOLDERS") setView({ name: "dossier", id: l.id });
+      else if (section === "MISSIONS") setView({ name: "mission", id: l.id });
+      else setView({ name: "document", id: l.id });
+    });
+  }
+  function openFound(q: string, group: SearchGroup, i: SearchItem) {
+    if (group === "CLIENTS") return setView({ name: "client", id: i.id });
+    openFrom({ name: "recherche", q }, () => {
+      if (group === "QUOTES") void openQuote(i.id);
+      else if (group === "INVOICES") void openInvoice(i.id);
+      else if (group === "RECEIVED") setView({ name: "recue", id: i.id });
+      else if (group === "FOLDERS") setView({ name: "dossier", id: i.id });
+      else if (group === "MISSIONS") setView({ name: "mission", id: i.id });
+      else setView({ name: "document", id: i.id });
+    });
   }
 
   /** Fiche d'un client (carte « relance attend l'email du client », T2.5), y compris un client archivé. */
@@ -814,6 +870,9 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           onMissions={() => setView({ name: "missions" })}
           onDocuments={() => setView({ name: "document-signer", id: null, base: "latest" })}
           onFolders={() => setView({ name: "dossiers" })}
+          onSearch={(q) => setView({ name: "recherche", q })}
+          onClients={() => setView({ name: "clients", archived: false })}
+          {...(canDownload ? { onAccountant: () => setView({ name: "comptable", company: view.me.organization.name }) } : {})}
           onLogout={() => void askLogout(view)}
         />
       );
@@ -900,12 +959,57 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
             client={view.client}
             onCreated={() => {
               flash("Fiche enregistrée.", "ok");
-              void enter();
+              if (view.back) setView(view.back);
+              else void enter();
             }}
-            onCancel={() => void enter()}
+            onCancel={() => (view.back ? setView(view.back) : void enter())}
           />
         </Screen>
       );
+    case "client-nouveau":
+      return (
+        <Screen title={CLIENTS_TEXT.newClient}>
+          <ClientRapide
+            api={api}
+            onCreated={(c) => {
+              flash("Fiche enregistrée.", "ok");
+              setView({ name: "client", id: c.id });
+            }}
+            onCancel={() => setView({ name: "clients", archived: false })}
+          />
+        </Screen>
+      );
+    case "clients":
+      return (
+        <MesClients
+          api={api}
+          refreshKey={refreshKey}
+          archived={view.archived}
+          onOpen={(id) => setView({ name: "client", id })}
+          onNew={() => setView({ name: "client-nouveau" })}
+          onToggleArchived={() => setView({ name: "clients", archived: !view.archived })}
+          onBack={() => void enter()}
+        />
+      );
+    case "client":
+      return (
+        <FicheClient
+          key={view.id}
+          api={api}
+          id={view.id}
+          pack={pack}
+          refreshKey={refreshKey}
+          onOpen={(section, l) => openLine(view.id, section, l)}
+          onEdit={(client) => setView({ name: "client-fiche", client, back: { name: "client", id: client.id } })}
+          onNewQuote={(client) => void newQuote(client.id).catch((e: unknown) => flash(errorMessage(e), "info"))}
+          onDone={(text) => flash(text, "ok")}
+          onBack={() => setView({ name: "clients", archived: false })}
+        />
+      );
+    case "recherche":
+      return <Recherche api={api} initial={view.q} pack={pack} onQueryChange={(q) => (lastQuery.current = q)} onOpen={(g, i) => openFound(lastQuery.current, g, i)} onBack={() => void enter()} />;
+    case "comptable":
+      return <PourMonComptable api={api} today={deviceToday()} companyName={view.company} onBack={() => void enter()} />;
     case "analyse":
       return <Analyse api={api} canDownload={canDownload} isMicro={micro !== null} onLedger={() => setView({ name: "recettes" })} onCatalog={() => setView({ name: "catalogue" })} onExpenses={() => setView({ name: "frais" })} onBack={() => void enter()} />;
     case "frais":

@@ -13,9 +13,9 @@ export const KEY = Buffer.alloc(32, 9);
 export const START = new Date("2026-12-14T10:00:00Z");
 export const TODAY = "2026-12-14";
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6300010000000500010d0a2db40000000049454e44ae426082", "hex");
-export function outgoingServer(db: Db, platform: FakeEInvoicePlatform = createFakeEInvoicePlatform()) {
+export function outgoingServer(db: Db, platform: FakeEInvoicePlatform = createFakeEInvoicePlatform(), extra: { exportMaxBytes?: number; exportStore?: import("../server.js").ServerDeps["exportStore"] } = {}) {
   const queue = createMemoryEinvoiceQueue();
-  return Object.assign(testServer(db, START, { einvoice: { platform, tokenKey: KEY, dailyActivations: 10_000, queue } }), { queue, platform });
+  return Object.assign(testServer(db, START, { einvoice: { platform, tokenKey: KEY, dailyActivations: 10_000, queue }, ...extra }), { queue, platform });
 }
 export type OutT = ReturnType<typeof outgoingServer>;
 export const req = (t: OutT, method: "GET" | "POST" | "PUT" | "DELETE", url: string, token: string, payload?: object) =>

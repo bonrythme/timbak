@@ -162,13 +162,13 @@ const toItem = (r: Row): ExternalDocumentListItemDto => ({
   archived: r.archivedAt !== null,
 });
 
-export async function listExternalDocuments(tx: Tx, o: { archived: boolean; q: string | null }): Promise<ExternalDocumentListItemDto[]> {
+export async function listExternalDocuments(tx: Tx, o: { archived: boolean; q: string | null; clientId?: string }): Promise<ExternalDocumentListItemDto[]> {
   const q = o.q?.trim();
   const rows = await tx
     .select(listColumns)
     .from(externalDocuments)
     .leftJoin(clients, eq(clients.id, externalDocuments.clientId))
-    .where(and(o.archived ? isNotNull(externalDocuments.archivedAt) : isNull(externalDocuments.archivedAt), q ? ilike(externalDocuments.title, `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`) : undefined))
+    .where(and(o.archived ? isNotNull(externalDocuments.archivedAt) : isNull(externalDocuments.archivedAt), q ? ilike(externalDocuments.title, `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`) : undefined, o.clientId ? eq(externalDocuments.clientId, o.clientId) : undefined))
     .orderBy(desc(externalDocuments.updatedAt))
     .limit(200);
   return rows.map(toItem);

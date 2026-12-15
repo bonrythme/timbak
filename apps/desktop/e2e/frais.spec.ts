@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, signupViaApi, watchErrors } from "./support.js";
+import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, signupViaApi, watchErrors, leaveSession } from "./support.js";
 
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T2.6-etape2";
 mkdirSync(CAPTURES, { recursive: true });
@@ -98,8 +98,7 @@ test("Mes frais : relevé importé, sortie classée avec TVA 20 %, frais ajouté
 
   // Salarié : ni bouton, ni données.
   const code = ((await (await request.post(`${API}/team/field-users`, { headers, data: { displayName: "Léo" } })).json()) as { code: string }).code;
-  await page.evaluate(() => window.localStorage.clear());
-  await page.goto("/");
+  await leaveSession(page);
   await page.getByRole("button", { name: "Je suis salarié : j'ai un code d'accès" }).click();
   await page.getByLabel("Code d'accès").fill(code);
   await page.getByRole("button", { name: "Me connecter" }).click();

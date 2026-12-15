@@ -131,7 +131,9 @@ test("vocal → ce qu'a dit Karim + carte → [Marquer terminé] après 5 s → 
   await page.getByRole("button", { name: /Mme Payet/ }).click();
   await expect(cards).toHaveCount(0);
 
-  // Purge à 90 jours : le son est effacé, le texte reste.
+  // Purge à 90 jours : le son est effacé, le texte reste. Les sons de la fiche finissent de charger avant (sinon une
+  // lecture partie avant la purge peut revenir en 410 et salir la console).
+  await page.waitForLoadState("networkidle");
   expect(purgeVocals(email, missionId)).toMatchObject({ aged: 2, purged: 2 });
   await page.reload();
   await page.getByRole("button", { name: "Mes chantiers" }).click();

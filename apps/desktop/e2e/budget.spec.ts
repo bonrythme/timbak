@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { API, FORBIDDEN_WORDS, checkReadable, finishOnboardingViaApi, seedAction, seedAiSpend, signupAndLogin, watchErrors } from "./support.js";
+import { API, FORBIDDEN_WORDS, checkReadable, finishOnboardingViaApi, seedAction, seedAiSpend, signupAndLogin, watchErrors, leaveSession } from "./support.js";
 
 const ALERT = "Assistant : 80 % du budget du mois utilisé";
 const CAP = "Assistant : budget du mois atteint";
@@ -56,7 +56,7 @@ test("salarié : aucune carte budget et aucun appel au budget", async ({ page, r
   seedAiSpend(email, 290);
   const token = await page.evaluate(() => window.localStorage.getItem("timbak.session"));
   const code = ((await (await request.post(`${API}/team/field-users`, { headers: { authorization: `Bearer ${token}` }, data: { displayName: "Léo" } })).json()) as { code: string }).code;
-  await page.evaluate(() => window.localStorage.clear());
+  await leaveSession(page);
   const budgetCalls: string[] = [];
   page.on("request", (r) => {
     if (r.url().startsWith(`${API}/ai/budget`)) budgetCalls.push(r.url());

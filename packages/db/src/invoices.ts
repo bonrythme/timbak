@@ -35,6 +35,7 @@ import {
   type InvoiceDraftInput,
   type InvoiceKind,
   type InvoiceListItemDto,
+  type ClientInvoiceFact,
   type InvoiceStatus,
   type IssueBlocker,
   type IssueReminder,
@@ -637,11 +638,41 @@ export async function getInvoice(tx: Tx, id: string, today: string): Promise<Inv
 }
 
 /** 200 factures et avoirs au plus, les plus récents d'abord. Le total d'un brouillon est calculé aux taux de sa date des travaux. */
-export async function listInvoices(tx: Tx, today: string): Promise<InvoiceListItemDto[]> {
+/**
+ * Factures émises d'un client, avec avoirs et paiements, pour les totaux de sa fiche (ADR-043) : mêmes chiffres que
+ * « Mes factures » (`invoiceFigures`, factures de solde annulées par avoir comprises).
+ */
+export async function clientInvoiceFacts(tx: Tx, clientId: string): Promise<ClientInvoiceFact[]> {
+  const rows = await tx
+    .select({ id: invoices.id, kind: invoices.kind, issuedOn: invoices.issuedOn, dueOn: invoices.dueOn, ttc: invoices.totalTtcCents })
+    .from(invoices)
+    .where(and(eq(invoices.clientId, clientId), eq(invoices.status, "EMISE")));
+  const ids = rows.filter((r) => r.kind !== "AVOIR").map((r) => r.id);
+  const figs = await invoiceFigures(tx, ids);
+  const balanceIds = new Set(
+    ids.length ? (await tx.selectDistinct({ id: invoiceDepositDeductions.invoiceId }).from(invoiceDepositDeductions).where(inArray(invoiceDepositDeductions.invoiceId, ids))).map((r) => r.id) : [],
+  );
+  const cancelled = await fullyCreditedIds(tx, [...balanceIds]);
+  return rows.map((r) => {
+    const f = figs.get(r.id);
+    return {
+      kind: r.kind,
+      issuedOn: r.issuedOn!,
+      dueOn: r.dueOn ?? r.issuedOn!,
+      totalTtcCents: r.ttc ?? 0,
+      creditedTtcCents: f?.creditedTtcCents ?? 0,
+      paidCents: f?.paidCents ?? 0,
+      ...(balanceIds.has(r.id) ? { fullyCredited: cancelled.has(r.id) } : {}),
+    };
+  });
+}
+
+export async function listInvoices(tx: Tx, today: string, o: { clientId?: string } = {}): Promise<InvoiceListItemDto[]> {
   const rows = await tx
     .select({ i: invoices, clientName: clients.name })
     .from(invoices)
     .leftJoin(clients, eq(clients.id, invoices.clientId))
+    .where(o.clientId ? eq(invoices.clientId, o.clientId) : undefined)
     .orderBy(desc(invoices.updatedAt), desc(invoices.id))
     .limit(200);
   const drafts = rows.filter((r) => r.i.status === "BROUILLON");
