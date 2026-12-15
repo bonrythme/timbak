@@ -6,6 +6,7 @@ import { useOfflineTick, type OfflineSession } from "../../offline/session.js";
 import { clock, useRecorder, type Recording } from "../quotes/use-recorder.js";
 import { resizePhoto } from "./resize-photo.js";
 import { notSentLabel, pendingLabel } from "./terrain-label.js";
+import { retryStuck } from "../../offline/sync.js";
 
 type Scheduled = { id: string; deadline: number; label: string };
 
@@ -111,10 +112,24 @@ export function CaptureButtons(props: { offline: OfflineSession; missionId: stri
       )}
       {offline.volatile && <p className="text-base text-text-body">Hors-ligne indisponible sur cet appareil : gardez l'application ouverte jusqu'à l'envoi.</p>}
       {notSent.map((i) => (
-        <div key={i.id} className="flex items-center justify-between gap-3 text-base text-text-body" role="status">
+        <div key={i.id} className="flex flex-wrap items-center justify-between gap-3 text-base text-text-body" role="status">
           <span>
             {i.kind === "PHOTO" ? "Photo" : "Vocal"} · {notSentLabel(i.problem, props.closedNotice)}
           </span>
+          {i.problem === "TOUJOURS_PAS_PARTI" && (
+            <button
+              type="button"
+              onClick={() =>
+                void retryStuck(offline.store, i.id).then(() => {
+                  offline.notify();
+                  offline.engine.kick();
+                })
+              }
+              className="min-h-12 rounded-full border border-[#E3E3E3] px-5 font-semibold text-text-primary"
+            >
+              Réessayer
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void offline.store.outbox.remove(i.id).then(() => offline.notify())}

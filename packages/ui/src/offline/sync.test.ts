@@ -269,3 +269,16 @@ describe("arrêt du moteur (revue I5)", () => {
     expect(await state(store, "a")).toMatchObject({ state: "A_ENVOYER", attempts: 0 });
   });
 });
+
+describe("« Réessayer » après « Toujours pas parti » (choix de Nicolas du 15/12)", () => {
+  it("remet le compteur à 0 et relance ; jamais sur un refus du serveur", async () => {
+    const { retryStuck } = await import("./sync.js");
+    const { store } = await setup({});
+    await store.outbox.put(item("a", { state: "PAS_ENVOYE", attempts: 20, problem: "TOUJOURS_PAS_PARTI", nextTryAt: 999 }));
+    await store.outbox.put(item("b", { state: "PAS_ENVOYE", attempts: 0, problem: "FERMEE" }));
+    expect(await retryStuck(store, "a")).toBe(true);
+    expect(await state(store, "a")).toMatchObject({ state: "A_ENVOYER", attempts: 0, nextTryAt: 0, problem: null });
+    expect(await retryStuck(store, "b")).toBe(false);
+    expect(await state(store, "b")).toMatchObject({ state: "PAS_ENVOYE", problem: "FERMEE" });
+  });
+});

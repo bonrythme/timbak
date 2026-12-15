@@ -2,7 +2,7 @@ import { formatCents, type QuoteListItemDto } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { keepAsNewDraft, localDraftNotice, mergeQuoteList, type QuoteRow } from "../../offline/drafts.js";
-import { offlineBanner, readThrough, useOfflineTick, useOnline, type OfflineSession } from "../../offline/session.js";
+import { offlineBanner, readThrough, useOfflineTick, useOnline, useRefreshWhenOnline, type OfflineSession } from "../../offline/session.js";
 import type { LocalDraft } from "../../offline/store.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
@@ -25,6 +25,7 @@ export function MesDevis(props: {
   const { offline } = props;
   const [quotes, setQuotes] = useState<QuoteListItemDto[] | null>(null);
   const [cachedAt, setCachedAt] = useState<number | null>(null);
+  const refresh = useRefreshWhenOnline(cachedAt !== null);
   const [locals, setLocals] = useState<LocalDraft[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -44,7 +45,7 @@ export function MesDevis(props: {
     return () => {
       alive = false;
     };
-  }, [props.api, props.refreshKey, offline, tick]);
+  }, [props.api, props.refreshKey, offline, tick, refresh]);
 
   useEffect(() => {
     let alive = true;

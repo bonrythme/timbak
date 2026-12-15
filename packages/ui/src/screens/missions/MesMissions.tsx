@@ -1,7 +1,7 @@
 import type { AdminMissionDTO, TradePack } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
-import { offlineBanner, readThrough, type OfflineSession } from "../../offline/session.js";
+import { offlineBanner, readThrough, useRefreshWhenOnline, type OfflineSession } from "../../offline/session.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
@@ -15,6 +15,7 @@ export function MesMissions(props: { api: ApiClient; offline?: OfflineSession | 
   const [rows, setRows] = useState<AdminMissionDTO[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cachedAt, setCachedAt] = useState<number | null>(null);
+  const refresh = useRefreshWhenOnline(cachedAt !== null);
 
   useEffect(() => {
     let alive = true;
@@ -31,7 +32,7 @@ export function MesMissions(props: { api: ApiClient; offline?: OfflineSession | 
     return () => {
       alive = false;
     };
-  }, [props.api, props.offline, state, props.refreshKey]);
+  }, [props.api, props.offline, state, props.refreshKey, refresh]);
 
   const tab = (s: "OPEN" | "CLOSED", label: string) => (
     <button

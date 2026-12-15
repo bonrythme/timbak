@@ -90,6 +90,8 @@ test("sans réseau : mission rouverte depuis le téléphone, 2 photos + 1 vocal 
   await expect(sent.getByText(/✓ (Photo|Vocal)/)).toHaveCount(3, { timeout: 20_000 });
   await expect(sent.getByText(/✓ Vocal 0:0\d · \d\d:\d\d/)).toBeVisible();
   await expect(page.getByText(/En attente de réseau/)).toHaveCount(0);
+  // Retour du réseau : le bandeau « Hors connexion » disparaît de lui-même (retour de Nicolas, capture du 15/12).
+  await expect(page.getByText(/Hors connexion/)).toHaveCount(0);
   await expect.poll(() => reportsOf(request, headers, missionId)).toBe(3);
   await shot(page, "terrain-02-envoye");
   // Les échecs de réseau voulus (hors ligne) ne sont pas des erreurs de l'application.

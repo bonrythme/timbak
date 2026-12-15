@@ -61,6 +61,7 @@ test("hors ligne : nouveau devis sur l'appareil, totaux justes, signature imposs
 
   await context.setOffline(false);
   await expect.poll(async () => (await quotes(page, request)).length, { timeout: 20_000 }).toBe(1);
+  await expect(page.getByText(/Hors connexion/)).toHaveCount(0, { timeout: 10_000 });
   // Encore une coupure et un retour : toujours un seul devis (rejeu sans doublon).
   await context.setOffline(true);
   await context.setOffline(false);
@@ -130,4 +131,8 @@ test("accueil sans réseau réduit ; chantier gardé sur l'appareil, « Sans dat
   await expect(page.getByText("Il faut du réseau pour voir les envois.")).toBeVisible();
   await shot(page, "desktop-05-fiche-hors-ligne");
   await context.setOffline(false);
+  await expect(page.getByText(/Hors connexion/)).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByText("Il faut du réseau pour voir les envois.")).toHaveCount(0);
+  await page.getByRole("button", { name: /^Retour à mes/ }).click();
+  await expect(page.getByText(/Hors connexion/)).toHaveCount(0);
 });

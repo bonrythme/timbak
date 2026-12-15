@@ -1,7 +1,7 @@
 import { sortFieldMissions, type FieldMissionDTO } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
-import { FIELD_MISSIONS_KEY, offlineBanner, readThrough, useOfflineTick, type OfflineSession } from "../../offline/session.js";
+import { FIELD_MISSIONS_KEY, offlineBanner, readThrough, useOfflineTick, useRefreshWhenOnline, type OfflineSession } from "../../offline/session.js";
 import { pendingLabel } from "./terrain-label.js";
 import { frDate } from "../quotes/quote-label.js";
 import { deviceDay } from "./terrain-label.js";
@@ -14,6 +14,7 @@ export function MesChantiersTerrain(props: { api: ApiClient; offline: OfflineSes
   const [rows, setRows] = useState<FieldMissionDTO[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [since, setSince] = useState<number | null>(null);
+  const refresh = useRefreshWhenOnline(since !== null);
   const [pending, setPending] = useState(0);
   const tick = useOfflineTick(props.offline);
 
@@ -33,14 +34,14 @@ export function MesChantiersTerrain(props: { api: ApiClient; offline: OfflineSes
         if (!alive) return;
         setSince(fromCache ? fetchedAt : null);
         const sorted = sortFieldMissions(r, deviceDay(new Date().toISOString()));
-        if (sorted.length === 1 && props.autoOpen) return props.onOpen(sorted[0]!.id, true);
+        if (sorted.length === 1 && props.autoOpen && refresh === 0) return props.onOpen(sorted[0]!.id, true);
         setRows(sorted);
       })
       .catch((e) => alive && setError(errorMessage(e)));
     return () => {
       alive = false;
     };
-  }, [props.api]);
+  }, [props.api, refresh]);
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-5 bg-chrome-bg p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">

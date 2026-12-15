@@ -201,3 +201,17 @@ export function createSyncEngine(o: {
     },
   };
 }
+
+/**
+ * « Réessayer » (choix de Nicolas du 15/12) : seulement pour une prise arrivée à « Toujours pas parti » après
+ * 20 essais réseau ; compteur remis à 0. Un refus du serveur (mission fermée, conflit, données) ne repart jamais.
+ */
+export async function retryStuck(store: ScopedStore, id: string): Promise<boolean> {
+  let ok = false;
+  const cur = await store.outbox.get(id);
+  if (cur?.state === "PAS_ENVOYE" && cur.problem === "TOUJOURS_PAS_PARTI" && cur.blob) {
+    await store.outbox.update(id, { state: "A_ENVOYER", attempts: 0, nextTryAt: 0, problem: null });
+    ok = true;
+  }
+  return ok;
+}

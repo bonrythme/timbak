@@ -59,7 +59,7 @@ import { MesMissions } from "./screens/missions/MesMissions.js";
 import { NouvelleMission } from "./screens/missions/NouvelleMission.js";
 import { missionTexts } from "./screens/missions/missions-label.js";
 import { createIndexedDbOfflineStore } from "./offline/indexeddb-store.js";
-import { bootOffline, FIELD_MISSIONS_KEY, fieldMissionKey, logoutEverywhere, ME_KEY, onUnauthorized, openFor, readThrough, type OfflineSession } from "./offline/session.js";
+import { bootOffline, useOnline, FIELD_MISSIONS_KEY, fieldMissionKey, logoutEverywhere, ME_KEY, onUnauthorized, openFor, readThrough, type OfflineSession } from "./offline/session.js";
 import { ConfirmerDeconnexion } from "./screens/ConfirmerDeconnexion.js";
 import type { LocalDraft, OfflineStore } from "./offline/store.js";
 import { saveLocalDraft } from "./offline/drafts.js";
@@ -559,6 +559,12 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   const expiredRef = useRef(sessionExpired);
   expiredRef.current = sessionExpired;
   useEffect(() => api.onUnauthorized(() => expiredRef.current()), [api]);
+  // Accueil réduit (hors connexion) : au retour du réseau, l'accueil complet revient de lui-même.
+  const online = useOnline();
+  const offlineHome = view.name === "accueil" && view.offlineSince != null;
+  useEffect(() => {
+    if (online && offlineHome) void enter();
+  }, [online]);
   /** Démarrage ou retour sans réseau : écrans réduits, sur ce qui est en cache. */
   function goOffline(me: Me, fetchedAt: number | null) {
     setPack(me.organization.tradePack);

@@ -1,7 +1,7 @@
 import { summarizeReports, type FieldMissionDTO, type FieldReportDTO } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
-import { fieldMissionKey, offlineBanner, readThrough, type OfflineSession } from "../../offline/session.js";
+import { fieldMissionKey, offlineBanner, readThrough, useRefreshWhenOnline, type OfflineSession } from "../../offline/session.js";
 import { CaptureButtons } from "./CaptureButtons.js";
 import { deviceDay, earlierLabel, sentLabel } from "./terrain-label.js";
 
@@ -14,6 +14,7 @@ export function MissionTerrain(props: { api: ApiClient; offline: OfflineSession;
   const [error, setError] = useState<string | null>(null);
   const [closed, setClosed] = useState(false);
   const [since, setSince] = useState<number | null>(null);
+  const refresh = useRefreshWhenOnline(since !== null);
 
   useEffect(() => {
     let alive = true;
@@ -33,7 +34,7 @@ export function MissionTerrain(props: { api: ApiClient; offline: OfflineSession;
     return () => {
       alive = false;
     };
-  }, [props.api, props.id]);
+  }, [props.api, props.id, refresh]);
 
   function sent(r: FieldReportDTO) {
     setM((x) => (x ? { ...x, myReports: [r, ...x.myReports.filter((y) => y.id !== r.id)] } : x));

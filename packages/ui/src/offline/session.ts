@@ -233,3 +233,16 @@ export function useOnline(): boolean {
   }, []);
   return online;
 }
+
+/**
+ * Écran affiché depuis le cache : au retour du réseau, il se relit tout seul et le bandeau « Hors connexion »
+ * disparaît (retour de Nicolas du 15/12). Renvoie un compteur à mettre dans les dépendances de la lecture.
+ */
+export function useRefreshWhenOnline(showingCache: boolean): number {
+  const online = useOnline();
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (online && showingCache) setN((x) => x + 1);
+  }, [online]);
+  return n;
+}

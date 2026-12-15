@@ -1,7 +1,7 @@
 import { reopenTarget, type AdminMissionDTO, type AdminReportDTO, type MissionStatus, type TradePack } from "@timbak/shared";
 import { useEffect, useState, type ReactNode } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
-import { offlineBanner, readThrough, type OfflineSession } from "../../offline/session.js";
+import { offlineBanner, readThrough, useRefreshWhenOnline, type OfflineSession } from "../../offline/session.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
@@ -55,6 +55,7 @@ export function FicheMission(props: { api: ApiClient; offline?: OfflineSession |
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cachedAt, setCachedAt] = useState<number | null>(null);
+  const refresh = useRefreshWhenOnline(cachedAt !== null);
 
   useEffect(() => {
     let alive = true;
@@ -70,7 +71,7 @@ export function FicheMission(props: { api: ApiClient; offline?: OfflineSession |
     return () => {
       alive = false;
     };
-  }, [props.api, props.offline, props.id, props.refreshKey]);
+  }, [props.api, props.offline, props.id, props.refreshKey, refresh]);
 
   async function go(to: MissionStatus) {
     setBusy(true);
