@@ -59,7 +59,8 @@ test("téléphone : le salarié n'a pas d'entrée « Signer un document » et le
   await page.getByRole("button", { name: "Je suis salarié : j'ai un code d'accès" }).click();
   await page.getByLabel("Code d'accès").fill(code);
   await page.getByRole("button", { name: "Me connecter" }).click();
-  await expect(page.getByRole("heading").first()).toBeVisible();
+  // Le salarié arrive sur « Mes <chantiers|interventions…> » : la connexion est faite.
+  await expect(page.getByRole("heading", { name: /^Mes / })).toBeVisible();
   await expect(page.getByRole("button", { name: "Signer un document" })).toHaveCount(0);
   const token = await page.evaluate(() => window.localStorage.getItem("timbak.session"));
   expect((await request.get(`${API}/documents`, { headers: { authorization: `Bearer ${token}` } })).status()).toBe(403);

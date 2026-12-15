@@ -245,4 +245,26 @@ describe("documents à signer", () => {
     expect(allowed).toContain("x-client-id");
     await server.close();
   });
+
+  it("signature remplacée entre deux poses : la pose suivante prend la nouvelle, la version garde son empreinte", async () => {
+    const t = testServer(app.db);
+    const { token, orgId, userId } = await newAdmin(t);
+    const original = await pdf(1);
+    const doc = (await upload(t, token, original)).json();
+    const first = await req(t, "POST", `/documents/${doc.id}/sign`, token, { expectedSha256: sha(original), baseSeq: 0, expectedLatestSeq: 0, placements: [block] });
+    expect(first.statusCode).toBe(200);
+    const NEW = makePng(64, 32);
+    await owner.db.transaction(async (tx) => {
+      await tx.update(leaderSignatures).set({ replacedAt: new Date() }).where(eq(leaderSignatures.organizationId, orgId));
+      await tx.insert(leaderSignatures).values({ organizationId: orgId, userId, imagePng: NEW, source: "DRAWN", sha256: sha(NEW) });
+    });
+    const second = await req(t, "POST", `/documents/${doc.id}/sign`, token, { expectedSha256: first.json().sha256, baseSeq: 1, expectedLatestSeq: 1, placements: [{ ...block, y: 0.2 }] });
+    expect(second.statusCode).toBe(200);
+    const rows = await owner.db.execute<{ seq: number; signature_sha256: string | null }>(sql`SELECT seq, signature_sha256 FROM external_document_versions WHERE document_id = ${doc.id} ORDER BY seq`);
+    expect([...rows].map((r) => [r.seq, r.signature_sha256])).toEqual([
+      [0, null],
+      [1, sha(PNG)],
+      [2, sha(NEW)],
+    ]);
+  });
 });

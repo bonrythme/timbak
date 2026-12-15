@@ -350,7 +350,8 @@ export async function ownAddress(page: Page): Promise<void> {
 }
 
 /** PDF d'essai écrit à la main (aucune bibliothèque dans l'application) : pages A4, la 2e tournée de 90° si demandé. */
-export function testPdf(pages: { text: string; rotate?: number }[]): Buffer {
+/** PDF écrit à la main ; `note` ajoute sur la page une annotation (carré rouge dessiné, 300..400 × 400..500 pt) comme en ajoutent les outils « remplir et signer ». */
+export function testPdf(pages: { text: string; rotate?: number; note?: boolean }[]): Buffer {
   const objs: string[] = [];
   const kids: string[] = [];
   const font = 3 + pages.length * 2;
@@ -359,12 +360,18 @@ export function testPdf(pages: { text: string; rotate?: number }[]): Buffer {
     const content = page + 1;
     kids.push(`${page} 0 R`);
     const stream = `BT /F1 24 Tf 72 760 Td (${p.text}) Tj ET\nBT /F1 12 Tf 72 120 Td (Signature :) Tj ET`;
-    objs[page] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842]${p.rotate ? ` /Rotate ${p.rotate}` : ""} /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${content} 0 R >>`;
+    const annot = p.note ? ` /Annots [${font + 1} 0 R]` : "";
+    objs[page] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842]${p.rotate ? ` /Rotate ${p.rotate}` : ""}${annot} /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${content} 0 R >>`;
     objs[content] = `<< /Length ${Buffer.byteLength(stream, "latin1")} >>\nstream\n${stream}\nendstream`;
   });
   objs[1] = "<< /Type /Catalog /Pages 2 0 R >>";
   objs[2] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${pages.length} >>`;
   objs[font] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+  if (pages.some((p) => p.note)) {
+    const ap = "1 0 0 rg 0 0 100 100 re f";
+    objs[font + 1] = `<< /Type /Annot /Subtype /Square /Rect [300 400 400 500] /F 4 /AP << /N ${font + 2} 0 R >> >>`;
+    objs[font + 2] = `<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Length ${ap.length} >>\nstream\n${ap}\nendstream`;
+  }
   let out = "%PDF-1.4\n";
   const offsets: number[] = [];
   for (let n = 1; n < objs.length; n++) {

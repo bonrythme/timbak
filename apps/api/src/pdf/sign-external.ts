@@ -63,6 +63,13 @@ export async function inspectExternalPdf(bytes: Uint8Array): Promise<InspectResu
     if (doc.getForm().hasXFA()) return { ok: false, reason: "FORMULAIRE_DYNAMIQUE" };
     return { ok: true, pageCount, hasPriorSignature: hasFilledSignature(doc) };
   } catch {
+    // Un PDF chiffré dont les objets sont rangés en flux ne se lit pas en mode strict : le dire « protégé », pas « abîmé ».
+    try {
+      const lenient = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false, throwOnInvalidObject: false });
+      if (lenient.isEncrypted) return { ok: false, reason: "PDF_PROTEGE" };
+    } catch {
+      // illisible pour de bon
+    }
     return { ok: false, reason: "PDF_ILLISIBLE" };
   }
 }

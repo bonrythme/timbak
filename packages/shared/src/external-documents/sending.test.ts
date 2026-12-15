@@ -29,3 +29,11 @@ describe("envoi d'un document signé", () => {
     expect(documentEmailPayloadSchema.safeParse({ ...ok, extra: 1 }).success).toBe(false);
   });
 });
+
+describe("documentFileName — coupure sans casser un caractère", () => {
+  it("ne laisse jamais une moitié d'emoji à la 100e position", () => {
+    const name = documentFileName(`${"a".repeat(99)}😀 suite`, false);
+    expect(() => encodeURIComponent(name)).not.toThrow();
+    expect(name).toBe(`${"a".repeat(99)}😀.pdf`);
+  });
+});

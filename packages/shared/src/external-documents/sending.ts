@@ -11,8 +11,10 @@ const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f\u2028\u2029"\\/;:*?<>|]/g;
 
 /** Nom du fichier joint ou téléchargé : ni saut de ligne, ni guillemet, ni barre, ni point-virgule. */
 export function documentFileName(title: string, signed: boolean): string {
-  const base = title.replace(UNSAFE_NAME, " ").replace(/\s+/g, " ").trim().replace(/\.pdf$/i, "").trim().slice(0, 100).trim() || "document";
-  return `${base}${signed ? " - signé" : ""}.pdf`;
+  const base = title.replace(UNSAFE_NAME, " ").replace(/\s+/g, " ").trim().replace(/\.pdf$/i, "").trim();
+  // Coupe par caractère (jamais une moitié d'emoji, qui casserait l'en-tête de téléchargement).
+  const cut = [...base].slice(0, 100).join("").trim() || "document";
+  return `${cut}${signed ? " - signé" : ""}.pdf`;
 }
 
 export function defaultDocumentEmail(d: { title: string; companyName: string; senderName: string | null; signed: boolean }): { subject: string; text: string } {

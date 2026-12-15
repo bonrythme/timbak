@@ -63,7 +63,10 @@ function ImportDocument(props: { api: ApiClient; onImported: (id: string) => voi
     // Même limite que le serveur, vérifiée avant l'envoi.
     if (f.size > EXTERNAL_DOC_LIMITS.maxBytes) return setError(importRefusalText("TROP_GROS"));
     setFile(f);
-    setTitle(f.name.replace(/\.pdf$/i, "").trim().slice(0, EXTERNAL_DOC_LIMITS.titleMax) || "Document");
+    // Coupé caractère par caractère (jamais une moitié d'emoji), dans la limite du serveur.
+    const chars = [...f.name.replace(/\.pdf$/i, "").trim()];
+    while (chars.join("").length > EXTERNAL_DOC_LIMITS.titleMax) chars.pop();
+    setTitle(chars.join("").trim() || "Document");
   }
 
   async function upload() {

@@ -177,3 +177,29 @@ test("refus clairs : PDF protégé, pas un PDF ; salarié : pas d'entrée, 403",
   // Le 400 du fichier refusé est attendu (le navigateur le note) ; rien d'autre.
   expect(errors.filter((e) => !e.includes("status of 400"))).toEqual([]);
 });
+
+test("ce qui est ajouté sur le PDF (annotation, case remplie) se voit avant de signer", async ({ page, request }) => {
+  const errors = watchErrors(page);
+  await signupViaApi(page, request, "Ines");
+  await finishOnboardingViaApi(page, request);
+  const token = await page.evaluate(() => window.localStorage.getItem("timbak.session"));
+  const png = (await photoPng(page, true)).toString("base64");
+  expect((await request.put(`${API}/company/signature`, { headers: { authorization: `Bearer ${token}` }, data: { imagePngBase64: png, source: "PHOTO" } })).ok()).toBe(true);
+  await page.reload();
+  await page.getByRole("button", { name: "Signer un document" }).click();
+  await page.getByTestId("choisir-pdf").setInputFiles({ name: "Formulaire.pdf", mimeType: "application/pdf", buffer: testPdf([{ text: "Formulaire", note: true }]) });
+  await page.getByRole("button", { name: "Continuer" }).click();
+  await expect(page.getByRole("button", { name: "Page 1 sur 1" })).toBeVisible();
+  await page.waitForFunction(() => (document.querySelector("canvas")?.width ?? 0) > 0);
+  // Centre du carré rouge (350 ; 450 en points, origine en bas à gauche) : il doit être peint.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const c = document.querySelector("canvas")!;
+        const [r, g, b] = c.getContext("2d")!.getImageData(Math.round((c.width * 350) / 595), Math.round((c.height * (842 - 450)) / 842), 1, 1).data;
+        return r! > 200 && g! < 60 && b! < 60;
+      }),
+    )
+    .toBe(true);
+  expect(errors).toEqual([]);
+});

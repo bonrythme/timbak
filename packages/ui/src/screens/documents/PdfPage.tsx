@@ -99,7 +99,8 @@ export function PdfPage(props: { doc: PdfDoc; page: number; ghosts?: readonly Pl
         const c = canvas.current;
         c.width = Math.floor(vp.width);
         c.height = Math.floor(vp.height);
-        task = page.render({ canvas: c, viewport: vp, annotationMode: 0 });
+        // Annotations peintes sur la page (cases remplies, notes, tampons) : on signe ce qu'on a vu. Pas de calque HTML ni de script.
+        task = page.render({ canvas: c, viewport: vp, annotationMode: 1 });
         task.promise.catch((e: unknown) => {
           if (alive && !(e instanceof Error && e.name === "RenderingCancelledException")) setFailed(true);
         });

@@ -65,6 +65,14 @@ describe("PDF importé : contrôle à l'import (T3.3)", () => {
     await expect(sign(enc, [at(1, 0.5, 0.5)])).rejects.toThrow();
   });
 
+  it("PDF chiffré enregistré en flux d'objets (cas courant) : dit « protégé », pas « abîmé »", async () => {
+    const d = await PDFDocument.create();
+    d.addPage([595, 842]);
+    d.encrypt({ userPassword: "", ownerPassword: "proprio", permissions: { modifying: false } });
+    const enc = await d.save({ useObjectStreams: true });
+    expect(await inspectExternalPdf(enc)).toEqual({ ok: false, reason: "PDF_PROTEGE" });
+  });
+
   it("formulaire dynamique refusé ; signature électronique déjà présente détectée", async () => {
     const xfa = await pdf(1, {
       build: (d) => {

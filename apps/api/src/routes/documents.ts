@@ -147,10 +147,15 @@ export function documentRoutes(app: FastifyInstance, deps: DocumentDeps): void {
         placements: body.data.placements,
         by: auth.userId,
         now,
-        sign: async (basePdf) => ({
-          pdf: await signExternalPdf({ pdf: basePdf, placements: body.data.placements, signaturePng: png, stamp, signedOn }),
-          signatureSha256: createHash("sha256").update(png).digest("hex"),
-        }),
+        // Relue une fois les verrous pris : une signature remplacée pendant l'attente est bien celle posée.
+        sign: async (basePdf) => {
+          const [current] = await tx.select({ png: leaderSignatures.imagePng }).from(leaderSignatures).where(isNull(leaderSignatures.replacedAt));
+          const used = current ? Buffer.from(current.png) : png;
+          return {
+            pdf: await signExternalPdf({ pdf: basePdf, placements: body.data.placements, signaturePng: used, stamp, signedOn }),
+            signatureSha256: createHash("sha256").update(used).digest("hex"),
+          };
+        },
       });
       if ("error" in out) {
         return { status: SIGN_STATUS[out.error], error: out.error };
