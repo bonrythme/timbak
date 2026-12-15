@@ -1,0 +1,190 @@
+import type { FieldReportDTO, QuoteDetailDto } from "@timbak/shared";
+import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "../api/client.js";
+import { createMemoryOfflineStore } from "./memory-store.js";
+import { openScope } from "./scopes.js";
+import type { LocalDraft, OutboxItem, ScopedStore } from "./store.js";
+import { createSyncEngine, mergeServerReply, type SyncApi } from "./sync.js";
+
+/* T3.2 (ADR-039) — moteur de synchronisation, sur le stockage en mémoire et une fausse API. */
+const item = (id: string, o: Partial<OutboxItem> = {}): OutboxItem => ({
+  id,
+  missionId: "m1",
+  kind: "PHOTO",
+  blob: new Blob([new Uint8Array([1])], { type: "image/jpeg" }),
+  capturedAtLocal: Date.parse("2026-12-15T10:00:00Z"),
+  durationMs: null,
+  state: "A_ENVOYER",
+  attempts: 0,
+  nextTryAt: 0,
+  problem: null,
+  sentAt: null,
+  ...o,
+});
+const input = (site: string) => ({ clientId: null, site, note: null, validityDays: 30, depositBp: null, lines: [] });
+const draft = (localDraftId: string, o: Partial<LocalDraft> = {}): LocalDraft => ({
+  localDraftId,
+  quoteId: null,
+  input: input("Chez Payet"),
+  editedAtLocal: Date.parse("2026-12-15T10:00:00Z"),
+  baseEditedAt: null,
+  dirty: true,
+  state: "A_SYNCHRONISER",
+  problem: null,
+  copyOf: null,
+  attempts: 0,
+  nextTryAt: 0,
+  ...o,
+});
+const report = { id: "r" } as unknown as FieldReportDTO;
+const quote = (id: string, editedAt: string) => ({ id, editedAt }) as unknown as QuoteDetailDto;
+
+async function setup(api: Partial<SyncApi>, clock = { now: Date.parse("2026-12-15T12:00:00Z") }) {
+  const store = await openScope(createMemoryOfflineStore(), "u1", "o1");
+  const full: SyncApi = {
+    sendReport: vi.fn(async () => report),
+    syncQuote: vi.fn(async () => quote("q1", "2026-12-15T12:00:00.000Z")),
+    clockOffset: () => null,
+    ...api,
+  };
+  const onSession = vi.fn();
+  const engine = createSyncEngine({ store, api: full, now: () => clock.now, onChange: () => undefined, onSession, schedule: false });
+  return { store, api: full, engine, onSession, clock };
+}
+const state = async (s: ScopedStore, id: string) => (await s.outbox.get(id))!;
+
+describe("file des remontées", () => {
+  it("envoi réussi → ENVOYE, binaire retiré ; heure de prise corrigée de l'écart", async () => {
+    const sendReport = vi.fn(async () => report);
+    const { store, engine } = await setup({ sendReport, clockOffset: () => -3_600_000 });
+    await store.outbox.put(item("a"));
+    await engine.run();
+    expect(await state(store, "a")).toMatchObject({ state: "ENVOYE", blob: null });
+    expect(sendReport).toHaveBeenCalledWith("m1", expect.objectContaining({ id: "a", capturedAt: "2026-12-15T09:00:00.000Z" }));
+  });
+
+  it("réseau coupé : 3 passages → 3 essais, rien perdu", async () => {
+    const { store, engine, clock } = await setup({ sendReport: vi.fn(async () => Promise.reject(new ApiError(0, "RESEAU"))) });
+    await store.outbox.put(item("a"));
+    for (let i = 0; i < 3; i++) {
+      await engine.run();
+      clock.now += 10 * 60_000;
+    }
+    expect(await state(store, "a")).toMatchObject({ state: "A_ENVOYER", attempts: 3 });
+    expect((await state(store, "a")).blob).not.toBeNull();
+  });
+
+  it("refus définitif (409) → PAS_ENVOYE, plus jamais rappelé", async () => {
+    const sendReport = vi.fn(async () => Promise.reject(new ApiError(409, "FERMEE")));
+    const { store, engine, clock } = await setup({ sendReport });
+    await store.outbox.put(item("a"));
+    await engine.run();
+    clock.now += 3_600_000;
+    await engine.run();
+    expect(sendReport).toHaveBeenCalledTimes(1);
+    expect(await state(store, "a")).toMatchObject({ state: "PAS_ENVOYE", problem: "FERMEE" });
+  });
+
+  it("429 avec Retry-After 120 → passage arrêté, essai non compté, reprise après 120 s", async () => {
+    let calls = 0;
+    const sendReport = vi.fn(async () => {
+      calls++;
+      if (calls === 1) throw new ApiError(429, "TROP_D_ENVOIS", 120_000);
+      return report;
+    });
+    const { store, engine, clock } = await setup({ sendReport });
+    await store.outbox.put(item("a", { capturedAtLocal: 1 }));
+    await store.outbox.put(item("b", { capturedAtLocal: 2 }));
+    await engine.run();
+    expect(sendReport).toHaveBeenCalledTimes(1);
+    expect(await state(store, "a")).toMatchObject({ state: "A_ENVOYER", attempts: 0 });
+    clock.now += 119_000;
+    await engine.run();
+    expect(sendReport).toHaveBeenCalledTimes(1);
+    clock.now += 2_000;
+    await engine.run();
+    expect((await store.outbox.list()).map((i) => i.state)).toEqual(["ENVOYE", "ENVOYE"]);
+  });
+
+  it("401 → onSession une fois, arrêt du passage", async () => {
+    const sendReport = vi.fn(async () => Promise.reject(new ApiError(401, "NON_CONNECTE")));
+    const { store, engine, onSession } = await setup({ sendReport });
+    await store.outbox.put(item("a", { capturedAtLocal: 1 }));
+    await store.outbox.put(item("b", { capturedAtLocal: 2 }));
+    await engine.run();
+    expect(onSession).toHaveBeenCalledTimes(1);
+    expect(sendReport).toHaveBeenCalledTimes(1);
+    expect(await state(store, "a")).toMatchObject({ state: "A_ENVOYER", attempts: 0 });
+  });
+
+  it("20 échecs → définitif « toujours pas parti »", async () => {
+    const { store, engine, clock } = await setup({ sendReport: vi.fn(async () => Promise.reject(new ApiError(503, "ERREUR"))) });
+    await store.outbox.put(item("a", { attempts: 19 }));
+    await engine.run();
+    expect(await state(store, "a")).toMatchObject({ state: "PAS_ENVOYE", problem: "TOUJOURS_PAS_PARTI", attempts: 20 });
+    clock.now += 3_600_000;
+  });
+
+  it("deux passages simultanés → un seul appel par élément", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const sendReport = vi.fn(async () => {
+      await gate;
+      return report;
+    });
+    const { store, engine } = await setup({ sendReport });
+    await store.outbox.put(item("a"));
+    const p1 = engine.run();
+    const p2 = engine.run();
+    release();
+    await Promise.all([p1, p2]);
+    await engine.run();
+    expect(sendReport).toHaveBeenCalledTimes(1);
+  });
+
+  it("une prise PROGRAMME (bandeau Annuler en cours) n'est pas envoyée", async () => {
+    const sendReport = vi.fn(async () => report);
+    const { store, engine } = await setup({ sendReport });
+    await store.outbox.put(item("a", { state: "PROGRAMME" }));
+    await engine.run();
+    expect(sendReport).not.toHaveBeenCalled();
+  });
+});
+
+describe("brouillons de devis", () => {
+  it("synchronisé → quoteId et version du serveur retenus, plus rien à envoyer", async () => {
+    const { store, engine } = await setup({});
+    await store.drafts.put(draft("d1"));
+    await engine.run();
+    expect(await store.drafts.get("d1")).toMatchObject({ quoteId: "q1", baseEditedAt: "2026-12-15T12:00:00.000Z", dirty: false, state: "SYNCHRONISE" });
+  });
+
+  it("VERSION_PLUS_RECENTE → l'original reprend la version du serveur, la version de l'appareil devient une copie", async () => {
+    const syncQuote = vi.fn(async (d: LocalDraft) => {
+      if (d.quoteId === "q1") throw new ApiError(409, "VERSION_PLUS_RECENTE");
+      return quote("q2", "2026-12-15T12:00:00.000Z");
+    });
+    const { store, engine } = await setup({ syncQuote });
+    await store.drafts.put(draft("d1", { quoteId: "q1", baseEditedAt: "2026-12-15T08:00:00.000Z", input: input("Version appareil") }));
+    await engine.run();
+    const all = await store.drafts.list();
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ copyOf: "q1", problem: "VERSION_PLUS_RECENTE", quoteId: "q2", input: input("Version appareil") });
+    expect(all[0]!.localDraftId).not.toBe("d1");
+  });
+
+  it("BROUILLON_ABANDONNE → pas de copie, « pas enregistré »", async () => {
+    const { store, engine } = await setup({ syncQuote: vi.fn(async () => Promise.reject(new ApiError(409, "BROUILLON_ABANDONNE"))) });
+    await store.drafts.put(draft("d1"));
+    await engine.run();
+    expect(await store.drafts.list()).toEqual([expect.objectContaining({ localDraftId: "d1", state: "PAS_ENREGISTRE", problem: "BROUILLON_ABANDONNE" })]);
+  });
+
+  it("frappe pendant l'envoi : la réponse du serveur n'efface pas la modification faite entre-temps", () => {
+    const sent = draft("d1", { input: input("v1"), editedAtLocal: 100 });
+    const current = draft("d1", { input: input("v2"), editedAtLocal: 200 });
+    const merged = mergeServerReply(current, sent, quote("q1", "2026-12-15T12:00:00.000Z"));
+    expect(merged).toMatchObject({ quoteId: "q1", baseEditedAt: "2026-12-15T12:00:00.000Z", input: input("v2"), dirty: true, state: "A_SYNCHRONISER" });
+    expect(mergeServerReply(sent, sent, quote("q1", "x"))).toMatchObject({ dirty: false, state: "SYNCHRONISE" });
+  });
+});

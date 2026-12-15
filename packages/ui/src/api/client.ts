@@ -78,6 +78,7 @@ import type {
   MissionInput,
   MissionStatus,
 } from "@timbak/shared";
+import { clockOffsetMs } from "@timbak/shared";
 import type { EinvoiceCheck } from "../screens/einvoice/outgoing-label.js";
 
 export const TOKEN_KEY = "timbak.session";
@@ -86,10 +87,17 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    /** 429 : pause demandée par le serveur (`Retry-After`), en millisecondes (T3.2). */
+    readonly retryAfterMs?: number,
   ) {
     super(code);
   }
 }
+
+const retryAfterOf = (res: Response): number | undefined => {
+  const s = Number(res.headers.get("retry-after"));
+  return Number.isFinite(s) && s > 0 ? s * 1000 : undefined;
+};
 
 export type TokenStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -98,6 +106,14 @@ export type TokenStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
  * en T0.2), l'envoie dans `Authorization` et l'oublie dès que le serveur répond 401.
  */
 export function createApiClient(baseUrl: string, storage: TokenStorage) {
+  /** Écart d'horloge (serveur − appareil), retenu à chaque réponse qui porte l'heure du serveur (T3.2). */
+  let offsetMs: number | null = null;
+  const noteServerTime = (data: unknown) => {
+    if (typeof data === "object" && data !== null && "serverTime" in data && typeof data.serverTime === "string") {
+      const t = Date.parse(data.serverTime);
+      if (!Number.isNaN(t)) offsetMs = clockOffsetMs(data.serverTime, Date.now());
+    }
+  };
   async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: object): Promise<T> {
     const token = storage.getItem(TOKEN_KEY);
     const headers: Record<string, string> = {};
@@ -114,8 +130,9 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     const data: unknown = await res.json().catch(() => ({}));
     if (!res.ok) {
       const code = typeof data === "object" && data !== null && "error" in data ? String(data.error) : "ERREUR";
-      throw new ApiError(res.status, code);
+      throw new ApiError(res.status, code, res.status === 429 ? retryAfterOf(res) : undefined);
     }
+    noteServerTime(data);
     return data as T;
   }
 
@@ -160,7 +177,7 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     }
     if (res.status === 401 && token) storage.removeItem(TOKEN_KEY);
     const data: unknown = await res.json().catch(() => ({}));
-    if (!res.ok) throw new ApiError(res.status, typeof data === "object" && data !== null && "error" in data ? String(data.error) : "ERREUR");
+    if (!res.ok) throw new ApiError(res.status, typeof data === "object" && data !== null && "error" in data ? String(data.error) : "ERREUR", res.status === 429 ? retryAfterOf(res) : undefined);
     return data as FieldReportDTO;
   }
 
@@ -170,6 +187,8 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
 
   return {
     hasSession: () => storage.getItem(TOKEN_KEY) !== null,
+    /** Écart d'horloge connu (T3.2) ; null tant qu'aucune réponse ne l'a donné. */
+    clockOffset: () => offsetMs,
     signup: (organizationName: string, displayName: string, email: string) =>
       call<{ ok: true }>("POST", "/auth/signup", { organizationName, displayName, email }),
     requestCode: (email: string) => call<{ ok: true }>("POST", "/auth/login/request", { email }),
@@ -253,6 +272,11 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     quote: (id: string) => call<QuoteDetailDto>("GET", `/quotes/${id}`),
     createQuote: (input: QuoteDraftInput) => call<QuoteDetailDto>("POST", "/quotes", input),
     saveQuote: (id: string, input: QuoteDraftInput) => call<QuoteDetailDto>("PUT", `/quotes/${id}`, input),
+    /** Brouillon fait sur l'appareil (T3.2) : création idempotente, ou enregistrement avec garde de version. */
+    syncQuote: (d: { localDraftId: string; quoteId: string | null; input: QuoteDraftInput; baseEditedAt: string | null }, editedAt: string) =>
+      d.quoteId
+        ? call<QuoteDetailDto>("PUT", `/quotes/${d.quoteId}`, { ...d.input, editedAt, baseEditedAt: d.baseEditedAt })
+        : call<QuoteDetailDto>("POST", "/quotes", { ...d.input, localDraftId: d.localDraftId, editedAt, baseEditedAt: d.baseEditedAt }),
     discardQuote: (id: string) => call<void>("POST", `/quotes/${id}/discard`, {}),
     /** Signature et tampon apposés par le serveur, à la demande du dirigeant connecté (niveau 3 : jamais l'assistant). */
     signAndStamp: (id: string, seen: { updatedAt: string; totalTtcCents: number }) => call<QuoteDetailDto>("POST", `/quotes/${id}/sign`, seen),
