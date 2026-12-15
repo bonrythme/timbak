@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, randomSiret, sentEmails, signedQuoteViaApi, signupViaApi, testPdf, watchErrors } from "./support.js";
+import { API, checkReadable, folderReminderPassAfter, finishOnboardingViaApi, FORBIDDEN_WORDS, randomSiret, sentEmails, signedQuoteViaApi, signupViaApi, testPdf, watchErrors } from "./support.js";
 
 /*
  * T3.3 étape 2 (PR 2a) — dossiers administratifs : liste de pièces liée à une prestation, dossier ouvert à l'accord du
@@ -229,4 +229,39 @@ test("dossier administratif : liste liée, accord du devis, lien envoyé, dépô
   // Lien coupé : la page reçoit un 404 attendu (message affiché), rien d'autre.
   expect(clientErrors.filter((e) => !/404/.test(e))).toEqual([]);
   await ctx.close();
+});
+
+test("T3.3 PR 2b : dossier incomplet → rappel des pièces préparé à J+3, à valider par le dirigeant", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const errors = watchErrors(page);
+  const email = await signupViaApi(page, request, "Paul");
+  await finishOnboardingViaApi(page, request);
+  const headers = { authorization: `Bearer ${await page.evaluate(() => window.localStorage.getItem("timbak.session"))}` };
+  const id = await request.put(`${API}/company/identity`, {
+    headers,
+    data: { siret: randomSiret(), legalName: "Menuiserie Paul", addressLine1: "1 rue du Bois", addressLine2: null, postalCode: "69001", city: "Lyon", legalFormCode: "1000", nafCode: null, nafNomenclature: null, source: "MANUAL" },
+  });
+  expect(id.ok()).toBe(true);
+  const q = await signedQuoteViaApi(page, request, { clientEmail: "payet@exemple.fr" });
+  expect((await request.post(`${API}/quotes/${q.id}/accept`, { headers })).ok()).toBe(true);
+  const { clientId } = (await (await request.get(`${API}/quotes/${q.id}/mission-draft`, { headers })).json()) as { clientId: string };
+  const listRes = await request.post(`${API}/piece-lists`, { headers, data: { name: "Pose", items: [{ label: "Avis d'imposition", instructions: "", accept: "LES_DEUX", checks: ["LISIBLE"] }], catalogItemIds: [] } });
+  expect([listRes.status(), typeof clientId]).toEqual([201, "string"]);
+  const list = (await listRes.json()) as { id: string };
+  const folder = (await (await request.post(`${API}/folders`, { headers, data: { clientId, listIds: [list.id] } })).json()) as { id: string };
+  expect((await request.post(`${API}/folders/${folder.id}/link`, { headers, data: {} })).status()).toBe(201);
+  expect((await request.get(`${API}/folders/${folder.id}/link`, { headers })).ok()).toBe(true); // copié = partagé
+
+  expect(folderReminderPassAfter(email, 2).prepared).toBe(0);
+  expect(folderReminderPassAfter(email, 1).prepared).toBe(1);
+  await page.reload();
+  await expect(page.getByText("1 action à valider")).toBeVisible();
+  await page.getByRole("button", { name: "Voir" }).first().click();
+  const label = /Rappel des pièces à Mme Payet/;
+  await page.getByRole("button", { name: label }).click();
+  await expect(page.getByText(/Avis d'imposition/).first()).toBeVisible();
+  expect(await page.locator("main").innerText()).not.toMatch(NO_JARGON);
+  expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
+  await shot(page, "desktop-08-rappel-pieces");
+  expect(errors).toEqual([]);
 });

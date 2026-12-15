@@ -117,4 +117,13 @@ describe("relances des dossiers incomplets (T3.3 tâche 10)", () => {
     await run("2026-03-05");
     expect((await reminders(f.folderId)).filter((x) => x.variant === "RELANCE")).toHaveLength(1);
   });
+
+  it("connexion qui passe outre l'isolation (script local) : seuls les dossiers de l'entreprise en cours sont relancés", async () => {
+    const B = await seedOrg(owner, "RelDosB");
+    const fa = await folder(A, { sharedOn: "2026-05-04" });
+    const fb = await folder(B, { sharedOn: "2026-05-04" });
+    await withOrgContext(owner.db, { orgId: A.orgId, role: "SYSTEM" }, (tx) => prepareFolderReminders(tx, "2026-05-07", "FR_METRO", new Date()));
+    expect(await reminders(fa.folderId)).toHaveLength(1);
+    expect(await reminders(fb.folderId)).toHaveLength(0);
+  });
 });
