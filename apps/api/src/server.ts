@@ -14,6 +14,8 @@ import { microRoutes } from "./routes/micro.js";
 import { quoteRoutes } from "./routes/quotes.js";
 import { documentRoutes } from "./routes/documents.js";
 import { folderRoutes } from "./routes/folders.js";
+import { DEPOT_CSP, depotRoutes } from "./routes/depot.js";
+import type { FolderEnqueue } from "./folders/jobs.js";
 import type { DepotLinkConfig } from "./folders/depot-link.js";
 import { quoteDictationRoutes } from "./routes/quote-dictation.js";
 import type { Llm } from "./providers/llm.js";
@@ -57,18 +59,35 @@ export interface ServerDeps {
   einvoice?: { platform: EInvoicePlatform | null; tokenKey: Buffer; dailyActivations: number; queue?: EinvoiceQueue | null };
   /** Lien de dépôt des dossiers (T3.3, ADR-042) : absent = lien indisponible. */
   depot?: DepotLinkConfig | null;
+  /** Avis automatique sur les pièces déposées (T3.3, ADR-042) : absent = pas d'avis. */
+  folderEnqueue?: FolderEnqueue | null;
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
 
-/** Requête journalisée sans chaîne de requête sensible (retour d'inscription : `code`, `state`). */
-const reqSerializer = (req: { method: string; url: string; ip: string }) => ({ method: req.method, url: redactUrl(req.url), remoteAddress: req.ip });
+/**
+ * Requête journalisée sans rien de sensible : le modèle de la route (`/depot/pieces/:pieceId`), jamais l'adresse
+ * brute (un jeton glissé dans l'adresse ou la chaîne de requête n'est pas recopié) ; adresse inconnue → masquée.
+ * Aucun en-tête n'est journalisé (`X-Depot-Token`, `Authorization`).
+ */
+const reqSerializer = (req: { method: string; url: string; ip: string; routeOptions?: { url?: string | undefined } }) => {
+  const route = req.routeOptions?.url;
+  return { method: req.method, url: route ? redactUrl(route) : "[adresse inconnue]", remoteAddress: req.ip };
+};
+
+/** Filet en plus du sérialiseur : en-têtes sensibles masqués s'ils étaient un jour journalisés. */
+const REDACTED = ['req.headers["x-depot-token"]', "req.headers.authorization", 'headers["x-depot-token"]', "headers.authorization"];
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
   // Faire confiance à exactement N proxys (1 derrière Coolify), jamais à toute la chaîne X-Forwarded-For.
   const hops = deps.config.trustProxy ?? false;
   const options: FastifyHttpOptions<Server> = {
-    logger: deps.logger && typeof deps.logger === "object" ? { ...deps.logger, serializers: { ...deps.logger.serializers, req: reqSerializer } } : deps.logger === true ? { serializers: { req: reqSerializer } } : false,
+    logger:
+      deps.logger && typeof deps.logger === "object"
+        ? { ...deps.logger, serializers: { ...deps.logger.serializers, req: reqSerializer }, redact: { paths: REDACTED, censor: "[masqué]" } }
+        : deps.logger === true
+          ? { serializers: { req: reqSerializer }, redact: { paths: REDACTED, censor: "[masqué]" } }
+          : false,
     trustProxy: hops === false ? false : (_address: string, hop: number) => hop < hops,
   };
   const app: FastifyInstance = Fastify(options);
@@ -96,9 +115,33 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     if (status === 413 && request.url.startsWith("/quotes/dictation/audio")) return reply.code(413).send({ error: "TROP_LONG" });
     // Photo ou vocal au-delà du plafond de son type (T3.1).
     if (status === 413 && /^\/missions\/[^/]+\/reports/.test(request.url)) return reply.code(413).send({ error: "TROP_GROS" });
+    // Page de dépôt (T3.3 étape 2) : mêmes en-têtes que la page, réponses simples.
+    if (request.url.startsWith("/depot")) {
+      void reply
+        .header("x-robots-tag", "noindex, nofollow")
+        .header("referrer-policy", "no-referrer")
+        .header("cache-control", "no-store")
+        .header("x-content-type-options", "nosniff")
+        .header("content-security-policy", DEPOT_CSP);
+      if (status === 413) return reply.code(413).send({ error: "TROP_GROS" });
+      if (status === 415) return reply.code(415).send({ error: "FICHIER_INVALIDE" });
+    }
     // PDF à signer au-delà de 10 Mo (T3.3).
     if (status === 413 && request.url.split("?")[0] === "/documents") return reply.code(413).send({ error: "TROP_GROS" });
     return reply.code(status).send({ error: "DONNEES_INVALIDES" });
+  });
+
+  // Adresse inconnue : 404 sans journaliser l'adresse (un jeton peut s'y trouver).
+  app.setNotFoundHandler((request, reply) => {
+    if (request.url.startsWith("/depot")) {
+      void reply
+        .header("x-robots-tag", "noindex, nofollow")
+        .header("referrer-policy", "no-referrer")
+        .header("cache-control", "no-store")
+        .header("x-content-type-options", "nosniff")
+        .header("content-security-policy", DEPOT_CSP);
+    }
+    return reply.code(404).send({ error: "INTROUVABLE" });
   });
 
   app.get("/health", { config: { access: "public" } }, async () => ({ status: "ok" as const }));
@@ -137,6 +180,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   receivedInvoiceRoutes(app, einvoiceDeps);
   documentRoutes(app, { db: deps.db, now });
   folderRoutes(app, { db: deps.db, now, depot: deps.depot ?? null });
+  depotRoutes(app, { db: deps.db, now, depot: deps.depot ?? null, folderEnqueue: deps.folderEnqueue ?? null });
   quoteDictationRoutes(app, { db: deps.db, now, llm: deps.llm ?? null, transcriber: deps.transcriber ?? null });
 
   return app;

@@ -660,3 +660,40 @@ export async function recheckFile(tx: Tx, folderId: string, fileId: string): Pro
     .where(eq(folderFiles.id, fileId));
   return { ok: true };
 }
+
+// ——— Page publique de dépôt (sans session) ———
+
+export interface DepotView {
+  orgId: string;
+  folderId: string;
+  linkId: string;
+  companyName: string;
+  folderTitle: string;
+  pieces: { id: string; label: string; instructions: string | null; accept: PieceAccept; state: PieceStatus; reason: string | null; files: number }[];
+}
+
+/**
+ * Lien de la page publique : seule lecture permise, par `depot_private.depot_resolve` (SECURITY DEFINER, colonnes
+ * listées). Inconnu, expiré, révoqué ou dossier rangé → null (une seule réponse, sans distinguer les cas).
+ */
+export async function resolveDepotLink(db: Db, tokenSha256: string): Promise<DepotView | null> {
+  if (!/^[0-9a-f]{64}$/.test(tokenSha256)) return null;
+  const rows = await db.execute<{ organization_id: string; folder_id: string; link_id: string; company_name: string; folder_title: string; pieces: DepotView["pieces"] }>(
+    sql`select organization_id, folder_id, link_id, company_name, folder_title, pieces from depot_private.depot_resolve(${tokenSha256})`,
+  );
+  const r = rows[0];
+  if (!r) return null;
+  return { orgId: r.organization_id, folderId: r.folder_id, linkId: r.link_id, companyName: r.company_name, folderTitle: r.folder_title, pieces: r.pieces.map((p) => ({ ...p, files: Number(p.files) })) };
+}
+
+/** Dépôt du client : écrit sous `SYSTEM` dans l'entreprise du lien, tout revérifié par `addPieceFile` sous verrou. */
+export async function depositPieceFile(
+  db: Db,
+  view: Pick<DepotView, "orgId" | "linkId">,
+  i: { pieceId: string; mime: FileMime; bytes: Buffer; now: Date; store: FolderStore; limits?: FolderLimitsOverride },
+): Promise<{ fileId: string; seq: number; aiStatus: AiStatus } | { error: AddPieceFileError }> {
+  if (!isUuid(i.pieceId)) return { error: "PIECE_INTROUVABLE" };
+  return withOrgContext(db, { orgId: view.orgId, role: "SYSTEM" }, (tx) =>
+    addPieceFile(tx, { pieceId: i.pieceId, linkId: view.linkId, source: "CLIENT", mime: i.mime, bytes: i.bytes, now: i.now, store: i.store, ...(i.limits ? { limits: i.limits } : {}) }),
+  );
+}
