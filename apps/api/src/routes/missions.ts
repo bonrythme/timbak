@@ -51,8 +51,8 @@ export interface MissionsDeps {
 export function missionRoutes(app: FastifyInstance, deps: MissionsDeps): void {
   const store = deps.store ?? new PostgresMediaStore();
   const run = <T>(auth: AuthContext, fn: (tx: Tx) => Promise<T>) => withOrgContext<T>(deps.db, ctxOf(auth), fn);
-  /** Exécute une écriture ; une erreur métier annule la transaction et devient une réponse. */
-  const write = async <T>(reply: FastifyReply, auth: AuthContext, fn: (tx: Tx) => Promise<T | { error: MissionError }>): Promise<T | FastifyReply> => {
+  /** Exécute une écriture ; une erreur métier annule la transaction et devient une réponse (null : réponse envoyée). */
+  const write = async <T extends object>(reply: FastifyReply, auth: AuthContext, fn: (tx: Tx) => Promise<T | { error: MissionError }>): Promise<T | null> => {
     try {
       return await run(auth, async (tx) => {
         const r = await fn(tx);
@@ -60,7 +60,10 @@ export function missionRoutes(app: FastifyInstance, deps: MissionsDeps): void {
         return r as T;
       });
     } catch (e) {
-      if (e instanceof Abort) return reply.code(STATUS[e.code]).send({ error: e.code });
+      if (e instanceof Abort) {
+        await reply.code(STATUS[e.code]).send({ error: e.code });
+        return null;
+      }
       throw e;
     }
   };
@@ -77,7 +80,7 @@ export function missionRoutes(app: FastifyInstance, deps: MissionsDeps): void {
     if (!body.success) return bad(reply);
     const auth = authOf(request);
     const r = await write(reply, auth, (tx) => createMission(tx, body.data, auth.userId));
-    if (r === reply) return reply;
+    if (r === null) return reply;
     return reply.code(201).send(r);
   });
 
@@ -95,7 +98,7 @@ export function missionRoutes(app: FastifyInstance, deps: MissionsDeps): void {
     if (!p.success || !body.success) return bad(reply);
     const auth = authOf(request);
     const r = await write(reply, auth, (tx) => updateMission(tx, p.data.id, body.data, auth.userId));
-    if (r === reply) return reply;
+    if (r === null) return reply;
     return adminMissionSchema.parse(r);
   });
 
@@ -104,7 +107,7 @@ export function missionRoutes(app: FastifyInstance, deps: MissionsDeps): void {
     const body = statusChangeSchema.safeParse(request.body);
     if (!p.success || !body.success) return bad(reply);
     const r = await write(reply, authOf(request), (tx) => changeStatus(tx, p.data.id, body.data.to, deps.now()));
-    if (r === reply) return reply;
+    if (r === null) return reply;
     return adminMissionSchema.parse(r);
   });
 
@@ -114,7 +117,7 @@ export function missionRoutes(app: FastifyInstance, deps: MissionsDeps): void {
     if (!p.success || !body.success) return bad(reply);
     const auth = authOf(request);
     const r = await write(reply, auth, (tx) => setAssignees(tx, p.data.id, body.data.userIds, auth.userId));
-    if (r === reply) return reply;
+    if (r === null) return reply;
     return { ok: true };
   });
 
