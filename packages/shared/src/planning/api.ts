@@ -39,6 +39,8 @@ export const planningWeekSchema = z
     nextFree: range.nullable(),
     needsHours: z.boolean(),
     agendaStale: z.object({ label: z.string(), since: z.string() }).strict().nullable(),
+    /** Fuseau du territoire (« Europe/Paris », « Indian/Reunion ») : les heures s'affichent à l'heure de l'entreprise. */
+    timeZone: z.string(),
   })
   .strict();
 export type PlanningWeek = z.infer<typeof planningWeekSchema>;

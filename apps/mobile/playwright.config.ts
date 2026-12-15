@@ -47,6 +47,8 @@ export default defineConfig({
         // Page de dépôt des clients (T3.3 étape 2) : servie par l'API, lien signé par un secret de développement.
         DEPOT_PUBLIC_URL: "http://localhost:3000",
         DEPOT_LINK_SECRET: "dev-uniquement-secret-des-liens-de-depot-32o",
+        // Planning (T4.1) : agenda simulé (un rendez-vous demain 10 h–11 h), aucune sortie réseau.
+        CALENDAR_MODE: "fake",
       },
     },
     {

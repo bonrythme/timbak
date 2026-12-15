@@ -1,4 +1,5 @@
-import { summarizeReports, type FieldMissionDTO, type FieldReportDTO } from "@timbak/shared";
+import { fieldMissionFromCache, summarizeReports, type FieldMissionDTO, type FieldReportDTO } from "@timbak/shared";
+import { terrainWhen } from "../planning/planning-text.js";
 import { useEffect, useState } from "react";
 import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
 import { fieldMissionKey, offlineBanner, readThrough, useRefreshWhenOnline, type OfflineSession } from "../../offline/session.js";
@@ -23,7 +24,8 @@ export function MissionTerrain(props: { api: ApiClient; offline: OfflineSession;
       .then(({ value: x, fetchedAt, fromCache }) => {
         if (!alive) return;
         setSince(fromCache ? fetchedAt : null);
-        setM(x);
+        // T4.1 : une fiche gardée avant la mise à jour n'a pas encore l'heure ni la durée.
+        setM(fieldMissionFromCache(x) ?? x);
         if (x.status !== "A_FAIRE" && x.status !== "COMMENCEE") setClosed(true);
       })
       .catch((e) => {
@@ -65,6 +67,7 @@ export function MissionTerrain(props: { api: ApiClient; offline: OfflineSession;
           <section className="flex flex-col gap-2 rounded-[20px] bg-chrome-surface p-5">
             <p className="text-base text-text-body">{m.label}</p>
             <h1 className="text-2xl font-semibold text-text-primary">{m.title}</h1>
+            {terrainWhen(m) && <p className="amount text-base font-semibold text-text-primary">{terrainWhen(m)}</p>}
             {m.place && <p className="whitespace-pre-line text-base text-text-body">{m.place}</p>}
             {(m.contactName || m.contactPhone) && (
               <p className="text-base text-text-body">

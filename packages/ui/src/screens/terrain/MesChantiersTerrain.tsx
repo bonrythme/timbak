@@ -1,9 +1,9 @@
-import { sortFieldMissions, type FieldMissionDTO } from "@timbak/shared";
+import { fieldMissionFromCache, sortFieldMissions, type FieldMissionDTO } from "@timbak/shared";
+import { terrainWhen } from "../planning/planning-text.js";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { FIELD_MISSIONS_KEY, offlineBanner, readThrough, useOfflineTick, useRefreshWhenOnline, type OfflineSession } from "../../offline/session.js";
 import { pendingLabel } from "./terrain-label.js";
-import { frDate } from "../quotes/quote-label.js";
 import { deviceDay } from "./terrain-label.js";
 
 /**
@@ -33,7 +33,8 @@ export function MesChantiersTerrain(props: { api: ApiClient; offline: OfflineSes
       .then(({ value: r, fetchedAt, fromCache }) => {
         if (!alive) return;
         setSince(fromCache ? fetchedAt : null);
-        const sorted = sortFieldMissions(r, deviceDay(new Date().toISOString()));
+        // T4.1 : une liste gardée avant la mise à jour n'a pas encore l'heure ni la durée.
+        const sorted = sortFieldMissions(r.map((x) => fieldMissionFromCache(x) ?? x), deviceDay(new Date().toISOString()));
         if (sorted.length === 1 && props.autoOpen && refresh === 0) return props.onOpen(sorted[0]!.id, true);
         setRows(sorted);
       })
@@ -65,7 +66,7 @@ export function MesChantiersTerrain(props: { api: ApiClient; offline: OfflineSes
             <button type="button" onClick={() => props.onOpen(m.id, false)} className="flex min-h-16 w-full flex-col gap-1 rounded-[20px] bg-chrome-surface px-5 py-4 text-left">
               <span className="text-lg font-semibold text-text-primary">{m.title}</span>
               {m.place && <span className="text-base text-text-body">{m.place.split("\n")[0]}</span>}
-              <span className="text-base text-text-body">{m.scheduledOn ? `Prévu le ${frDate(m.scheduledOn)}` : "Sans date"}</span>
+              <span className="text-base text-text-body">{terrainWhen(m) ?? "Sans date"}</span>
             </button>
           </li>
         ))}

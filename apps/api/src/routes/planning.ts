@@ -17,7 +17,7 @@ import {
   type OrgContext,
   type Role,
 } from "@timbak/db";
-import { addDays, buildWeek, calendarAddSchema, dayBounds, localDate, NEXT_FREE_DAYS, planningSettingsSchema, planningWeekQuerySchema, staleAgenda, type CalendarSourceView } from "@timbak/shared";
+import { addDays, buildWeek, TERRITORY_TIMEZONE, calendarAddSchema, dayBounds, localDate, NEXT_FREE_DAYS, planningSettingsSchema, planningWeekQuerySchema, staleAgenda, type CalendarSourceView } from "@timbak/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
@@ -76,7 +76,7 @@ export function planningRoutes(app: FastifyInstance, deps: PlanningDeps): void {
       const [rules, work, missions, sources] = [await getPlanningRules(tx), await getWorkTime(tx), await planningMissions(tx, addDays(from, -1), addDays(to, 1)), await listCalendarSources(tx)];
       const agendaBusy = await busyBetween(tx, dayBounds(addDays(from, -1), territory).start, dayBounds(addDays(to, 1), territory).end);
       const week = buildWeek({ start, now, territory, rules, workDays: work.workDays, workHours: work.workHours, missions, agendaBusy });
-      return { ...week, agendaStale: staleAgenda(sources, now) };
+      return { ...week, agendaStale: staleAgenda(sources, now), timeZone: TERRITORY_TIMEZONE[territory] };
     });
   });
 

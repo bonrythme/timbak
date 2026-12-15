@@ -22,5 +22,13 @@ Faits vérifiés sur la documentation officielle le 13/12/2026 ; la revérifier 
 - [ ] **Suivi des clics désactivé** pour les emails transactionnels. Le lien de dépôt des dossiers administratifs porte son code après `#` (ADR-042) : si Brevo réécrit les liens pour compter les clics, cette partie peut être perdue et le client arrive sur « Ce lien n'est plus valable ». Vérifié le 15/12/2026 : l'API d'envoi transactionnel n'offre **aucun paramètre** pour couper le suivi des clics (seul `contactPixelTrackingConsent` règle le pixel d'ouverture) ; d'après le forum Brevo (2024), la coupure se demande au support (offre Entreprise). Sources : https://community.brevo.com/t/no-way-to-disable-by-option-tracking-in-transactional-e-mail/201 et https://developers.brevo.com/changelog/2026/7/21.md . À revérifier avant la mise en ligne.
 - [ ] **Tester un vrai email** de lien de dépôt (adresse de test) : ouvrir le lien depuis la boîte de réception sur téléphone et ordinateur, la page doit montrer le dossier. Si le `#` est perdu et que le suivi ne peut pas être coupé : prévenir Nicolas avant toute mise en ligne (repli possible : « Copier le lien » par SMS, qui ne passe pas par Brevo).
 
+## Planning (ADR-044)
+- [ ] `CALENDAR_URL_KEY` : 32 octets aléatoires en base64 (chiffre les adresses d'agenda). Ne jamais la changer sans ré-ajouter les agendas (lecture impossible : code « CLE »).
+- [ ] `AGENDA_FEED_SECRET` : au moins 32 caractères aléatoires, **différent** de la clé ci-dessus. Le changer coupe tous les liens publiés.
+- [ ] `AGENDA_PUBLIC_URL` : adresse `https` publique de l'API (sinon celle de la page de dépôt). Sans elle, le lien « Mon planning dans mon agenda » est indiqué « Pas encore disponible ».
+- [ ] Proxy / hébergeur (Coolify) : **ne pas journaliser le chemin** des requêtes `/agenda/` (le jeton du lien y est), comme `/depot`.
+- [ ] Pare-feu du serveur : sortie `https` vers `calendar.google.com`, `outlook.office365.com`, `outlook.live.com` (lecture des agendas).
+- À savoir : Google et Outlook relisent un agenda abonné à leur rythme (plusieurs heures possibles) ; les missions récentes peuvent tarder à y paraître. À dire au dirigeant dans l'aide.
+
 ## Changement de prix
 Ajouter une **nouvelle version** dans `packages/shared/src/ai/prices.ts` (jamais modifier une version existante), avec la source et la date, puis la passer en `CURRENT_PRICE_VERSION`.
