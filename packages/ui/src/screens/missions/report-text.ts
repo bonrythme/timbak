@@ -28,8 +28,8 @@ export function prefilledQuoteText(summary: string, clientName: string | null): 
   return client ? `Pour ${client} : ${summary}` : summary;
 }
 
-/** Texte du bandeau [Annuler] après un changement de statut proposé par une carte. */
+/** Texte du bandeau [Annuler] : rien n'est encore fait pendant les 5 s (même mot que les autres bandeaux). */
 export function undoLabel(to: "COMMENCEE" | "TERMINEE", feminine: boolean): string {
   const e = feminine ? "e" : "";
-  return to === "TERMINEE" ? `Marqué${e} terminé${e}` : `Marqué${e} commencé${e}`;
+  return to === "TERMINEE" ? `« Terminé${e} » programmé` : `« Commencé${e} » programmé`;
 }

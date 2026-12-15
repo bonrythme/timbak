@@ -3,6 +3,7 @@ import {
   claimTranscript,
   ensureTranscript,
   listCatalog,
+  failExhaustedClaims,
   listOrgsWithVocalWork,
   listVocalsToPurge,
   listVocalsToSweep,
@@ -90,7 +91,15 @@ export async function runTranscribe(deps: FieldAiDeps, job: FieldJob): Promise<"
       })
     : ({ ok: false, reason: "REFUS" } as const);
   if (r.ok) {
-    const toRoute = await withOrgContext(deps.db, sys, (tx) => saveTranscript(tx, job.reportId, { text: r.text, audioSeconds: r.audioSeconds }, deps.now()));
+    let toRoute: boolean;
+    try {
+      toRoute = await withOrgContext(deps.db, sys, (tx) => saveTranscript(tx, job.reportId, { text: r.text, audioSeconds: r.audioSeconds }, deps.now()));
+    } catch (e) {
+      // Jamais de prise laissée « en cours » (revue I3) : nouvel essai après délai, ou échec au dernier.
+      const final = claimed.attempts >= MAX_FIELD_AI_ATTEMPTS;
+      await withOrgContext(deps.db, sys, (tx) => releaseTranscript(tx, job.reportId, { failure: "INDISPONIBLE", final, retryAt: final ? null : new Date(deps.now().getTime() + delayFor(claimed.attempts)) }));
+      throw e;
+    }
     if (toRoute) await safely(log, "classer", job, () => deps.enqueue.route(job.orgId, job.reportId));
     return "FAITE";
   }
@@ -123,7 +132,13 @@ export async function runRouting(deps: FieldAiDeps, job: FieldJob): Promise<"CAR
   if (!ready) return "RIEN";
   const { c } = ready;
   const done = async (s: ReturnType<typeof suggestionFromRouting>) => {
-    await withOrgContext(deps.db, sys, (tx) => saveRouting(tx, c, s));
+    try {
+      await withOrgContext(deps.db, sys, (tx) => saveRouting(tx, c, s));
+    } catch (e) {
+      const final = c.attempts >= MAX_FIELD_AI_ATTEMPTS;
+      await withOrgContext(deps.db, sys, (tx) => releaseRouting(tx, job.reportId, { final, retryAt: final ? null : new Date(deps.now().getTime() + delayFor(c.attempts)) }));
+      throw e;
+    }
   };
   if (!c.text.trim()) {
     await done(null);
@@ -163,7 +178,13 @@ export async function runFieldSweep(deps: FieldAiDeps): Promise<{ orgs: number; 
   let queued = 0;
   for (const orgId of orgs) {
     try {
-      const w = await withOrgContext(deps.db, { orgId, role: "SYSTEM" }, (tx) => listVocalsToSweep(tx, deps.now()));
+      const w = await withOrgContext(deps.db, { orgId, role: "SYSTEM" }, async (tx) => {
+        await failExhaustedClaims(tx, deps.now());
+        return listVocalsToSweep(tx, deps.now());
+      });
+      // Fournisseur non configuré : rien à remettre en file (revue M2).
+      if (!deps.transcriber) w.transcribe = [];
+      if (!deps.llm) w.route = [];
       for (const reportId of w.transcribe) {
         await deps.enqueue.transcribe(orgId, reportId);
         queued++;

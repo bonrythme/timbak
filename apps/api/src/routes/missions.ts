@@ -44,6 +44,7 @@ class DecideAbort extends Error {
     super(code);
   }
 }
+const applyBody = z.object({ action: z.enum(["MARQUER_TERMINEE", "MARQUER_COMMENCEE", "NOTER"]) }).strict();
 const listQuery = z.object({ state: z.enum(["OPEN", "CLOSED"]) }).strict();
 
 const STATUS: Record<MissionError, number> = { INTROUVABLE: 404, FERMEE: 409, TRANSITION_INTERDITE: 409, SALARIE_INVALIDE: 400, LIEN_INVALIDE: 400 };
@@ -188,11 +189,13 @@ export function missionRoutes(app: FastifyInstance, deps: MissionsDeps): void {
   app.post("/missions/:id/suggestions/:sid/apply", { config: MISSIONS_ADMIN_ONLY }, async (request, reply) => {
     const p = suggestionParams.safeParse(request.params);
     if (!p.success) return bad(reply);
+    // L'écran envoie ce qu'il a affiché (revue I1) : « Marquer … » change le statut, « Noter » jamais.
+    const body = applyBody.safeParse(request.body);
+    if (!body.success) return bad(reply);
+    const action = body.data.action;
     const auth = authOf(request);
     const r = await decide(reply, auth, async (tx) => {
-      const [kind] = await tx.execute<{ intent: string }>(sql`select intent from mission_suggestions where id = ${p.data.sid} and mission_id = ${p.data.id}`);
-      if (!kind) return { error: "INTROUVABLE" as const };
-      if (kind.intent === "STATUT") return applyStatusSuggestion(tx, p.data.id, p.data.sid, auth.userId, deps.now());
+      if (action !== "NOTER") return applyStatusSuggestion(tx, p.data.id, p.data.sid, action === "MARQUER_TERMINEE" ? "TERMINEE" : "COMMENCEE", auth.userId, deps.now());
       const s = await decideSuggestion(tx, p.data.id, p.data.sid, "FAITE", auth.userId, deps.now());
       return "error" in s ? s : { mission: null, suggestion: s };
     });

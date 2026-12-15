@@ -145,9 +145,9 @@ BEGIN
     LEFT JOIN public.field_report_transcripts t ON t.report_id = r.id
     WHERE r.kind = 'VOCAL' AND r.purged_at IS NULL
       AND (
-        (r.received_at > p_now - interval '7 days'
+        (coalesce(t.manual_retry_at, r.received_at) > p_now - interval '7 days'
           AND (t.report_id IS NULL OR t.status IN ('A_FAIRE', 'EN_COURS') OR (t.status = 'FAITE' AND t.route_status IN ('A_FAIRE', 'EN_COURS'))))
-        OR (t.status = 'FAITE' AND t.transcribed_at <= p_now - interval '90 days')
+        OR (t.status = 'FAITE' AND btrim(t.text) <> '' AND t.transcribed_at <= p_now - interval '90 days')
       )
     ORDER BY r.organization_id;
 END

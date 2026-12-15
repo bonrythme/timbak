@@ -6,6 +6,7 @@ import {
   claimTranscript,
   decideSuggestion,
   ensureTranscript,
+  failExhaustedClaims,
   listOrgsWithVocalWork,
   listVocalsToPurge,
   listVocalsToSweep,
@@ -183,12 +184,12 @@ describe("vocaux mis par écrit et rangés (fonctions de base)", () => {
 
   it("« Marquer terminé » : statut et décision ensemble ; carte périmée ou rejouée → rien ne change", async () => {
     const c = await withCard(A);
-    const ok = await as(A, "ADMIN", (tx) => applyStatusSuggestion(tx, c.m, c.s, A.adminId, now));
+    const ok = await as(A, "ADMIN", (tx) => applyStatusSuggestion(tx, c.m, c.s, "TERMINEE", A.adminId, now));
     expect(ok).toMatchObject({ mission: { status: "TERMINEE" }, suggestion: { state: "FAITE" } });
-    expect(await as(A, "ADMIN", (tx) => applyStatusSuggestion(tx, c.m, c.s, A.adminId, now))).toEqual({ error: "DEJA_DECIDEE" });
+    expect(await as(A, "ADMIN", (tx) => applyStatusSuggestion(tx, c.m, c.s, "TERMINEE", A.adminId, now))).toEqual({ error: "DEJA_DECIDEE" });
 
     const d = await withCard(A, "ANNULEE", "COMMENCEE");
-    expect(await as(A, "ADMIN", (tx) => applyStatusSuggestion(tx, d.m, d.s, A.adminId, now))).toEqual({ error: "STATUT_IMPOSSIBLE" });
+    expect(await as(A, "ADMIN", (tx) => applyStatusSuggestion(tx, d.m, d.s, "COMMENCEE", A.adminId, now))).toEqual({ error: "STATUT_IMPOSSIBLE" });
     expect((await as(A, "ADMIN", (tx) => getMission(tx, d.m)))?.status).toBe("ANNULEE");
     expect((await owner.db.execute<{ state: string }>(sql`select state from mission_suggestions where id = ${d.s}`))[0]!.state).toBe("PROPOSEE");
     expect(await as(B, "ADMIN", (tx) => decideSuggestion(tx, d.m, d.s, "ECARTEE", B.adminId, now))).toEqual({ error: "INTROUVABLE" });
@@ -243,5 +244,64 @@ describe("vocaux mis par écrit et rangés (fonctions de base)", () => {
     expect(s.transcribe).not.toContain(old);
     expect(s.route).toEqual([toRoute]);
     expect(await listOrgsWithVocalWork(app.db, now)).toContain(C.orgId);
+  });
+
+  it("prise abandonnée 3 fois : passe en échec au rattrapage, [Réessayer] possible, plus jamais remise en file (revue I3)", async () => {
+    const m = await mission(A);
+    const r = await report(A, m);
+    await sys(A, (tx) => ensureTranscript(tx, r));
+    for (let i = 0; i < 3; i++) expect(await sys(A, (tx) => claimTranscript(tx, r, later(i * 11 * 60_000)))).not.toBeNull();
+    const t = later(40 * 60_000);
+    expect(await sys(A, (tx) => claimTranscript(tx, r, t))).toBeNull();
+    expect((await sys(A, (tx) => listVocalsToSweep(tx, t))).transcribe).not.toContain(r);
+    expect(await sys(A, (tx) => failExhaustedClaims(tx, t))).toBeGreaterThanOrEqual(1);
+    expect(await row(r)).toMatchObject({ status: "ECHEC", failure: "INDISPONIBLE" });
+    expect((await as(A, "ADMIN", (tx) => listReports(tx, m))).find((x) => x.id === r)?.transcript).toMatchObject({ status: "ECHEC", canRetry: true });
+    // Même chose côté rangement : la ligne n'est jamais bloquée « en cours ».
+    const r2 = await report(A, m);
+    await sys(A, async (tx) => {
+      await ensureTranscript(tx, r2);
+      await claimTranscript(tx, r2, now);
+      await saveTranscript(tx, r2, { text: "Il manque du joint.", audioSeconds: 3 }, now);
+    });
+    for (let i = 0; i < 3; i++) expect(await sys(A, (tx) => claimRouting(tx, r2, later(i * 11 * 60_000)))).not.toBeNull();
+    await sys(A, (tx) => failExhaustedClaims(tx, t));
+    expect(await row(r2)).toMatchObject({ route_status: "ECHEC" });
+    expect((await sys(A, (tx) => listVocalsToSweep(tx, t))).route).not.toContain(r2);
+  });
+
+  it("aucune parole détectée : le son n'est jamais purgé, faute de texte à garder (revue I4)", async () => {
+    const m = await mission(A);
+    const r = await report(A, m);
+    const old = new Date(now.getTime() - 91 * 86_400_000);
+    await sys(A, async (tx) => {
+      await ensureTranscript(tx, r);
+      await claimTranscript(tx, r, old);
+      await saveTranscript(tx, r, { text: "   ", audioSeconds: 3 }, old);
+    });
+    expect(await sys(A, (tx) => listVocalsToPurge(tx, now))).not.toContain(r);
+    const C = await seedOrg(owner, "VocauxVide");
+    const mc = await mission(C);
+    const rc = await report(C, mc);
+    await sys(C, async (tx) => {
+      await ensureTranscript(tx, rc);
+      await claimTranscript(tx, rc, old);
+      await saveTranscript(tx, rc, { text: "", audioSeconds: 3 }, old);
+    });
+    expect(await listOrgsWithVocalWork(app.db, now)).not.toContain(C.orgId);
+  });
+
+  it("[Réessayer] sur un vocal de plus de 7 jours : repris par le rattrapage (revue M1)", async () => {
+    const C = await seedOrg(owner, "VocauxVieux");
+    const m = await mission(C);
+    const r = await report(C, m, "VOCAL", new Date(now.getTime() - 8 * 86_400_000));
+    await sys(C, async (tx) => {
+      await ensureTranscript(tx, r);
+      await claimTranscript(tx, r, now);
+      await releaseTranscript(tx, r, { failure: "REFUS", final: true, retryAt: null });
+    });
+    expect(await sys(C, (tx) => retryTranscript(tx, m, r, now))).toBe("RELANCE");
+    expect((await sys(C, (tx) => listVocalsToSweep(tx, later(1000)))).transcribe).toContain(r);
+    expect(await listOrgsWithVocalWork(app.db, later(1000))).toContain(C.orgId);
   });
 });

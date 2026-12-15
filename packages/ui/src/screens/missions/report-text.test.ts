@@ -31,8 +31,8 @@ describe("textes du vocal et de la carte (fiche mission)", () => {
   });
 
   it("bandeau d'annulation du changement de statut", () => {
-    expect(undoLabel("TERMINEE", false)).toBe("Marqué terminé");
-    expect(undoLabel("COMMENCEE", true)).toBe("Marquée commencée");
+    expect(undoLabel("TERMINEE", false)).toBe("« Terminé » programmé");
+    expect(undoLabel("COMMENCEE", true)).toBe("« Commencée » programmé");
   });
 
   it("aucun mot interdit dans les textes affichés", () => {

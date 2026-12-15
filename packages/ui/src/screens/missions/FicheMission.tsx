@@ -83,6 +83,16 @@ export function FicheMission(props: {
   const [scheduled, setScheduled] = useState<(Scheduled & { sid: string; to: "COMMENCEE" | "TERMINEE" })[]>([]);
   const latest = useRef(scheduled);
   latest.current = scheduled;
+  // Quitter la fiche pendant les 5 s n'annule rien (comme les prises du Mode Terrain) : seul [Annuler] annule.
+  const leave = useRef({ api: props.api, id: props.id });
+  leave.current = { api: props.api, id: props.id };
+  useEffect(
+    () => () => {
+      for (const j of latest.current) void leave.current.api.applySuggestion(leave.current.id, j.sid, j.to === "TERMINEE" ? "MARQUER_TERMINEE" : "MARQUER_COMMENCEE").catch(() => undefined);
+      latest.current = [];
+    },
+    [],
+  );
   const [invoiceable, setInvoiceable] = useState(false);
   const [polls, setPolls] = useState(0);
 
@@ -136,11 +146,11 @@ export function FicheMission(props: {
     setReports((rr) => rr.map((r) => (r.suggestion?.id === s.id ? { ...r, suggestion: s } : r)));
   }
 
-  async function apply(sid: string): Promise<SuggestionDTO | null> {
+  async function apply(sid: string, action: "MARQUER_TERMINEE" | "MARQUER_COMMENCEE" | "NOTER"): Promise<SuggestionDTO | null> {
     setDeciding(sid);
     setError(null);
     try {
-      const r = await props.api.applySuggestion(props.id, sid);
+      const r = await props.api.applySuggestion(props.id, sid, action);
       if (r.mission) setM(r.mission);
       setSuggestion(r.suggestion);
       return r.suggestion;
@@ -161,7 +171,7 @@ export function FicheMission(props: {
       setScheduled((l) => [...l, { id: `carte-${s.id}`, sid: s.id, to, deadline: Date.now() + 5000, label: undoLabel(to, t.feminine) }]);
       return;
     }
-    const applied = await apply(s.id);
+    const applied = await apply(s.id, "NOTER");
     if (!applied) return;
     if (primary === "VOIR_ARTICLE" && s.catalogItemId) props.onOpenItem?.(s.catalogItemId);
     if (primary === "PREPARER_DEVIS") props.onPrepareQuote?.(prefilledQuoteText(s.summary, m?.clientName ?? null));
@@ -362,7 +372,7 @@ export function FicheMission(props: {
           if (!job) return;
           latest.current = latest.current.filter((x) => x.id !== id);
           setScheduled((l) => l.filter((x) => x.id !== id));
-          void apply(job.sid);
+          void apply(job.sid, job.to === "TERMINEE" ? "MARQUER_TERMINEE" : "MARQUER_COMMENCEE");
         }}
       />
     </StepScreen>

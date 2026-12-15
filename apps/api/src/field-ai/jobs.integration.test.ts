@@ -236,4 +236,24 @@ describe("tâches de fond des vocaux du terrain", () => {
     expect(await transcript(v.report)).toMatchObject({ text: "Le chantier est terminé." });
     expect(await cards(v.report)).toHaveLength(1);
   });
+
+  it("prise abandonnée 3 fois (worker arrêté) : le rattrapage la passe en échec, [Réessayer] apparaît (revue I3)", async () => {
+    const O = await seedOrg(owner, "TacheAbandon");
+    const v = await vocal(O);
+    await owner.db.execute(sql`insert into field_report_transcripts (report_id, organization_id, status, attempts, claimed_at)
+      values (${v.report}, ${O.orgId}, 'EN_COURS', 3, ${new Date(T0.getTime() - 11 * 60_000).toISOString()}::timestamptz)`);
+    const d = deps({ orgs: async () => [O.orgId] });
+    await runFieldSweep(d);
+    expect(await transcript(v.report)).toMatchObject({ status: "ECHEC", failure: "INDISPONIBLE" });
+    expect(d.enqueue.calls.filter((c) => c.reportId === v.report)).toEqual([]);
+  });
+
+  it("enregistrement impossible après l'appel : la prise est rendue, jamais bloquée « en cours » (revue I3)", async () => {
+    const O = await seedOrg(owner, "TacheEnregistrement");
+    const v = await vocal(O);
+    // Erreur de la base à l'enregistrement : simulée par un caractère nul, refusé par PostgreSQL.
+    const d = deps({ transcriber: scriptedTranscriber([ok("Texte \u0000 invalide")]) });
+    await expect(runTranscribe(d, { orgId: O.orgId, reportId: v.report })).rejects.toThrow();
+    expect(await transcript(v.report)).toMatchObject({ status: "A_FAIRE" });
+  });
 });

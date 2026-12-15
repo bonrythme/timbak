@@ -268,7 +268,9 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     missionDraft: (quoteId: string) => call<MissionDraft>("GET", `/quotes/${quoteId}/mission-draft`),
     missionReports: (id: string) => call<AdminReportDTO[]>("GET", `/missions/${id}/reports`),
     // T3.2 étape 2 : carte à valider sous un vocal, relance unique de la mise par écrit.
-    applySuggestion: (missionId: string, sid: string) => call<{ mission: AdminMissionDTO | null; suggestion: SuggestionDTO }>("POST", `/missions/${missionId}/suggestions/${sid}/apply`, {}),
+    /** L'action est celle que la carte affichait : « Marquer … » change le statut, « NOTER » jamais. */
+    applySuggestion: (missionId: string, sid: string, action: "MARQUER_TERMINEE" | "MARQUER_COMMENCEE" | "NOTER") =>
+      call<{ mission: AdminMissionDTO | null; suggestion: SuggestionDTO }>("POST", `/missions/${missionId}/suggestions/${sid}/apply`, { action }),
     dismissSuggestion: (missionId: string, sid: string) => call<SuggestionDTO>("POST", `/missions/${missionId}/suggestions/${sid}/dismiss`, {}),
     retryTranscript: (missionId: string, reportId: string) => call<{ status: "RELANCE" }>("POST", `/missions/${missionId}/reports/${reportId}/transcript/retry`, {}),
     /** Fichier d'une remontée ; null si absent ou effacé. */

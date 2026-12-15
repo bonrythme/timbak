@@ -202,13 +202,13 @@ export async function decideSuggestion(tx: Tx, missionId: string, id: string, de
 }
 
 /** « Marquer terminé / commencé » : statut de la mission et décision dans la même transaction ; carte périmée → rien. */
-export async function applyStatusSuggestion(tx: Tx, missionId: string, id: string, by: string, now: Date): Promise<{ mission: AdminMissionDTO; suggestion: SuggestionDTO } | { error: DecideError }> {
+export async function applyStatusSuggestion(tx: Tx, missionId: string, id: string, to: "COMMENCEE" | "TERMINEE", by: string, now: Date): Promise<{ mission: AdminMissionDTO; suggestion: SuggestionDTO } | { error: DecideError }> {
   const s = await lockSuggestion(tx, missionId, id);
   if (!s) return { error: "INTROUVABLE" };
   if (s.state !== "PROPOSEE") return { error: "DEJA_DECIDEE" };
   const [m] = await tx.select({ status: missions.status }).from(missions).where(eq(missions.id, missionId)).for("update");
-  const to = s.statusHint;
-  if (s.intent !== "STATUT" || !m || !to || !OPEN_MISSION_STATUSES.includes(m.status) || !canChangeMissionStatus(m.status, to)) return { error: "STATUT_IMPOSSIBLE" };
+  // Le changement demandé doit être celui que la carte affichait (revue I1) : jamais un autre.
+  if (s.intent !== "STATUT" || !m || s.statusHint !== to || !OPEN_MISSION_STATUSES.includes(m.status) || !canChangeMissionStatus(m.status, to)) return { error: "STATUT_IMPOSSIBLE" };
   const mission = await changeStatus(tx, missionId, to, now);
   if ("error" in mission) return { error: "STATUT_IMPOSSIBLE" };
   await tx.update(missionSuggestions).set({ state: "FAITE", decidedBy: by, decidedAt: now }).where(eq(missionSuggestions.id, id));
@@ -225,6 +225,8 @@ export async function listVocalsToPurge(tx: Tx, now: Date, limit = 500): Promise
     .where(
       and(
         eq(fieldReportTranscripts.status, "FAITE"),
+        // Aucune parole détectée : pas de texte à garder, le son reste (revue I4).
+        sql`btrim(${fieldReportTranscripts.text}) <> ''`,
         sql`${fieldReportTranscripts.transcribedAt} < ${ts(now)} - make_interval(days => ${VOCAL_RETENTION_DAYS})`,
         sql`${fieldReports.purgedAt} IS NULL`,
       ),
@@ -242,17 +244,37 @@ export async function listVocalsToSweep(tx: Tx, now: Date): Promise<{ transcribe
     select r.id, case when t.status = 'FAITE' then 'R' else 'T' end as what
     from field_reports r left join field_report_transcripts t on t.report_id = r.id
     where r.kind = 'VOCAL' and r.purged_at is null
-      and r.received_at > ${ts(now)} - make_interval(days => ${SWEEP_WINDOW_DAYS})
+      and coalesce(t.manual_retry_at, r.received_at) > ${ts(now)} - make_interval(days => ${SWEEP_WINDOW_DAYS})
       and (t.next_retry_at is null or t.next_retry_at <= ${ts(now)})
       and (
         t.report_id is null
         or (t.status = 'A_FAIRE' and t.attempts < ${MAX_FIELD_AI_ATTEMPTS})
-        or (t.status = 'EN_COURS' and t.claimed_at < ${staleBefore(now)})
-        or (t.status = 'FAITE' and (t.route_status = 'A_FAIRE' or (t.route_status = 'EN_COURS' and t.route_claimed_at < ${staleBefore(now)})))
+        or (t.status = 'EN_COURS' and t.claimed_at < ${staleBefore(now)} and t.attempts < ${MAX_FIELD_AI_ATTEMPTS})
+        or (t.status = 'FAITE' and (t.route_status = 'A_FAIRE' or (t.route_status = 'EN_COURS' and t.route_claimed_at < ${staleBefore(now)} and t.route_attempts < ${MAX_FIELD_AI_ATTEMPTS})))
       )
     order by r.received_at
     limit 500`);
   return { transcribe: rows.filter((r) => r.what === "T").map((r) => r.id), route: rows.filter((r) => r.what === "R").map((r) => r.id) };
+}
+
+/**
+ * Prises abandonnées (worker arrêté, erreur après l'appel) alors que les 3 essais sont consommés : jamais bloquées
+ * « en cours » ; la mise par écrit passe en échec ([Réessayer] possible), le rangement aussi (texte toujours lisible).
+ * Appelé par le rattrapage. SYSTEM. Revue I3.
+ */
+export async function failExhaustedClaims(tx: Tx, now: Date): Promise<number> {
+  const t = fieldReportTranscripts;
+  const a = await tx
+    .update(t)
+    .set({ status: "ECHEC", failure: "INDISPONIBLE", nextRetryAt: null })
+    .where(and(eq(t.status, "EN_COURS"), sql`${t.claimedAt} < ${staleBefore(now)}`, sql`${t.attempts} >= ${MAX_FIELD_AI_ATTEMPTS}`))
+    .returning({ id: t.reportId });
+  const b = await tx
+    .update(t)
+    .set({ routeStatus: "ECHEC" })
+    .where(and(eq(t.status, "FAITE"), eq(t.routeStatus, "EN_COURS"), sql`${t.routeClaimedAt} < ${staleBefore(now)}`, sql`${t.routeAttempts} >= ${MAX_FIELD_AI_ATTEMPTS}`))
+    .returning({ id: t.reportId });
+  return a.length + b.length;
 }
 
 /** Entreprises ayant du travail « terrain » (fonction SECURITY DEFINER réservée aux tâches de fond). */

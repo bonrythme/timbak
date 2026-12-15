@@ -87,12 +87,24 @@ test("vocal → ce qu'a dit Karim + carte → [Marquer terminé] après 5 s → 
   await expect(feed.getByText("Impossible de mettre ce vocal par écrit. Vous pouvez toujours l'écouter.")).toBeVisible({ timeout: 30_000 });
   await expect(feed.getByRole("button", { name: "Réessayer" })).toHaveCount(0);
 
-  // Carte « Statut » : bandeau [Annuler] de 5 s, puis la fiche passe à « Terminé ».
+  // Carte « Statut » : [Annuler] pendant les 5 s → rien n'est enregistré, la carte revient.
+  const missionStatus = async () => ((await (await request.get(`${API}/missions/${missionId}`, { headers })).json()) as { status: string }).status;
   await statusCard.getByRole("button", { name: "Marquer terminé" }).click();
-  await expect(page.getByText("Marqué terminé", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Annuler \(\d s\)/ })).toBeVisible();
+  await expect(page.getByText("« Terminé » programmé", { exact: true })).toBeVisible();
   await shot(page, "desktop-03-bandeau-annuler");
-  await expect(page.getByText("Terminé", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("button", { name: /Annuler \(\d s\)/ }).click();
+  await page.waitForTimeout(6000);
+  expect(await missionStatus()).toBe("COMMENCEE");
+  await expect(statusCard).toBeVisible();
+
+  // Quitter la fiche pendant les 5 s n'annule rien : le changement part quand même.
+  await statusCard.getByRole("button", { name: "Marquer terminé" }).click();
+  expect(await missionStatus()).toBe("COMMENCEE");
+  await page.getByRole("button", { name: "Retour à mes chantiers" }).click();
+  await expect.poll(missionStatus, { timeout: 10_000 }).toBe("TERMINEE");
+  await page.getByRole("tab", { name: "Terminés" }).click();
+  await page.getByRole("button", { name: /Mme Payet/ }).click();
+  await expect(page.getByText("Terminé", { exact: true })).toBeVisible();
   await expect(cards).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Préparer la facture" })).toBeVisible();
   await shot(page, "desktop-04-termine-facture");

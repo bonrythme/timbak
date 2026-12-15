@@ -107,7 +107,7 @@ describe("vocaux du terrain : mise en file et cartes du dirigeant", () => {
     const m = await s.mission();
     const c = await s.vocalWithCard(m, { intent: "PREUVE" });
     expect((await req(s.t, "GET", `/missions/${m}/reports`, s.field)).statusCode).toBe(403);
-    expect((await req(s.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/apply`, s.field)).statusCode).toBe(403);
+    expect((await req(s.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/apply`, s.field, { action: "NOTER" })).statusCode).toBe(403);
     expect((await req(s.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/dismiss`, s.field)).statusCode).toBe(403);
     expect((await req(s.t, "POST", `/missions/${m}/reports/${c.reportId}/transcript/retry`, s.field)).statusCode).toBe(403);
   });
@@ -131,10 +131,10 @@ describe("vocaux du terrain : mise en file et cartes du dirigeant", () => {
     const m = await s.mission();
     await req(s.t, "POST", `/missions/${m}/status`, s.admin, { to: "COMMENCEE" });
     const c = await s.vocalWithCard(m, { intent: "STATUT", statusHint: "TERMINEE" });
-    const r = await req(s.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/apply`, s.admin);
+    const r = await req(s.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/apply`, s.admin, { action: "MARQUER_TERMINEE" });
     expect(r.statusCode).toBe(200);
     expect(r.json()).toMatchObject({ mission: { status: "TERMINEE", toReview: false }, suggestion: { state: "FAITE" } });
-    const again = await req(s.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/apply`, s.admin);
+    const again = await req(s.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/apply`, s.admin, { action: "MARQUER_TERMINEE" });
     expect([again.statusCode, again.json().error]).toEqual([409, "DEJA_DECIDEE"]);
   });
 
@@ -143,10 +143,51 @@ describe("vocaux du terrain : mise en file et cartes du dirigeant", () => {
     const m = await s.mission();
     const c = await s.vocalWithCard(m, { intent: "STATUT", statusHint: "COMMENCEE" });
     await req(s.t, "POST", `/missions/${m}/status`, s.admin, { to: "ANNULEE" });
-    const r = await req(s.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/apply`, s.admin);
+    const r = await req(s.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/apply`, s.admin, { action: "MARQUER_COMMENCEE" });
     expect([r.statusCode, r.json().error]).toEqual([409, "STATUT_IMPOSSIBLE"]);
     expect((await req(s.t, "GET", `/missions/${m}`, s.admin)).json().status).toBe("ANNULEE");
     expect((await req(s.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/dismiss`, s.admin)).json()).toMatchObject({ state: "ECARTEE" });
+  });
+
+  it("carte Statut affichée « C'est noté » : notée sans jamais toucher au statut (revue I1)", async () => {
+    const s = await setup();
+    const m = await s.mission();
+    await req(s.t, "POST", `/missions/${m}/status`, s.admin, { to: "COMMENCEE" });
+    // Indication absente (« on est en retard »), indication déjà vraie, mission terminée par une autre carte.
+    const sansIndication = await s.vocalWithCard(m, { intent: "STATUT", statusHint: null });
+    const dejaCommencee = await s.vocalWithCard(m, { intent: "STATUT", statusHint: "COMMENCEE" });
+    const fin1 = await s.vocalWithCard(m, { intent: "STATUT", statusHint: "TERMINEE" });
+    const fin2 = await s.vocalWithCard(m, { intent: "STATUT", statusHint: "TERMINEE" });
+    for (const c of [sansIndication, dejaCommencee]) {
+      const r = await req(s.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/apply`, s.admin, { action: "NOTER" });
+      expect([r.statusCode, r.json().suggestion?.state, r.json().mission]).toEqual([200, "FAITE", null]);
+    }
+    expect((await req(s.t, "POST", `/missions/${m}/suggestions/${fin1.suggestionId}/apply`, s.admin, { action: "MARQUER_TERMINEE" })).statusCode).toBe(200);
+    expect((await req(s.t, "POST", `/missions/${m}/suggestions/${fin2.suggestionId}/apply`, s.admin, { action: "NOTER" })).json()).toMatchObject({ suggestion: { state: "FAITE" } });
+    expect((await req(s.t, "GET", `/missions/${m}`, s.admin)).json()).toMatchObject({ status: "TERMINEE", toReview: false });
+  });
+
+  it("« C'est noté » affiché sur un onglet périmé alors que la mission a été rouverte : le statut ne change jamais (revue I1)", async () => {
+    const s = await setup();
+    const m = await s.mission();
+    await req(s.t, "POST", `/missions/${m}/status`, s.admin, { to: "COMMENCEE" });
+    const c = await s.vocalWithCard(m, { intent: "STATUT", statusHint: "TERMINEE" });
+    const r = await req(s.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/apply`, s.admin, { action: "NOTER" });
+    expect(r.json()).toMatchObject({ mission: null, suggestion: { state: "FAITE" } });
+    expect((await req(s.t, "GET", `/missions/${m}`, s.admin)).json().status).toBe("COMMENCEE");
+  });
+
+  it("action absente, inconnue, ou qui ne correspond pas à la carte → refus, rien ne change (revue I1)", async () => {
+    const s = await setup();
+    const m = await s.mission();
+    await req(s.t, "POST", `/missions/${m}/status`, s.admin, { to: "COMMENCEE" });
+    const statut = await s.vocalWithCard(m, { intent: "STATUT", statusHint: "TERMINEE" });
+    const preuve = await s.vocalWithCard(m, { intent: "PREUVE" });
+    expect((await req(s.t, "POST", `/missions/${m}/suggestions/${statut.suggestionId}/apply`, s.admin, {})).statusCode).toBe(400);
+    expect((await req(s.t, "POST", `/missions/${m}/suggestions/${statut.suggestionId}/apply`, s.admin, { action: "SUPPRIMER" })).statusCode).toBe(400);
+    expect((await req(s.t, "POST", `/missions/${m}/suggestions/${statut.suggestionId}/apply`, s.admin, { action: "MARQUER_COMMENCEE" })).json()).toEqual({ error: "STATUT_IMPOSSIBLE" });
+    expect((await req(s.t, "POST", `/missions/${m}/suggestions/${preuve.suggestionId}/apply`, s.admin, { action: "MARQUER_TERMINEE" })).json()).toEqual({ error: "STATUT_IMPOSSIBLE" });
+    expect((await req(s.t, "GET", `/missions/${m}`, s.admin)).json()).toMatchObject({ status: "COMMENCEE", toReview: true });
   });
 
   it("autre entreprise ou autre mission → 404", async () => {
@@ -154,7 +195,7 @@ describe("vocaux du terrain : mise en file et cartes du dirigeant", () => {
     const o = await setup();
     const m = await s.mission();
     const c = await s.vocalWithCard(m, { intent: "PREUVE" });
-    expect((await req(o.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/apply`, o.admin)).statusCode).toBe(404);
+    expect((await req(o.t, "POST", `/missions/${m}/suggestions/${c.suggestionId}/apply`, o.admin, { action: "NOTER" })).statusCode).toBe(404);
     const other = await s.mission();
     expect((await req(s.t, "POST", `/missions/${other}/suggestions/${c.suggestionId}/dismiss`, s.admin)).statusCode).toBe(404);
     expect((await req(s.t, "POST", `/missions/${other}/reports/${c.reportId}/transcript/retry`, s.admin)).statusCode).toBe(404);
