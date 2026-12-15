@@ -9,6 +9,7 @@ import { buildQuotePdf } from "./pdf/quote-pdf.js";
 import { invoiceRoutes } from "./routes/invoices.js";
 import { bankRoutes } from "./routes/bank.js";
 import { analyticsRoutes } from "./routes/analytics.js";
+import { expensesRoutes } from "./routes/expenses.js";
 import { microRoutes } from "./routes/micro.js";
 import { quoteRoutes } from "./routes/quotes.js";
 import { quoteDictationRoutes } from "./routes/quote-dictation.js";
@@ -103,6 +104,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
   microRoutes(app, { db: deps.db, now });
   analyticsRoutes(app, { db: deps.db, now, llm: deps.llm ?? null });
+  expensesRoutes(app, { db: deps.db, now });
   bankRoutes(app, { db: deps.db, now, reader: deps.documentReader ?? null });
   const einvoiceDeps = {
     db: deps.db,
