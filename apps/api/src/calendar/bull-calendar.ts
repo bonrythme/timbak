@@ -41,7 +41,7 @@ export function createBullCalendarEnqueue(redisUrl: string): { enqueue: Calendar
 
 export async function startCalendarWorker(deps: Omit<RefreshDeps, "now"> & { redisUrl: string; now?: () => Date; log?: Log; concurrency?: number }): Promise<{ close(): Promise<void> }> {
   const log = deps.log ?? (() => {});
-  const base: RefreshDeps = { db: deps.db, urlKey: deps.urlKey, fetcher: deps.fetcher, now: deps.now ?? (() => new Date()) };
+  const base: RefreshDeps = { db: deps.db, urlKey: deps.urlKey, fetcher: deps.fetcher, now: deps.now ?? (() => new Date()), ...(deps.parse ? { parse: deps.parse } : {}) };
   const q = createBullCalendarEnqueue(deps.redisUrl);
   await q.queue.upsertJobScheduler("agendas-passage", { pattern: "*/15 * * * *" }, { name: "passage", data: { kind: "passage" }, opts: { removeOnComplete: true, removeOnFail: true } });
   const connection = redisConnection(deps.redisUrl, "worker");

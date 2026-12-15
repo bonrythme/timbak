@@ -78,7 +78,8 @@ export function loadAgenda(env: NodeJS.ProcessEnv, isProduction: boolean): Agend
   if (urlKey.length !== 32) throw new Error("CALENDAR_URL_KEY doit faire 32 octets (en base64).");
   const feedSecret = secret ? Buffer.from(secret, "utf8") : DEV_AGENDA_FEED_SECRET;
   if (feedSecret.length < 32) throw new Error("AGENDA_FEED_SECRET doit faire au moins 32 octets.");
-  if (urlKey.equals(feedSecret.subarray(0, 32)) && feedSecret.length === 32) throw new Error("CALENDAR_URL_KEY et AGENDA_FEED_SECRET doivent être différents.");
+  // Même texte recopié dans les deux variables, ou mêmes octets : refusé.
+  if ((keyB64 !== "" && secret.trim() === keyB64) || (urlKey.equals(feedSecret.subarray(0, 32)) && feedSecret.length === 32)) throw new Error("CALENDAR_URL_KEY et AGENDA_FEED_SECRET doivent être différents.");
   const url = (env["AGENDA_PUBLIC_URL"]?.trim() || env["DEPOT_PUBLIC_URL"]?.trim() || "").replace(/\/+$/, "");
   if (url && isProduction && !/^https:\/\/[^\s#?]+$/.test(url)) throw new Error("AGENDA_PUBLIC_URL doit être une adresse https.");
   return { urlKey, feedSecret, publicUrl: url || null, fake: mode === "fake" };

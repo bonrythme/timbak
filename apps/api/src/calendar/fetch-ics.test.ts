@@ -84,7 +84,7 @@ describe("adresse de l'agenda", () => {
   });
 
   it("adresses internes refusées, adresses publiques permises", () => {
-    for (const a of ["127.0.0.1", "169.254.169.254", "10.0.0.5", "172.16.3.4", "192.168.1.1", "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "::", "::ffff:192.168.0.1", "::ffff:10.0.0.1", "::ffff:a00:1", "fd00::1", "fe80::1", "64:ff9b::a00:1", "2002:a00:1::1", "pas-une-ip"])
+    for (const a of ["127.0.0.1", "169.254.169.254", "10.0.0.5", "172.16.3.4", "192.168.1.1", "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "::", "::ffff:192.168.0.1", "::ffff:10.0.0.1", "::ffff:a00:1", "fd00::1", "fe80::1", "64:ff9b::a00:1", "2002:a00:1::1", "::ffff:0:10.0.0.5", "::ffff:0:a00:5", "::a00:5", "4000::1", "pas-une-ip"])
       expect({ a, blocked: isBlockedAddress(a) }).toEqual({ a, blocked: true });
     for (const a of [PUBLIC, "2a00:1450:4007:80e::200e", "::ffff:142.250.74.46"]) expect({ a, blocked: isBlockedAddress(a) }).toEqual({ a, blocked: false });
   });
@@ -113,6 +113,25 @@ describe("lecture de l'agenda", () => {
     delete noCa.ca;
     expect(await fetchIcs(url(), noCa)).toEqual({ ok: false, error: "INJOIGNABLE" });
     expect(await fetchIcs(url("/x.ics"), deps(wrongPort))).toEqual({ ok: false, error: "INJOIGNABLE" });
+  });
+
+  it("plusieurs adresses publiques : la suivante est essayée si la première ne répond pas", async () => {
+    route = (_p, res) => res.end(ICS);
+    const DEAD = "142.250.74.47";
+    const base = deps(goodPort, { resolve: async () => [DEAD, PUBLIC] });
+    const tried: string[] = [];
+    const d = deps(goodPort, {
+      resolve: async () => [DEAD, PUBLIC],
+      request: (o, cb) => {
+        let pinned = "";
+        (o.lookup as (h: string, opts: object, cb: (e: null, a: string) => void) => void)("calendar.google.com", {}, (_e, a) => (pinned = a));
+        tried.push(pinned);
+        // L'adresse « morte » part vers un port fermé : connexion refusée.
+        return pinned === DEAD ? httpsRequest({ ...o, port: 1, lookup: ((_h: string, opts: { all?: boolean }, done: (e: null, a: unknown, f?: number) => void) => (opts.all ? done(null, [{ address: "127.0.0.1", family: 4 }]) : done(null, "127.0.0.1", 4))) as unknown as RequestOptions["lookup"] }, cb) : base.request!(o, cb);
+      },
+    });
+    expect(await fetchIcs(url(), d)).toEqual({ ok: true, text: ICS });
+    expect(tried).toEqual([DEAD, PUBLIC]);
   });
 
   it("DNS qui répond une adresse interne : refus, aucune connexion", async () => {

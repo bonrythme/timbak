@@ -114,10 +114,11 @@ export function freeSlots(input: FreeSlotsInput): Slot[] {
   if (startMin >= endMax) return [];
 
   const buf = rules.bufferMinutes * MIN;
-  const wide = (b: Busy): Interval => [b.start.getTime() - buf, b.end.getTime() + buf];
+  const real = (b: Busy): Interval => [b.start.getTime(), b.end.getTime()];
   // Missions une à une ; l'agenda du dirigeant fusionné (compte pour 1, quel que soit le nombre de rendez-vous).
-  const occupied: Interval[] = [...input.busy.filter((b) => b.kind === "MISSION").map(wide), ...union(input.busy.filter((b) => b.kind === "AGENDA").map(wide))];
-  const taken = (a: number, b: number) => peak(occupied, a, b) >= rules.parallelJobs;
+  const occupied: Interval[] = [...input.busy.filter((b) => b.kind === "MISSION").map(real), ...union(input.busy.filter((b) => b.kind === "AGENDA").map(real))];
+  // Marge appliquée au créneau proposé (relecture Fable) : deux missions qui se suivent ne comptent pas pour 2.
+  const taken = (a: number, b: number) => peak(occupied, a - buf, b + buf) >= rules.parallelJobs;
 
   const dur = input.durationMinutes * MIN;
   const open = minutesOf(workHours.start);
@@ -144,6 +145,16 @@ export function freeSlots(input: FreeSlotsInput): Slot[] {
   }
 
   const out: Slot[] = [];
+  // Plus long que la plus longue plage d'une journée (pause réglée) mais tient dans la journée : journée entière libre.
+  const longest = Math.max(0, ...days.flatMap((d) => d.segments.map(([a, b]) => b - a)));
+  if (dur <= dayLength && dur > longest) {
+    for (const d of days) {
+      if (out.length >= max) break;
+      if (d.open < startMin || d.close > endMax) continue;
+      if (!taken(d.open, d.close)) out.push({ start: new Date(d.open), end: new Date(d.close) });
+    }
+    return out;
+  }
   if (dur > dayLength) {
     // Plus long qu'une journée : premiers jours travaillés consécutifs entièrement libres, un départ par jour.
     const need = Math.ceil(dur / dayLength);

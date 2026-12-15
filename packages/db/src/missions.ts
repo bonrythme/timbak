@@ -125,14 +125,15 @@ const minutesOfDay = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(
 
 /**
  * Heure, durée et dernier jour (T4.1) : l'instant est calculé ici, à l'heure locale du territoire. Lors d'une
- * modification, une heure absente (`undefined`) garde l'heure déjà posée (déplacée à la nouvelle date) et sa durée ;
- * `null` la retire. Le dernier jour absent est gardé s'il reste valable.
+ * modification, une heure absente (`undefined`) garde l'heure déjà posée (déplacée à la nouvelle date) et sa durée,
+ * sauf si un dernier jour est envoyé ; `null` la retire. Le dernier jour absent est gardé s'il reste valable.
  */
 function timing(input: MissionInput, territory: Territory, current: typeof missions.$inferSelect | null) {
   const date = input.scheduledOn ?? null;
   let startTime = input.startTime;
   let duration = input.durationMinutes;
-  if (startTime === undefined && current?.startsAt) {
+  // Un dernier jour envoyé sans heure fait d'une mission à l'heure une mission sur plusieurs jours : l'heure part.
+  if (startTime === undefined && current?.startsAt && !input.endsOn) {
     startTime = hhmm(localMinutes(current.startsAt, territory));
     if (duration === undefined) duration = current.durationMinutes;
   }

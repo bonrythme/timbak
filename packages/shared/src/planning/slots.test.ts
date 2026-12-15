@@ -127,11 +127,35 @@ describe("créneaux libres", () => {
     expect(hhmm(slots({ rules: R({ parallelJobs: 2 }), busy: [a, agenda("2026-12-15T09:00", "2026-12-15T10:00")] })[0]!.start)).toBe("mar. 15 08:00");
   });
 
+  it("interventions en même temps : 2 missions qui se suivent avec marge ne comptent pas pour 2 (relecture Fable)", () => {
+    const busy = [mission("2026-12-15T09:00", "2026-12-15T10:00"), mission("2026-12-15T10:00", "2026-12-15T11:00")];
+    expect(hhmm(slots({ workHours: { start: "09:00", end: "17:00" }, rules: R({ parallelJobs: 2, bufferMinutes: 30 }), busy, durationMinutes: 90 })[0]!.start)).toBe("mar. 15 09:00");
+    // Avec 1 seule intervention à la fois : rien avant 11 h 30.
+    expect(hhmm(slots({ rules: R({ parallelJobs: 1, bufferMinutes: 30 }), busy, durationMinutes: 60 })[0]!.start)).toBe("mar. 15 11:30");
+  });
+
   it("durée plus longue que la plage : premiers jours entièrement libres consécutifs", () => {
     const s = slots({ durationMinutes: 600, busy: [agenda("2026-12-16T15:00", "2026-12-16T16:00")] });
     // Mardi + mercredi impossible (mercredi pris) ; mercredi + jeudi aussi ; jeudi + vendredi libres.
     expect(s[0]).toEqual({ start: re("2026-12-17T08:00"), end: re("2026-12-18T17:00") });
     expect(s.every((x) => x.end > x.start)).toBe(true);
+  });
+
+  it("pause réglée, durée plus longue qu'une demi-journée (relecture Fable) : journée entière libre proposée", () => {
+    const rules = R({ breakStart: "12:00", breakEnd: "13:00" });
+    for (const durationMinutes of [300, 480]) {
+      const out = slots({ rules, durationMinutes, max: 3 });
+      expect(out.map((s) => [s.start, s.end]), String(durationMinutes)).toEqual([
+        [re("2026-12-15T08:00"), re("2026-12-15T17:00")],
+        [re("2026-12-16T08:00"), re("2026-12-16T17:00")],
+        [re("2026-12-17T08:00"), re("2026-12-17T17:00")],
+      ]);
+    }
+    // Une heure prise dans la journée : ce jour-là n'est pas proposé.
+    const busy: Busy[] = [{ start: re("2026-12-15T15:00"), end: re("2026-12-15T16:00"), kind: "MISSION" }];
+    expect(slots({ rules, durationMinutes: 300, busy, max: 1 })[0]!.start).toEqual(re("2026-12-16T08:00"));
+    // 4 h tient dans la matinée : créneaux ordinaires.
+    expect(slots({ rules, durationMinutes: 240, max: 1 })[0]).toEqual({ start: re("2026-12-15T08:00"), end: re("2026-12-15T12:00") });
   });
 
   it("Mémoire sans jours ou sans heures : aucun créneau", () => {

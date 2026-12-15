@@ -59,16 +59,16 @@ describe("cas limites", () => {
   it("règle sans fin : bornée à la fenêtre ; occurrences au-delà de 5 000 coupées et signalées", () => {
     const daily = parseBusy(cal(ev("UID:d", "DTSTART:20261201T080000Z", "DTEND:20261201T083000Z", "RRULE:FREQ=DAILY")), { from: W.from, to: new Date("2026-12-24T00:00:00Z") }, "REUNION");
     expect(daily.ok && [daily.busy.length, daily.truncated]).toEqual([10, false]);
-    const many = parseBusy(cal(ev("UID:m", "DTSTART:20261214T000000Z", "DTEND:20261214T000100Z", "RRULE:FREQ=MINUTELY;INTERVAL=2")), W, "REUNION");
+    const many = parseBusy(cal(...Array.from({ length: 40 }, (_, i) => ev(`UID:m${i}`, "DTSTART:20261214T000000Z", "DTEND:20261214T000100Z", "RRULE:FREQ=DAILY"))), W, "REUNION");
     expect(many.ok && [many.busy.length, many.truncated]).toEqual([MAX_BUSY_PER_SOURCE, true]);
   });
-  it("règle hostile depuis 1970 (chaque minute) : arrêtée par le plafond d'itérations, sans bloquer", () => {
+  it("règle sans fin depuis 1970 (chaque jour) : arrêtée par le plafond d'itérations, sans bloquer", () => {
     const t0 = Date.now();
-    const r = parseBusy(cal(ev("UID:h", "DTSTART:19700101T000000Z", "DTEND:19700101T000100Z", "RRULE:FREQ=MINUTELY")), W, "REUNION");
+    const r = parseBusy(cal(ev("UID:h", "DTSTART:19700101T000000Z", "DTEND:19700101T000100Z", "RRULE:FREQ=DAILY")), W, "REUNION");
     expect(Date.now() - t0).toBeLessThan(2_500);
     expect(r.ok && [r.busy.length, r.truncated]).toEqual([0, true]);
     // Un événement ordinaire du même fichier, lu avant la règle hostile, est gardé.
-    const both = parseBusy(cal(ev("UID:a", "DTSTART:20261215T080000Z", "DTEND:20261215T090000Z"), ev("UID:h", "DTSTART:19700101T000000Z", "DTEND:19700101T000100Z", "RRULE:FREQ=MINUTELY")), W, "REUNION");
+    const both = parseBusy(cal(ev("UID:a", "DTSTART:20261215T080000Z", "DTEND:20261215T090000Z"), ev("UID:h", "DTSTART:19700101T000000Z", "DTEND:19700101T000100Z", "RRULE:FREQ=DAILY")), W, "REUNION");
     expect(both.ok && both.busy.length).toBe(1);
   });
   it("temps de calcul borné (horloge simulée)", () => {
@@ -91,3 +91,33 @@ describe("cas limites", () => {
     expect(iso(r)).toEqual(["2026-12-15T04:00:00.000Z→2026-12-15T05:00:00.000Z", "2026-12-16T07:00:00.000Z→2026-12-16T08:00:00.000Z"]);
   });
 });
+
+describe("fichiers piégés (relecture Fable)", () => {
+  const timed = (f: () => void) => {
+    const t0 = Date.now();
+    f();
+    return Date.now() - t0;
+  };
+  it("répétition à la seconde, à la minute ou à l'heure : règle ignorée (premier rendez-vous seul), signalé, en moins de 1 s", () => {
+    for (const rule of ["FREQ=SECONDLY;BYMONTH=1", "FREQ=SECONDLY;BYMONTH=1;BYMONTHDAY=1;BYHOUR=0;BYMINUTE=0;BYSECOND=0", "FREQ=MINUTELY;BYMONTH=1", "FREQ=HOURLY;BYMONTH=1"]) {
+      let r!: ReturnType<typeof parseBusy>;
+      const ms = timed(() => (r = parseBusy(cal(ev("UID:a", "DTSTART:20261216T080000Z", "DTEND:20261216T090000Z", `RRULE:${rule}`)), W, "REUNION")));
+      expect(ms, rule).toBeLessThan(1_000);
+      expect(r).toEqual({ ok: true, truncated: true, busy: [{ start: new Date("2026-12-16T08:00:00Z"), end: new Date("2026-12-16T09:00:00Z"), allDay: false }] });
+    }
+  });
+  it("fuseau déclaré avec une règle autre qu'annuelle : fuseau écarté (heure lue au fuseau du territoire), signalé, sans bloquer", () => {
+    const tz = ["BEGIN:VTIMEZONE", "TZID:Piege", "BEGIN:STANDARD", "DTSTART:16010101T030000", "TZOFFSETFROM:+0200", "TZOFFSETTO:+0100", "RRULE:FREQ=SECONDLY", "END:STANDARD", "END:VTIMEZONE"].join("\r\n");
+    let r!: ReturnType<typeof parseBusy>;
+    const ms = timed(() => (r = parseBusy(cal(tz, ev("UID:a", "DTSTART;TZID=Piege:20261217T090000", "DTEND;TZID=Piege:20261217T100000")), W, "REUNION")));
+    expect(ms).toBeLessThan(1_000);
+    expect(r).toEqual({ ok: true, truncated: true, busy: [{ start: new Date("2026-12-17T05:00:00Z"), end: new Date("2026-12-17T06:00:00Z"), allDay: false }] });
+  });
+  it("plafond d'itérations atteint : les rendez-vous simples sont tous gardés", () => {
+    const heavy = Array.from({ length: 6 }, (_, i) => ev(`UID:h${i}`, "DTSTART:19700101T000000Z", "DTEND:19700101T000100Z", "RRULE:FREQ=DAILY"));
+    const r = parseBusy(cal(...heavy, ev("UID:n", "DTSTART:20261216T080000Z", "DTEND:20261216T090000Z")), W, "REUNION");
+    expect(r.ok && r.truncated).toBe(true);
+    expect(r.ok && r.busy.some((b) => b.start.getTime() === Date.parse("2026-12-16T08:00:00Z"))).toBe(true);
+  });
+});
+

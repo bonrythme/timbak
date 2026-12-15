@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type BrowserContextOptions, type Page } from "@playwright/test";
 import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, ownAddress, signupViaApi, watchErrors } from "./support.js";
 
 /* T4.1 étape 1 — téléphone : la semaine en lignes (un jour par ligne) ; le salarié voit le jour et l'heure sur sa carte. */
@@ -45,7 +45,7 @@ test("semaine en lignes sur le téléphone, puis carte du salarié « Jour · 8 
   expect(errors).toEqual([]);
 
   // Salarié : sa mission seule ouverte directement, jour et heure sur la carte, rien du planning.
-  const ctx = await browser.newContext({ ...test.info().project.use, timezoneId: "Europe/Paris" });
+  const ctx = await browser.newContext({ ...(test.info().project.use as BrowserContextOptions), timezoneId: "Europe/Paris" });
   const fieldPage = await ctx.newPage();
   const fieldErrors = watchErrors(fieldPage);
   await ownAddress(fieldPage);

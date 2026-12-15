@@ -14,7 +14,7 @@ export const planningSettingsSchema = z
   .strict();
 export type PlanningSettings = z.infer<typeof planningSettingsSchema>;
 
-export const planningWeekQuerySchema = z.object({ start: isoDate }).strict();
+export const planningWeekQuerySchema = z.object({ start: z.iso.date() }).strict();
 
 export const calendarAddSchema = z
   .object({

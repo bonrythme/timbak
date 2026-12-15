@@ -1,8 +1,9 @@
-import { addDays, localDate } from "@timbak/shared";
+import { addDays, localDate, type Territory } from "@timbak/shared";
 import { listCalendarSources, listOrgsWithCalendars, markCalendarFailure, orgTerritory, replaceBusy, sourceForRefresh, withOrgContext, type CalendarError, type Db } from "@timbak/db";
 import { openToken } from "../crypto/seal.js";
 import { fetchIcs, normalizeCalendarUrl, type FetchIcsDeps } from "./fetch-ics.js";
 import { parseBusy } from "./parse-busy.js";
+import type { ParseOutcome } from "./parse-isolated.js";
 
 /*
  * Lecture d'un agenda (T4.1, ADR-044) : adresse ouverte en mémoire le temps de la lecture, jamais journalisée ni
@@ -16,6 +17,8 @@ export interface RefreshDeps {
   urlKey: Buffer;
   fetcher: IcsFetcher;
   now: () => Date;
+  /** Lecture du fichier ; le worker passe `parseInWorker` (fil arrêté au-delà du temps permis). Absent : sur place. */
+  parse?: (ics: string, window: { from: Date; to: Date }, territory: Territory) => Promise<ParseOutcome>;
 }
 
 /** Lecteur réel (garde anti-détournement). */
@@ -60,8 +63,8 @@ export async function refreshCalendar(deps: RefreshDeps, orgId: string, sourceId
   if (!got.ok) return fail(got.error);
   const today = localDate(now, src.territory);
   const window = { from: new Date(`${addDays(today, -WINDOW_PAST_DAYS)}T00:00:00Z`), to: new Date(`${addDays(today, WINDOW_FUTURE_DAYS + 1)}T00:00:00Z`) };
-  const parsed = parseBusy(got.text, window, src.territory);
-  if (!parsed.ok) return fail("ILLISIBLE");
+  const parsed = deps.parse ? await deps.parse(got.text, window, src.territory) : parseBusy(got.text, window, src.territory);
+  if (!parsed.ok) return fail(parsed.error);
   const done = await withOrgContext(deps.db, ctx, (tx) => replaceBusy(tx, sourceId, parsed.busy, { now: deps.now(), truncated: parsed.truncated }));
   return done ? "LU" : "INTROUVABLE";
 }

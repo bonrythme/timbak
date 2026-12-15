@@ -74,6 +74,7 @@ describe("Planning : routes du dirigeant", () => {
       { ...SETTINGS, extra: 1 },
     ]) expect((await req(t, "PUT", "/planning/settings", token, bad)).statusCode).toBe(400);
     expect((await req(t, "GET", "/planning/week?start=14-12-2026", token)).statusCode).toBe(400);
+    for (const bad of ["2026-99-99", "2026-02-30", "2030-01-07", "2020-01-06"]) expect((await req(t, "GET", `/planning/week?start=${bad}`, token)).statusCode).toBe(400);
   });
 
   it("semaine : mission avec heure, journée entière, créneaux décalés ; prochain créneau libre", async () => {

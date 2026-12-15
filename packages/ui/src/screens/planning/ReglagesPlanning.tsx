@@ -82,7 +82,7 @@ export function ReglagesPlanning(props: { api: ApiClient; pack: TradePack | null
   async function copyFeed() {
     if (!feed?.url) return;
     await navigator.clipboard?.writeText(feed.url).then(
-      () => setNotice("Lien copié. Dans votre agenda : « Ajouter un agenda », puis « À partir de l'URL », et collez-le."),
+      () => setNotice("Lien copié. Dans votre agenda, choisissez d'ajouter un agenda à partir d'un lien, puis collez-le."),
       () => setNotice(feed.url),
     );
   }

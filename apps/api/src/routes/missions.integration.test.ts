@@ -64,6 +64,11 @@ describe("Missions : routes du dirigeant", () => {
     expect(moved).toMatchObject({ startsAt: "2026-12-17T07:30:00.000Z", startTime: "08:30", durationMinutes: 90 });
     const cleared = (await req(t, "PUT", `/missions/${p}`, token, { title: "Été", steps: [], scheduledOn: "2026-12-17", startTime: null, endsOn: "2026-12-19" })).json();
     expect(cleared).toMatchObject({ startsAt: null, startTime: null, durationMinutes: null, endsOn: "2026-12-19" });
+    // Dernier jour envoyé sans heure (heure absente) : l'heure posée part, le dernier jour est gardé.
+    await req(t, "PUT", `/missions/${p}`, token, { title: "Été", steps: [], scheduledOn: "2026-12-17", startTime: "08:30", durationMinutes: 60 });
+    const spanned = (await req(t, "PUT", `/missions/${p}`, token, { title: "Été", steps: [], scheduledOn: "2026-12-17", endsOn: "2026-12-18" })).json();
+    expect(spanned).toMatchObject({ startsAt: null, startTime: null, durationMinutes: null, endsOn: "2026-12-18" });
+    await req(t, "PUT", `/missions/${p}`, token, { title: "Été", steps: [], scheduledOn: "2026-12-17", endsOn: "2026-12-19" });
     // La Réunion (UTC+4) : 08:30 → 04:30Z.
     await owner.db.execute(sql`insert into organization_tax_settings (organization_id, territory, is_micro, micro_activity, cfp_category, vl_option, activity_start, charges_vat, declaration_period, confirmed_rates, confirmed_by, confirmed_at)
       select organization_id, 'REUNION', is_micro, micro_activity, cfp_category, vl_option, activity_start, charges_vat, declaration_period, confirmed_rates, confirmed_by, now() + interval '1 second'

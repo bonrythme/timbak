@@ -79,6 +79,9 @@ export function isBlockedAddress(address: string): boolean {
     const lo = parseInt(mapped[2]!, 16);
     return BLOCKED.check(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`, "ipv4");
   }
+  // Seules les adresses publiques (2000::/3) passent : toute autre forme (IPv4 recopiée autrement, plages réservées) est refusée.
+  const first = parseInt(canon.split(":")[0] || "0", 16);
+  if (!(first >= 0x2000 && first <= 0x3fff)) return true;
   return BLOCKED.check(canon, "ipv6");
 }
 
@@ -141,7 +144,12 @@ export async function fetchIcs(start: URL, deps: FetchIcsDeps = {}): Promise<{ o
     if (addresses.length === 0) return { ok: false, error: "INJOIGNABLE" };
     // Toutes les adresses sont vérifiées : une seule adresse interne suffit à refuser.
     if (addresses.some(isBlockedAddress)) return { ok: false, error: "ADRESSE_REFUSEE" };
-    const step = await once(url, addresses[0]!, deps, deadline);
+    // Chaque adresse vérifiée est essayée à son tour tant que le délai total n'est pas dépassé.
+    let step: Step = { ok: false, error: "INJOIGNABLE" };
+    for (const address of addresses) {
+      step = await once(url, address, deps, deadline);
+      if (step.ok || step.error !== "INJOIGNABLE" || Date.now() >= deadline) break;
+    }
     if (!step.ok) return step;
     if ([301, 302, 303, 307, 308].includes(step.status)) {
       if (!step.location || hop === ICS_MAX_REDIRECTS) return { ok: false, error: "ADRESSE_REFUSEE" };

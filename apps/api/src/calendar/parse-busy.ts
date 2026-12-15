@@ -33,12 +33,15 @@ export function parseBusy(ics: string, window: { from: Date; to: Date }, territo
     return { ok: false, error: "ILLISIBLE" };
   }
   if (root.name !== "vcalendar") return { ok: false, error: "ILLISIBLE" };
+  // Relecture Fable : le travail interne d'ical.js échappe aux plafonds. Avant toute lecture, on écarte ce que Google
+  // et Outlook n'écrivent jamais : répétitions à la seconde, à la minute ou à l'heure (seul le premier rendez-vous
+  // compte) et fuseaux déclarés avec une règle autre qu'annuelle (l'heure est alors lue au fuseau du territoire).
+  let truncated = disarm(root);
   const territoryZone = TERRITORY_TIMEZONE[territory];
   const from = window.from.getTime();
   const to = window.to.getTime();
   const started = clock();
   const out: BusySpan[] = [];
-  let truncated = false;
   let steps = 0;
 
   // Événements regroupés par UID : l'événement principal et ses occurrences modifiées (RECURRENCE-ID).
@@ -103,7 +106,9 @@ export function parseBusy(ics: string, window: { from: Date; to: Date }, territo
     out.push({ start: new Date(a), end: new Date(b), allDay });
   };
 
-  for (const ev of masters.values()) {
+  // Rendez-vous simples d'abord (coût nul) : un plafond atteint par une répétition ne les fait jamais perdre.
+  const ordered = [...masters.values()].sort((a, b) => Number(a.isRecurring()) - Number(b.isRecurring()));
+  for (const ev of ordered) {
     if (steps >= MAX_STEPS_PER_FILE || clock() - started > MAX_PARSE_MS) {
       truncated = true;
       break;
@@ -134,6 +139,30 @@ export function parseBusy(ics: string, window: { from: Date; to: Date }, territo
   }
   out.sort((x, y) => x.start.getTime() - y.start.getTime());
   return { ok: true, busy: out, truncated };
+}
+
+const FAST = new Set(["SECONDLY", "MINUTELY", "HOURLY"]);
+const freqOf = (p: InstanceType<typeof ICAL.Property>) => String((p.getFirstValue() as { freq?: string } | null)?.freq ?? "").toUpperCase();
+
+/** Retire les règles trop coûteuses et les fuseaux piégés ; vrai si quelque chose a été écarté. */
+function disarm(root: InstanceType<typeof ICAL.Component>): boolean {
+  let dropped = false;
+  for (const c of root.getAllSubcomponents("vevent")) {
+    for (const p of c.getAllProperties("rrule")) {
+      if (FAST.has(freqOf(p))) {
+        c.removeProperty(p);
+        dropped = true;
+      }
+    }
+  }
+  for (const z of root.getAllSubcomponents("vtimezone")) {
+    const rules = z.getAllSubcomponents().flatMap((part) => part.getAllProperties("rrule"));
+    if (rules.some((p) => freqOf(p) !== "YEARLY")) {
+      root.removeSubcomponent(z);
+      dropped = true;
+    }
+  }
+  return dropped;
 }
 
 const dateOf = (t: T) => `${String(t.year).padStart(4, "0")}-${String(t.month).padStart(2, "0")}-${String(t.day).padStart(2, "0")}`;

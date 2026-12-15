@@ -82,8 +82,8 @@ export function MonPlanning(props: { api: ApiClient; pack: TradePack | null; onN
                 {m.clientName && <span className="text-base text-text-body">{m.clientName}</span>}
               </button>
             ))}
-            {d.busy.map((b) => (
-              <p key={b.start} className="amount flex flex-col rounded-[12px] border border-[var(--border-card)] px-3 py-2 text-base text-text-body">
+            {d.busy.map((b, i) => (
+              <p key={`${b.start}-${i}`} className="amount flex flex-col rounded-[12px] border border-[var(--border-card)] px-3 py-2 text-base text-text-body">
                 <span>Occupé</span>
                 <span>{range(b)}</span>
               </p>

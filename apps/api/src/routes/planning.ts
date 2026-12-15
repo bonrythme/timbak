@@ -58,6 +58,8 @@ export function calendarView(s: CalendarSourceRow): CalendarSourceView {
   };
 }
 
+const WEEK_RANGE_DAYS = 731;
+
 export function planningRoutes(app: FastifyInstance, deps: PlanningDeps): void {
   const enqueue = (orgId: string, id: string, log: (e: string) => void) =>
     deps.calendarEnqueue(orgId, id).catch(() => log("agenda_file_injoignable"));
@@ -70,6 +72,8 @@ export function planningRoutes(app: FastifyInstance, deps: PlanningDeps): void {
       const territory = await orgTerritory(tx);
       const today = localDate(now, territory);
       const start = q.data.start;
+      // Deux ans avant ou après aujourd'hui au plus : la lecture reste bornée.
+      if (start < addDays(today, -WEEK_RANGE_DAYS) || start > addDays(today, WEEK_RANGE_DAYS)) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
       // Fenêtre lue : la semaine affichée et les 60 jours du prochain créneau libre (plus un jour de marge).
       const from = [start, today].sort()[0]!;
       const to = [addDays(start, 6), addDays(today, NEXT_FREE_DAYS)].sort().at(-1)!;
