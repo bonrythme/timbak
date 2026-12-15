@@ -6,6 +6,8 @@ import type { Llm, LlmRequest } from "./llm.js";
  * appel extérieur. Repère les noms d'articles du catalogue (donné dans les consignes) dans le texte dicté, avec le
  * nombre qui les précède ; « chez X » donne le client. Rien de reconnu → une ligne libre avec le texte entendu.
  * « Analyser mon mois » (T2.6) : 3 constats qui recopient des valeurs reçues, sans rien calculer.
+ * Rangement d'un vocal du terrain (T3.2 étape 2) : par mots-clés (« terminé », « commencé », « devis », « manque »,
+ * « fuite », « photo »), sinon AUCUNE.
  */
 const FIGURES = "Chiffres du mois (déjà calculés) :\n";
 
@@ -26,6 +28,21 @@ function dictatedText(req: LlmRequest): string {
   return raw.replace(/^<untrusted_data[^>]*>\n?/, "").replace(/\n?<\/untrusted_data>$/, "").trim();
 }
 
+const ROUTING = "Range-le dans une seule intention";
+
+function fakeRouting(text: string) {
+  const t = normalizeName(text);
+  const summary = text.slice(0, 200) || "Vocal";
+  const base = { summary, statusHint: null, incident: false, catalogItemId: null };
+  if (/devis/.test(t)) return { ...base, intent: "OPPORTUNITE" };
+  if (/fuite|casse/.test(t)) return { ...base, intent: "RESSOURCE", incident: true };
+  if (/manque/.test(t)) return { ...base, intent: "RESSOURCE" };
+  if (/termine|fini/.test(t)) return { ...base, intent: "STATUT", statusHint: "TERMINEE" };
+  if (/commence/.test(t)) return { ...base, intent: "STATUT", statusHint: "COMMENCEE" };
+  if (/photo|preuve/.test(t)) return { ...base, intent: "PREUVE" };
+  return { ...base, intent: "AUCUNE" };
+}
+
 export function createDictationFakeLlm(model = "mistral-small-latest"): Llm {
   return {
     model,
@@ -33,6 +50,7 @@ export function createDictationFakeLlm(model = "mistral-small-latest"): Llm {
       const system = req.messages.find((m) => m.role === "system")?.content ?? "";
       if (system.includes(FIGURES)) return { ok: true, json: { step: { kind: "final", final: fakeInsights(system) } }, usage: { inputTokens: 300, outputTokens: 60 } };
       const text = dictatedText(req);
+      if (system.includes(ROUTING)) return { ok: true, json: { step: { kind: "final", final: fakeRouting(text) } }, usage: { inputTokens: 200, outputTokens: 30 } };
       const norm = normalizeName(text);
       const lines: { catalogItemId: string | null; label: string; qty: string; unit: string }[] = [];
       for (const m of system.matchAll(CATALOG_LINE)) {

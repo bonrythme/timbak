@@ -2,8 +2,10 @@ import { createDb } from "@timbak/db";
 import { createBullScheduler } from "./actions/bull-scheduler.js";
 import { startReminderWorker } from "./actions/reminder-job.js";
 import { startActionWorker } from "./actions/worker-runtime.js";
-import { assertAiReady, einvoicePlatformFor, emailSenderFor, loadConfig } from "./config.js";
+import { assertAiReady, einvoicePlatformFor, emailSenderFor, llmFor, loadConfig, transcriberFor } from "./config.js";
 import { startEinvoiceWorker } from "./einvoice/bull-einvoice.js";
+import { startFieldWorker } from "./field-ai/bull-field.js";
+import { createDictationFakeLlm } from "./providers/llm-fake-dictation.js";
 
 /** Worker des actions validées (T1.2, ADR-022), lancé à part de l'API : un redémarrage de l'API ne coupe pas un envoi. */
 const config = loadConfig(process.env);
@@ -36,6 +38,14 @@ const reminderWorker = await startReminderWorker({
   redisUrl: config.redisUrl,
   log: (event, fields) => console.log(JSON.stringify({ relances: event, ...fields })),
 });
+// Vocaux du terrain (T3.2 étape 2, ADR-040) : mis par écrit (Gladia) et rangés (Mistral), rattrapage 5 min, purge 03:00.
+const fieldWorker = await startFieldWorker({
+  db,
+  redisUrl: config.redisUrl,
+  transcriber: transcriberFor(config),
+  llm: config.ai.llm.mode === "fake" ? createDictationFakeLlm() : llmFor(config),
+  log: (event, fields) => console.log(JSON.stringify({ terrain: event, ...fields })),
+});
 console.log(JSON.stringify({ worker: "pret" }));
 
 let stopping = false;
@@ -45,6 +55,7 @@ async function stop(): Promise<void> {
   await worker.close();
   await einvoiceWorker?.close();
   await reminderWorker.close();
+  await fieldWorker.close();
   await scheduler.close();
   await closeDb();
   process.exit(0);
