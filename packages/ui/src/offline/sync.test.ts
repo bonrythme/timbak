@@ -74,6 +74,35 @@ describe("file des remontées", () => {
     expect((await state(store, "a")).blob).not.toBeNull();
   });
 
+  it("appareil hors ligne : aucun essai, aucun essai compté (une longue coupure ne rend rien définitif)", async () => {
+    const sendReport = vi.fn(async () => report);
+    const store = await openScope(createMemoryOfflineStore(), "u1", "o1");
+    let net = false;
+    const engine = createSyncEngine({ store, api: { sendReport, syncQuote: vi.fn(), clockOffset: () => null }, onChange: () => undefined, onSession: vi.fn(), schedule: false, isOnline: () => net });
+    await store.outbox.put(item("a"));
+    for (let i = 0; i < 30; i++) await engine.run();
+    expect(sendReport).not.toHaveBeenCalled();
+    expect(await state(store, "a")).toMatchObject({ state: "A_ENVOYER", attempts: 0 });
+    net = true;
+    await engine.run();
+    expect(await state(store, "a")).toMatchObject({ state: "ENVOYE" });
+  });
+
+  it("retour du réseau (resume) : un élément en délai d'attente repart tout de suite, essais gardés", async () => {
+    let fail = true;
+    const sendReport = vi.fn(async () => (fail ? Promise.reject(new ApiError(0, "RESEAU")) : report));
+    const { store, engine } = await setup({ sendReport });
+    await store.outbox.put(item("a"));
+    await engine.run();
+    expect(await state(store, "a")).toMatchObject({ attempts: 1 });
+    fail = false;
+    await engine.run(); // pas encore l'heure du nouvel essai
+    expect(sendReport).toHaveBeenCalledTimes(1);
+    engine.resume();
+    await engine.run();
+    expect(await state(store, "a")).toMatchObject({ state: "ENVOYE" });
+  });
+
   it("refus définitif (409) → PAS_ENVOYE, plus jamais rappelé", async () => {
     const sendReport = vi.fn(async () => Promise.reject(new ApiError(409, "FERMEE")));
     const { store, engine, clock } = await setup({ sendReport });

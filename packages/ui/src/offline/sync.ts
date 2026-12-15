@@ -19,6 +19,8 @@ export interface SyncEngine {
   run(): Promise<void>;
   /** Demande un passage bientôt (retour du réseau, nouvelle prise, retour au premier plan). */
   kick(): void;
+  /** Retour du réseau : ce qui attendait son prochain essai repart tout de suite (la pause d'un 429 reste). */
+  resume(): void;
   stop(): void;
 }
 
@@ -53,7 +55,11 @@ export function createSyncEngine(o: {
   /** false : pas de minuterie (tests). */
   schedule?: boolean;
   newId?: () => string;
+  /** Réseau présent d'après l'appareil ; sans réseau, aucun essai n'est tenté ni compté. */
+  isOnline?: () => boolean;
 }): SyncEngine {
+  const isOnline = o.isOnline ?? (() => (globalThis.navigator as { onLine?: boolean } | undefined)?.onLine !== false);
+  let forceDue = false;
   const now = o.now ?? Date.now;
   const newId = o.newId ?? (() => crypto.randomUUID());
   let running: Promise<void> | null = null;
@@ -138,8 +144,10 @@ export function createSyncEngine(o: {
   }
 
   async function pass(): Promise<void> {
-    if (stopped || now() < pausedUntil) return;
-    const due = (x: { nextTryAt: number }) => x.nextTryAt <= now();
+    if (stopped || now() < pausedUntil || !isOnline()) return;
+    const all = forceDue;
+    forceDue = false;
+    const due = (x: { nextTryAt: number }) => all || x.nextTryAt <= now();
     for (const i of (await o.store.outbox.list()).filter((x) => x.state === "A_ENVOYER" && due(x))) {
       if ((await sendOne(i)) === "STOP") return;
     }
@@ -185,6 +193,10 @@ export function createSyncEngine(o: {
   return {
     run,
     kick: () => plan(0),
+    resume: () => {
+      forceDue = true;
+      plan(0);
+    },
     stop: () => {
       stopped = true;
       if (timer) clearTimeout(timer);

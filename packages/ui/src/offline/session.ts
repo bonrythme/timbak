@@ -47,7 +47,7 @@ export async function startOfflineSession(o: {
     onChange: notify,
     onSession: o.onSession,
   });
-  const online = () => engine.kick();
+  const online = () => engine.resume();
   const visible = () => {
     if (document.visibilityState === "visible") engine.kick();
   };
