@@ -11,6 +11,7 @@ import { bankRoutes } from "./routes/bank.js";
 import { analyticsRoutes } from "./routes/analytics.js";
 import { expensesRoutes } from "./routes/expenses.js";
 import { microRoutes } from "./routes/micro.js";
+import { classeurRoutes } from "./routes/classeur.js";
 import { quoteRoutes } from "./routes/quotes.js";
 import { documentRoutes } from "./routes/documents.js";
 import { folderRoutes } from "./routes/folders.js";
@@ -156,6 +157,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   aiBudgetRoutes(app, { db: deps.db, now });
   catalogRoutes(app, { db: deps.db, now });
   quoteRoutes(app, { db: deps.db, now, buildPdf: buildQuotePdf });
+  classeurRoutes(app, { db: deps.db, now });
   invoiceRoutes(app, {
     db: deps.db,
     now,

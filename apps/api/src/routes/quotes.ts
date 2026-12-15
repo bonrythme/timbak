@@ -1,5 +1,6 @@
 import {
   acceptQuote,
+  clientSummaries,
   cancelQuote,
   correctQuote,
   createClient,
@@ -30,6 +31,7 @@ import {
 import {
   acceptResultDtoSchema,
   clientDtoSchema,
+  clientSummarySchema,
   clientInputSchema,
   quoteDetailDtoSchema,
   quoteDraftInputSchema,
@@ -55,7 +57,7 @@ import { todayFor } from "./tax-data.js";
 const ADMIN_ONLY: { access: "auth"; roles: Role[] } = { access: "auth", roles: ["ADMIN"] };
 const ctxOf = (a: AuthContext): OrgContext => ({ orgId: a.orgId, userId: a.userId, role: a.role });
 const idParams = z.object({ id: z.uuid() });
-const listQuery = z.object({ archived: z.enum(["0", "1"]).optional() });
+const listQuery = z.object({ archived: z.enum(["0", "1"]).optional(), summary: z.enum(["0", "1"]).optional() });
 
 export interface QuoteDeps {
   db: Db;
@@ -103,8 +105,12 @@ export function quoteRoutes(app: FastifyInstance, deps: QuoteDeps): void {
   app.get("/clients", { config: ADMIN_ONLY }, async (request, reply) => {
     const q = listQuery.safeParse(request.query);
     if (!q.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
-    const rows = await run(authOf(request), (tx) => listClients(tx, { archived: q.data.archived === "1" }));
-    return { clients: rows.map((c) => clientDtoSchema.parse(c)) };
+    const { rows, summaries } = await run(authOf(request), async (tx) => ({
+      rows: await listClients(tx, { archived: q.data.archived === "1" }),
+      // « Mes clients » (ADR-043) : factures à payer et dernière activité de chaque client, en une requête agrégée.
+      summaries: q.data.summary === "1" ? await clientSummaries(tx) : null,
+    }));
+    return { clients: rows.map((c) => clientDtoSchema.parse(c)), ...(summaries ? { summaries: summaries.map((x) => clientSummarySchema.parse(x)) } : {}) };
   });
 
   app.post("/clients", { config: ADMIN_ONLY }, async (request, reply) => {
