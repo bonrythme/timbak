@@ -409,6 +409,7 @@ const BANK_MESSAGES: Record<string, string> = {
   AUCUNE_LIGNE: "Aucune opération lue dans ce fichier.",
   DATE_FUTURE: "La date ne peut pas être dans le futur.",
   LIGNES_POINTEES: "Une opération de ce relevé est déjà pointée : annulez d'abord son pointage.",
+  LIGNES_RELIEES: "Une opération de ce relevé est reliée à un de vos frais : déliez-la d'abord dans Mes frais.",
   DEJA_RETIRE: "Ce relevé est déjà retiré.",
   DEJA_POINTEE: "Cette opération est déjà pointée.",
   MAUVAIS_SENS: "Ce choix ne correspond pas au sens de l'opération (entrée ou sortie).",
