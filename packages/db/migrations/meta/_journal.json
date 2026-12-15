@@ -183,6 +183,13 @@
       "when": 1797324022775,
       "tag": "0025_offline_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797329265579,
+      "tag": "0026_field_transcripts",
+      "breakpoints": true
     }
   ]
 }
