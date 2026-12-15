@@ -1,6 +1,7 @@
 import { summarizeReports, type FieldMissionDTO, type FieldReportDTO } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
+import type { OfflineSession } from "../../offline/session.js";
 import { CaptureButtons } from "./CaptureButtons.js";
 import { deviceDay, earlierLabel, sentLabel } from "./terrain-label.js";
 
@@ -8,7 +9,7 @@ import { deviceDay, earlierLabel, sentLabel } from "./terrain-label.js";
  * Écran unique du salarié (T3.1, § 4.2) : libellé du métier, titre, lieu, contact (lien d'appel), étapes, consignes,
  * ses envois du jour, puis Photo et Vocal en bas. Textes en #FFFFFF / #E3E3E3 seulement (contraste ≥ 7:1).
  */
-export function MissionTerrain(props: { api: ApiClient; id: string; userName: string; closedNotice: string; onBack: (closed?: boolean) => void; showBack: boolean }) {
+export function MissionTerrain(props: { api: ApiClient; offline: OfflineSession; id: string; userName: string; closedNotice: string; onBack: (closed?: boolean) => void; showBack: boolean }) {
   const [m, setM] = useState<FieldMissionDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [closed, setClosed] = useState(false);
@@ -108,7 +109,7 @@ export function MissionTerrain(props: { api: ApiClient; id: string; userName: st
               Retour à la liste
             </button>
           )}
-          <CaptureButtons api={props.api} missionId={m.id} onSent={sent} onClosed={() => setClosed(true)} />
+          <CaptureButtons offline={props.offline} missionId={m.id} closedNotice={props.closedNotice} offsetMs={props.api.clockOffset} onSent={sent} />
         </>
       )}
     </main>

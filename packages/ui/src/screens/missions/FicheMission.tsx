@@ -4,8 +4,7 @@ import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
-import { frDate } from "../quotes/quote-label.js";
-import { durationLabel, missionStatusLabel, missionTexts } from "./missions-label.js";
+import { durationLabel, missionStatusLabel, missionTexts, scheduledLabel } from "./missions-label.js";
 
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
@@ -114,7 +113,7 @@ export function FicheMission(props: { api: ApiClient; pack: TradePack | null; id
         {m.quoteNumber && <Info label="Devis" value={m.quoteNumber} />}
         {m.place && <Info label="Lieu" value={m.place} />}
         {(m.contactName || m.contactPhone) && <Info label="Contact" value={[m.contactName, m.contactPhone].filter(Boolean).join(" · ")} />}
-        <Info label="Date prévue" value={m.scheduledOn ? frDate(m.scheduledOn) : "Pas de date"} />
+        <Info label="Date prévue" value={scheduledLabel(m.scheduledOn)} />
         <Info label="Salariés" value={m.assignees.map((a) => a.name).join(", ") || "Personne d'assigné"} />
       </dl>
       {m.steps.length > 0 && (

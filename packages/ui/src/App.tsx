@@ -58,6 +58,9 @@ import { FicheMission } from "./screens/missions/FicheMission.js";
 import { MesMissions } from "./screens/missions/MesMissions.js";
 import { NouvelleMission } from "./screens/missions/NouvelleMission.js";
 import { missionTexts } from "./screens/missions/missions-label.js";
+import { createIndexedDbOfflineStore } from "./offline/indexeddb-store.js";
+import { startOfflineSession, type OfflineSession } from "./offline/session.js";
+import type { OfflineStore } from "./offline/store.js";
 import { CaptureButtons } from "./screens/terrain/CaptureButtons.js";
 import { MesChantiersTerrain } from "./screens/terrain/MesChantiersTerrain.js";
 import { MissionTerrain } from "./screens/terrain/MissionTerrain.js";
@@ -120,6 +123,8 @@ export interface AppProps {
   storage?: TokenStorage;
   /** false sur mobile : une vue web mobile ne télécharge pas de PDF (T2.2, étape 1). */
   canDownload?: boolean;
+  /** Stockage hors-ligne de l'appareil (T3.2) ; IndexedDB par défaut. */
+  offlineStore?: OfflineStore;
 }
 
 const acceptKey = (quoteId: string) => `devis-accord-${quoteId}`;
@@ -142,8 +147,12 @@ function deviceToday(): string {
 }
 
 /** Navigation simple par état (pas de routeur en T0.2). */
-export function App({ apiUrl, storage, canDownload = true }: AppProps) {
+export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppProps) {
   const api = useMemo(() => createApiClient(apiUrl, storage ?? window.localStorage), [apiUrl, storage]);
+  const backing = useMemo(() => offlineStore ?? createIndexedDbOfflineStore(), [offlineStore]);
+  /** Session hors-ligne de la personne connectée (T3.2) : sa file d'envoi, ses brouillons, son cache. */
+  const [offline, setOffline] = useState<OfflineSession | null>(null);
+  const offlineRef = useRef<OfflineSession | null>(null);
   const [view, setView] = useState<View>({ name: "chargement" });
   // Envois validés en délai d'annulation (bandeau), et message bref après coup.
   const [scheduled, setScheduled] = useState<Scheduled[]>([]);
@@ -506,10 +515,28 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     }
   }
 
+  /** Ouvre la base de la personne connectée (une seule à la fois). */
+  async function ensureOffline(me: Me): Promise<OfflineSession> {
+    const cur = offlineRef.current;
+    if (cur && cur.userId === me.user.id) return cur;
+    cur?.close();
+    const session = await startOfflineSession({
+      backing,
+      userId: me.user.id,
+      organizationId: me.role === "ADMIN" ? me.organization.id : null,
+      api,
+      onSession: () => setView({ name: "connexion" }),
+    });
+    offlineRef.current = session;
+    setOffline(session);
+    return session;
+  }
+
   async function enter() {
     try {
       const me = await api.me();
       setPack(me.organization.tradePack);
+      await ensureOffline(me);
       // Salarié (T3.1) : ses missions seulement, aucun autre écran n'est monté.
       if (me.role !== "ADMIN") return setView({ name: "terrain", me, autoOpen: true });
       const onboarding = await api.onboarding();
@@ -631,10 +658,12 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
         />
       );
     case "terrain-mission":
+      if (!offline) return <main className="min-h-screen" aria-busy="true" />;
       return (
         <MissionTerrain
           key={view.id}
           api={api}
+          offline={offline}
           id={view.id}
           userName={view.me.user.displayName}
           closedNotice={missionTexts(pack).closedNotice}
@@ -654,7 +683,9 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           refreshKey={refreshKey}
           onEdit={(mission) => setView({ name: "mission-form", mission, back: { name: "mission", id: mission.id } })}
           // Sur mobile, le dirigeant a aussi Photo et Vocal (§ 3.3) ; le fil se recharge après chaque envoi.
-          {...(!canDownload ? { capture: (m: AdminMissionDTO) => <CaptureButtons api={api} missionId={m.id} onSent={() => setRefreshKey((k) => k + 1)} onClosed={() => setRefreshKey((k) => k + 1)} /> } : {})}
+          {...(!canDownload && offline
+            ? { capture: (m: AdminMissionDTO) => <CaptureButtons offline={offline} missionId={m.id} closedNotice={missionTexts(pack).closedNotice} offsetMs={api.clockOffset} onSent={() => setRefreshKey((k) => k + 1)} /> }
+            : {})}
           onBack={() => setView({ name: "missions" })}
         />
       );

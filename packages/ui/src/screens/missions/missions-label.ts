@@ -1,4 +1,5 @@
 import { missionLabel, type MissionStatus, type TradePack } from "@timbak/shared";
+import { frDate } from "../quotes/quote-label.js";
 
 /*
  * Textes des missions au métier choisi (T3.1) : Chantier, Intervention, Commande, Dossier, ou « Mission » si le
@@ -59,4 +60,9 @@ export function reportCountLabel(n: number): string {
 export function durationLabel(ms: number | null): string {
   const s = Math.round((ms ?? 0) / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** Date prévue, ou « Sans date » : une seule formule partout (T3.2, retouche de T3.1). */
+export function scheduledLabel(on: string | null): string {
+  return on ? frDate(on) : "Sans date";
 }
