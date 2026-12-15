@@ -15,3 +15,4 @@ export * from "./bank/index.js";
 export * from "./einvoice/index.js";
 export * from "./reminders/index.js";
 export * from "./analytics/index.js";
+export * from "./expenses/index.js";
