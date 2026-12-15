@@ -18,3 +18,12 @@ export function normalizeLabel(raw: string): string {
   while (i < words.length && BANK_WORDS.has(words[i]!)) i++;
   return words.slice(i).join(" ");
 }
+
+/** Mots qui ne désignent aucun fournisseur (chèque, retrait…) : un libellé fait seulement de ces mots est « générique ». */
+const GENERIC_WORDS = new Set(["CHEQUE", "CHQ", "RETRAIT", "DAB", "GAB", "REMISE", "ESPECES", "VIR", "VIREMENT", "PRLV", "PRELEVEMENT", "CB", "CARTE", "PAIEMENT", "SEPA", "ACHAT", "FRAIS", "AVOIR"]);
+
+/** Revue I3 (15/12) : un libellé générique ne reconnaît pas un fournisseur d'une fois sur l'autre. */
+export function isGenericLabel(normalized: string): boolean {
+  const words = normalized.split(" ").filter((w) => w !== "");
+  return words.length === 0 || words.every((w) => GENERIC_WORDS.has(w));
+}

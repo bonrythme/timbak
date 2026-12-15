@@ -4,8 +4,8 @@ import type { TaxRate, Territory } from "../tax-rates/schemas.js";
 import { countedAmount, type VatChoice } from "./amount.js";
 import { COUNTED_CATEGORIES, DIRECT_CATEGORIES, type CountedCategory, type ExpenseCategory, type ExpenseSource, type ExpenseVatMode, type NotExpenseReason } from "./categories.js";
 import { keywordSuggestion } from "./keywords.js";
-import { uniqueProposals, type LinkDoc } from "./links.js";
-import { normalizeLabel } from "./normalize.js";
+import { linkCandidates, uniqueProposals, type LinkDoc } from "./links.js";
+import { isGenericLabel, normalizeLabel } from "./normalize.js";
 
 /*
  * T2.6 étape 2 (ADR-037) — registre « Mes frais » : factures reçues, sorties bancaires et frais saisis, une ligne par
@@ -119,6 +119,8 @@ export interface ExpenseRow {
   vatUnknown: boolean;
   needsAmounts: boolean;
   linkedBankLineId: string | null;
+  /** Sortie non classée proposée au lien : clé du document qu'elle semble payer (montrée sous lui s'il est à classer). */
+  underDoc?: string | null;
   /** Date de la sortie reliée (pour « Signaler qu'elle est payée le … »). */
   linkedBankOn?: string | null;
   linkProposal: { bankLineId: string; on: string; label: string; amountCents: number } | null;
@@ -145,6 +147,9 @@ function suggest(
     return k ? { ...k, by: "MOTS", safe: false, vat: null } : null;
   }
   const base = { category: latest.category, notReason: latest.notReason, by: "FOURNISSEUR" as const };
+  // Revue I3 : rapprochement sur un libellé générique (« CHEQUE », « RETRAIT DAB ») : catégorie seule, jamais sûre.
+  const bySiren = target.siren !== null && latest.siren === target.siren;
+  if (!bySiren && isGenericLabel(norm)) return { ...base, safe: false, vat: null };
   const blocked = target.pendingLink || target.needsAmounts;
   if (latest.category === "PAS_UN_FRAIS" || !o.chargesVat) return { ...base, safe: !blocked, vat: null };
   if (target.source === "RECUE") {
@@ -182,7 +187,16 @@ export function expenseRows(f: ExpenseFacts, o: RegisterOptions): ExpenseRow[] {
   const proposals = uniqueProposals(freeOutflows, docs);
   const proposalFor = new Map<string, FactOutflow>();
   for (const [lineId, docKey] of proposals) proposalFor.set(docKey, f.outflows.find((l) => l.id === lineId)!);
-  const hiddenLines = new Set([...proposals.keys()].filter((id) => !fiche.has(`BANQUE:${id}`)));
+  // Revue I1 : la sortie proposée n'est plus retirée ; elle se range sous son document tant que celui-ci est à classer.
+  const underDocOf = new Map([...proposals].filter(([id]) => !fiche.has(`BANQUE:${id}`)));
+  // Revue I2 : une sortie ou un document qui a au moins un candidat de lien n'est jamais une proposition sûre.
+  const candidateLines = new Set<string>();
+  const candidateDocs = new Set<string>();
+  for (const l of freeOutflows) {
+    const c = linkCandidates(l, docs);
+    if (c.length > 0) candidateLines.add(l.id);
+    for (const d of c) candidateDocs.add(d.key);
+  }
 
   const row = (
     key: string,
@@ -199,11 +213,12 @@ export function expenseRows(f: ExpenseFacts, o: RegisterOptions): ExpenseRow[] {
     const common = {
       key, source, id, on: base.on, supplier: base.supplier, label: base.label, number: base.number, ttcCents: signedTtc, isCreditNote: base.isCreditNote,
       receivedState: base.receivedState, needsAmounts, linkedBankLineId: linkedDoc.get(key) ?? null, linkProposal,
+      underDoc: source === "BANQUE" ? (underDocOf.get(id) ?? null) : null,
       linkedBankOn: linkedDoc.has(key) ? (f.outflows.find((l) => l.id === linkedDoc.get(key))?.on ?? null) : null,
     };
     if (autoReason) return { ...common, status: "AUTO", autoReason, category: null, notReason: null, vat: null, countedCents: null, vatUnknown: false, suggestion: null };
     if (!c || needsAmounts) {
-      const suggestion = suggest({ source, on: base.on, siren: base.siren, name: base.supplier ?? base.label, pendingLink: linkProposal !== null, needsAmounts }, f.memory, o);
+      const suggestion = suggest({ source, on: base.on, siren: base.siren, name: base.supplier ?? base.label, pendingLink: linkProposal !== null || candidateDocs.has(key) || (source === "BANQUE" && candidateLines.has(id)), needsAmounts }, f.memory, o);
       return { ...common, status: "A_CLASSER", autoReason: null, category: c?.category ?? null, notReason: c?.notReason ?? null, vat: null, countedCents: null, vatUnknown: false, suggestion };
     }
     const vat: VatChoice = { mode: c.vatMode, rateBp: c.vatRateBp, cents: c.vatCents };
@@ -227,7 +242,7 @@ export function expenseRows(f: ExpenseFacts, o: RegisterOptions): ExpenseRow[] {
     rows.push(row(`SAISIE:${e.id}`, "SAISIE", e.id, { on: e.on, supplier: e.supplier, label: e.label ?? e.supplier, number: null, ttcCents: e.ttcCents, isCreditNote: false, receivedState: null, htCents: null, siren: null, readable: true }));
   }
   for (const l of f.outflows) {
-    if (linkedLine.has(l.id) || hiddenLines.has(l.id)) continue;
+    if (linkedLine.has(l.id)) continue;
     rows.push(row(`BANQUE:${l.id}`, "BANQUE", l.id, { on: l.on, supplier: null, label: l.label, number: null, ttcCents: l.amountCents, isCreditNote: false, receivedState: null, htCents: null, siren: null, readable: true }, auto(l.matchKind)));
   }
   return rows.sort(byKey);
@@ -247,9 +262,11 @@ export function summarizeExpenses(rows: readonly ExpenseRow[], p: { start: strin
   let unknown = 0;
   let count = 0;
   let cents = 0;
+  // Une sortie rangée sous un document encore à classer n'est comptée qu'une fois dans le rappel (par le document).
+  const docsToClassify = new Set(rows.filter((r) => r.status === "A_CLASSER" && r.source !== "BANQUE").map((r) => r.key));
   for (const r of rows) {
     if (r.on < p.start || r.on > p.end) continue;
-    if (r.status === "A_CLASSER") {
+    if (r.status === "A_CLASSER" && !(r.underDoc && docsToClassify.has(r.underDoc))) {
       count++;
       cents += r.ttcCents ?? 0;
     }

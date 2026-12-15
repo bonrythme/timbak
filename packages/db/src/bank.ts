@@ -26,7 +26,7 @@ import { getInvoiceSettings } from "./invoice-settings.js";
 import { invoiceFigures, lockInvoice } from "./invoices.js";
 import { addReceipt, cancelReceipt, microDueAt, netCashed, vatInputs, type DuePeriod } from "./micro.js";
 import type { Tx } from "./org-context.js";
-import { auditLogs, bankAccounts, bankImports, bankLines, bankMatches, expenseLinks, invoicePayments, invoices, organizationTaxSettings, urssafDeclarations } from "./schema/index.js";
+import { auditLogs, bankAccounts, bankImports, bankLines, bankMatches, expenseLinks, invoicePayments, invoices, organizationTaxSettings, receivedInvoices, urssafDeclarations } from "./schema/index.js";
 
 /*
  * Ma banque (T2.4 étape 2, ADR-031) : comptes, relevés importés ligne par ligne, pointage en 1 clic, disponible net.
@@ -217,7 +217,13 @@ export async function withdrawImport(tx: Tx, importId: string, userId: string): 
     const [pointed] = await tx.select({ id: bankMatches.id }).from(bankMatches).where(and(inArray(bankMatches.lineId, lineIds), matchAlive)).limit(1);
     if (pointed) return "LIGNES_POINTEES";
     // T2.6 étape 2 (ADR-037) : une opération reliée à une facture reçue ou à un frais saisi garde son import.
-    const [linked] = await tx.select({ id: expenseLinks.id }).from(expenseLinks).where(inArray(expenseLinks.bankLineId, lineIds)).limit(1);
+    // Un lien vers une facture reçue refusée est ignoré (revue I4 : comme dans le registre, ajustement 2 de Nicolas).
+    const [linked] = await tx
+      .select({ id: expenseLinks.id })
+      .from(expenseLinks)
+      .leftJoin(receivedInvoices, and(eq(receivedInvoices.organizationId, expenseLinks.organizationId), eq(receivedInvoices.id, expenseLinks.receivedInvoiceId)))
+      .where(and(inArray(expenseLinks.bankLineId, lineIds), sql`${receivedInvoices.state} IS DISTINCT FROM 'REFUSEE'`))
+      .limit(1);
     if (linked) return "LIGNES_RELIEES";
   }
   const [w] = await tx

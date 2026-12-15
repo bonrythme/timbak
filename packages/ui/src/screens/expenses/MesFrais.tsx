@@ -241,7 +241,9 @@ export function MesFrais(props: {
 
   const rows = data?.rows ?? [];
   const chargesVat = data?.profile.chargesVat ?? false;
-  const todo = rows.filter((r) => r.status === "A_CLASSER");
+  const docsToClassify = new Set(rows.filter((r) => r.status === "A_CLASSER" && r.source !== "BANQUE").map((r) => r.key));
+  // Une sortie proposée au lien se range sous son document tant que celui-ci est à classer.
+  const todo = rows.filter((r) => r.status === "A_CLASSER" && !(r.underDoc && docsToClassify.has(r.underDoc)));
   const done = rows.filter((r) => r.status !== "A_CLASSER");
   const safe = todo.filter((r) => r.suggestion?.safe);
   const save = (r: Row, input: ClassifyInput) => act(() => props.api.classifyExpense(r.source, r.id, input));
@@ -285,8 +287,16 @@ export function MesFrais(props: {
     </div>
   );
 
+  const docOf = (key: string) => rows.find((d) => d.key === key) ?? null;
   const proposal = (r: Row) =>
-    r.linkProposal && (
+    r.underDoc && docOf(r.underDoc) ? (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="amount text-base text-text-muted">↳ {L.underDocLabel(docOf(r.underDoc)!)}</p>
+        <Button variant="secondary" disabled={busy} onClick={() => void act(() => props.api.linkExpense({ bankLineId: r.id, doc: { source: r.underDoc!.split(":")[0] as "RECUE" | "SAISIE", id: r.underDoc!.split(":")[1]! } }))}>
+          {L.SAME_PAYMENT}
+        </Button>
+      </div>
+    ) : r.linkProposal && (
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="amount text-base text-text-muted">↳ {L.proposalLabel(r.linkProposal)}</p>
         <Button variant="secondary" disabled={busy} onClick={() => void act(() => props.api.linkExpense({ bankLineId: r.linkProposal!.bankLineId, doc: { source: r.source as "RECUE" | "SAISIE", id: r.id } }))}>
@@ -377,7 +387,7 @@ export function MesFrais(props: {
                           Supprimer
                         </Button>
                       )}
-                      {r.source === "RECUE" && r.linkedBankOn && (r.receivedState === "A_REGARDER" || r.receivedState === "VALIDEE") && !props.pendingPaid.includes(r.id) && (
+                      {r.source === "RECUE" && r.linkedBankOn && (r.receivedState === "A_REGARDER" || r.receivedState === "VALIDEE" || r.receivedState === "ANCIENNE") && !props.pendingPaid.includes(r.id) && (
                         <Button variant="secondary" onClick={() => props.onPaid(r.id, r.linkedBankOn!)}>
                           {L.paidButton(r.linkedBankOn)}
                         </Button>

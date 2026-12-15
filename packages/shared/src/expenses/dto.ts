@@ -82,6 +82,8 @@ export const expenseRowDtoSchema = z
     needsAmounts: z.boolean(),
     linkedBankLineId: z.uuid().nullable(),
     linkedBankOn: isoDate.nullable(),
+    /** Sortie proposée au lien : clé du document (« RECUE:… » ou « SAISIE:… »). */
+    underDoc: z.string().nullable(),
     linkProposal: z.object({ bankLineId: z.uuid(), on: isoDate, label: z.string(), amountCents: cents }).strict().nullable(),
     suggestion: z.object({ category, notReason: notReason.nullable(), by: z.enum(["FOURNISSEUR", "MOTS"]), safe: z.boolean(), vat: vatOut.nullable() }).strict().nullable(),
     /** Taux de TVA proposés à la date du frais (sortie ou saisie d'une entreprise à TVA). */

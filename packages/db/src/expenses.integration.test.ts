@@ -194,4 +194,15 @@ describe("saisie et liens", () => {
     const b = await as(P, (tx) => getAnalytics(tx, DEC, "2027-01-10"));
     expect(b.figures.expenses.totalCents).toBe(0);
   });
+
+  it("revue I4 : sortie reliée à une facture ensuite refusée : le retrait du relevé n'est plus bloqué", async () => {
+    const O = await org("FraisRefusRetrait");
+    const imp = await bank(O, [L("2026-12-05", "PRLV POINT P", -24_000)]);
+    const l = await lineId(O, "PRLV POINT P");
+    const r = await received(O);
+    expect(await as(O, (tx) => linkExpense(tx, { bankLineId: l, doc: { source: "RECUE", id: r } }, O.adminId))).toEqual({ ok: true });
+    expect(await as(O, (tx) => withdrawImport(tx, imp.importId, O.adminId))).toBe("LIGNES_RELIEES");
+    await owner.db.execute(sql`update received_invoices set state = 'REFUSEE' where id = ${r}`);
+    expect(await as(O, (tx) => withdrawImport(tx, imp.importId, O.adminId))).toBe("OK");
+  });
 });

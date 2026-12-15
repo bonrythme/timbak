@@ -178,7 +178,7 @@ export async function getExpenseRegister(tx: Tx, p: AnalyticsPeriod): Promise<Ex
   const all = expenseRows(facts, o);
   const rows: ExpenseRowDto[] = all
     .filter((r) => r.on >= p.start && r.on <= p.end)
-    .map((r) => ({ ...r, linkedBankOn: r.linkedBankOn ?? null, vatRates: o.chargesVat && r.source !== "RECUE" ? vatRatesAt(o.rates, o.territory, r.on) : [] }));
+    .map((r) => ({ ...r, linkedBankOn: r.linkedBankOn ?? null, underDoc: r.underDoc ?? null, vatRates: o.chargesVat && r.source !== "RECUE" ? vatRatesAt(o.rates, o.territory, r.on) : [] }));
   const s = summarizeExpenses(all, p);
   return {
     period: { kind: p.kind, start: p.start, end: p.end },

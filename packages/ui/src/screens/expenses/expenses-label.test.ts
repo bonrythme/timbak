@@ -25,6 +25,7 @@ describe("libellés de « Mes frais »", () => {
     expect(L.suggestionNote("FOURNISSEUR")).toBe("proposé : même fournisseur");
     expect(L.suggestionNote("MOTS")).toBe("proposé : d'après le libellé");
     expect(L.proposalLabel({ on: "2026-12-05", label: "PRLV POINT P", amountCents: -24_000 })).toBe("Ressemble à la sortie du 05/12/2026 « PRLV POINT P » 240,00 €");
+    expect(L.underDocLabel({ source: "SAISIE", supplier: "Quincaillerie", label: "Quincaillerie", number: null, on: "2026-12-03" })).toBe("Ressemble à : Ajouté à la main · Quincaillerie du 03/12/2026. Sinon, classez-la ci-dessous.");
     expect(L.paidButton("2026-12-05")).toBe("Signaler qu'elle est payée le 05/12/2026");
   });
 

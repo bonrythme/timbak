@@ -67,17 +67,18 @@ test("Mes frais : relevé importé, sortie classée avec TVA 20 %, frais ajouté
   await shot(page, "02-ajouter");
   await page.getByRole("button", { name: "Ajouter le frais" }).click();
 
-  // Le prélèvement se range sous le frais : plus rien à classer, lien proposé.
+  // Le frais est classé : le prélèvement du même montant reste à classer, avec le lien proposé.
+  const prlv = page.getByTestId("frais-a-classer").filter({ hasText: "PRLV ORANGE" });
+  await expect(prlv.getByText(/Ressemble à : Ajouté à la main · Orange du/)).toBeVisible();
+  await shot(page, "03-lien-propose");
+  await prlv.getByRole("button", { name: "C'est le même paiement" }).click();
   await expect(page.getByText("Tout est classé.")).toBeVisible();
   await page.getByRole("tab", { name: /Classés/ }).click();
   const orange = page.getByTestId("frais-classe").filter({ hasText: "Orange" });
-  await expect(orange.getByText(/Ressemble à la sortie du .* « PRLV ORANGE » 39,99\s€/)).toBeVisible();
   await expect(page.getByText(/Véhicule et déplacements · TVA 20 %/)).toBeVisible();
   await expect(page.getByText(/compté 52,00\s€/)).toBeVisible();
-  await shot(page, "03-classes");
-  await orange.getByRole("button", { name: "C'est le même paiement" }).click();
   await expect(orange.getByRole("button", { name: "Délier" })).toBeVisible();
-  await expect(orange.getByText(/Ressemble à la sortie/)).toHaveCount(0);
+  await shot(page, "03-classes");
 
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Télécharger le tableur" }).click();

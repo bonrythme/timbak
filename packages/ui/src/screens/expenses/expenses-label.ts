@@ -28,6 +28,10 @@ export const suggestionNote = (by: "FOURNISSEUR" | "MOTS") => (by === "FOURNISSE
 export function proposalLabel(p: { on: string; label: string; amountCents: number }): string {
   return `Ressemble à la sortie du ${formatIsoDate(p.on)} « ${p.label} » ${formatCents(Math.abs(p.amountCents))}`;
 }
+/** Sortie proposée au lien, montrée seule : le document qu'elle semble payer. */
+export function underDocLabel(d: Pick<ExpenseRowDto, "source" | "supplier" | "label" | "number" | "on">): string {
+  return `Ressemble à : ${sourceLabel(d)} du ${formatIsoDate(d.on)}. Sinon, classez-la ci-dessous.`;
+}
 export const paidButton = (on: string) => `Signaler qu'elle est payée le ${formatIsoDate(on)}`;
 
 export function vatLabel(v: ExpenseRowDto["vat"]): string {

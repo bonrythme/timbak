@@ -154,9 +154,32 @@ describe("registre", () => {
     f.received = [rec("a")];
     f.outflows = [out("o")];
     const rows = expenseRows(f, VAT);
-    expect(rows.map((r) => r.key)).toEqual(["RECUE:a"]);
+    expect(rows.map((r) => [r.key, r.underDoc ?? null])).toEqual([["RECUE:a", null], ["BANQUE:o", "RECUE:a"]]);
     expect(rows[0]!.linkProposal).toMatchObject({ bankLineId: "o", amountCents: 24_000 });
     expect(summarizeExpenses(rows, DEC).toClassify).toEqual({ count: 1, cents: 24_000 });
+  });
+
+  it("revue I1 : document déjà classé, sortie de même montant sans rapport : la sortie reste à classer et se compte dans le rappel", () => {
+    const f = empty();
+    f.entries = [{ id: "e", on: "2026-12-03", supplier: "Quincaillerie", label: null, ttcCents: 2_000 }];
+    f.classifications = [cls("SAISIE", "e", { vatMode: "SANS_TVA", vatRateBp: null })];
+    f.outflows = [out("o", { on: "2026-12-05", label: "CB BRICO", amountCents: 2_000 })];
+    const rows = expenseRows(f, VAT);
+    const line = rows.find((r) => r.key === "BANQUE:o")!;
+    expect(line).toMatchObject({ status: "A_CLASSER", underDoc: "SAISIE:e" });
+    expect(line.suggestion?.safe ?? false).toBe(false);
+    expect(summarizeExpenses(rows, DEC)).toMatchObject({ totalCents: 2_000, toClassify: { count: 1, cents: 2_000 } });
+  });
+
+  it("revue I2 : plusieurs documents possibles pour une sortie : aucune proposition sûre", () => {
+    const f = empty();
+    f.received = [rec("n", { on: "2026-11-20", sellerName: "Orange", ttcCents: 3_999, htCents: 3_333 }), rec("d", { on: "2026-12-02", sellerName: "Orange", ttcCents: 3_999, htCents: 3_333 })];
+    f.outflows = [out("o", { label: "PRLV SEPA ORANGE", amountCents: 3_999 })];
+    f.memory = [{ siren: "123456789", name: "Orange", category: "TELEPHONE", notReason: null, vatMode: "FACTURE", vatRateBp: null, vatCents: null, updatedAt: "2026-10-01T00:00:00Z" },
+      { siren: null, name: "PRLV ORANGE", category: "TELEPHONE", notReason: null, vatMode: "TAUX", vatRateBp: 2000, vatCents: null, updatedAt: "2026-10-01T00:00:00Z" }];
+    const rows = expenseRows(f, VAT);
+    expect(rows).toHaveLength(3);
+    for (const r of rows) expect(r.suggestion?.safe ?? false).toBe(false);
   });
 
   it("facture illisible sans montants saisis : reste à classer même avec une fiche", () => {
@@ -224,6 +247,11 @@ describe("propositions (même fournisseur, mots connus)", () => {
     expect(expenseRows(f, VAT)[0]!.suggestion).toEqual({ category: "MATERIAUX", notReason: null, by: "FOURNISSEUR", safe: true, vat: { mode: "FACTURE", rateBp: null, cents: null } });
     expect(one([], VAT, { label: "CB TOTAL ST PIERRE" })).toEqual({ category: "VEHICULE", notReason: null, by: "MOTS", safe: false, vat: null });
   });
+  it("revue I3 : libellé réduit à un mot de banque (chèque, retrait…) : jamais sûr, jamais de TVA", () => {
+    expect(one([mem({ name: "CHEQUE 1234567", category: "MATERIAUX" })], VAT, { label: "CHEQUE 7654321" })).toMatchObject({ category: "MATERIAUX", safe: false, vat: null });
+    expect(one([mem({ name: "RETRAIT DAB 12/11", category: "AUTRES", vatMode: "SANS_TVA", vatRateBp: null })], VAT, { label: "RETRAIT DAB 03/12" })).toMatchObject({ safe: false, vat: null });
+  });
+
   it("une facture d'origine FACTURE ne donne jamais sa TVA à une sortie", () => {
     expect(one([mem({ vatMode: "FACTURE", vatRateBp: null })])).toMatchObject({ safe: false, vat: null });
   });
