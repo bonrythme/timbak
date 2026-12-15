@@ -143,16 +143,22 @@ describe("envoi d'un document signé", () => {
     expect(t.email.sentEmails.length).toBe(before);
   });
 
-  it("refus : version vue périmée → 409 DOCUMENT_CHANGE ; original → 400 ; pas encore signé → 409 PAS_ENVOYABLE ; envoi déjà validé → 409 ENVOI_EN_COURS", async () => {
+  it("refus : version vue périmée → 409 DOCUMENT_CHANGE ; original permis ; envoi déjà validé → 409 ENVOI_EN_COURS", async () => {
     const t = testServer(app.db, new Date("2026-12-15T10:00:00Z"));
     const { token } = await newAdmin(t);
     const d = await signedDoc(t, token);
     expect((await req(t, "POST", `/documents/${d.id}/email`, token, body(d, { expectedSha256: "b".repeat(64) }))).json()).toEqual({ error: "DOCUMENT_CHANGE" });
     expect((await req(t, "POST", `/documents/${d.id}/email`, token, body(d, { seq: 2 }))).json()).toEqual({ error: "DOCUMENT_CHANGE" });
-    expect((await req(t, "POST", `/documents/${d.id}/email`, token, body(d, { seq: 0, expectedSha256: sha(d.original) }))).statusCode).toBe(400);
+    expect((await req(t, "POST", `/documents/${d.id}/email`, token, body(d, { seq: -1 }))).statusCode).toBe(400);
+    // L'original seul, non signé, peut aussi partir (conception § 4.2) : nom et texte sans « signé ».
     const headers = { ...auth(token), "content-type": "application/pdf", "x-document-title": "Brouillon" };
-    const unsigned = (await t.server.inject({ method: "POST", url: "/documents", headers, payload: await pdf() })).json();
-    expect((await req(t, "GET", `/documents/${unsigned.id}/email-draft`, token)).json()).toEqual({ error: "PAS_ENVOYABLE" });
+    const original = await pdf();
+    const unsigned = (await t.server.inject({ method: "POST", url: "/documents", headers, payload: original })).json();
+    expect((await req(t, "GET", `/documents/${unsigned.id}/email-draft`, token)).json()).toMatchObject({ seq: 0, sha256: sha(original), attachmentName: "Brouillon.pdf" });
+    const orig = await req(t, "POST", `/documents/${unsigned.id}/email`, token, body({ seq: 0, sha256: sha(original) }));
+    expect(orig.statusCode).toBe(201);
+    const pending = (await req(t, "GET", "/actions", token)).json().toApprove.find((a: { id: string }) => a.id === orig.json().actionId);
+    expect(pending.payload).toMatchObject({ seq: 0, fileName: "Brouillon.pdf" });
     const first = (await req(t, "POST", `/documents/${d.id}/email`, token, body(d))).json();
     await req(t, "POST", `/actions/${first.actionId}/approve`, token, { payloadSha256: first.payloadSha256 });
     expect((await req(t, "POST", `/documents/${d.id}/email`, token, body(d))).json()).toEqual({ error: "ENVOI_EN_COURS" });

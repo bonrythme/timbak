@@ -15,20 +15,20 @@ export function documentFileName(title: string, signed: boolean): string {
   return `${base}${signed ? " - signé" : ""}.pdf`;
 }
 
-export function defaultDocumentEmail(d: { title: string; companyName: string; senderName: string | null }): { subject: string; text: string } {
+export function defaultDocumentEmail(d: { title: string; companyName: string; senderName: string | null; signed: boolean }): { subject: string; text: string } {
   const signature = d.senderName ? `${d.senderName} — ${d.companyName}` : d.companyName;
   return {
     subject: `${d.title} — ${d.companyName}`.slice(0, 200),
-    text: `Bonjour,\n\nVeuillez trouver ci-joint le document « ${d.title} », signé.\n\nCordialement,\n${signature}`,
+    text: `Bonjour,\n\nVeuillez trouver ci-joint le document « ${d.title} »${d.signed ? ", signé" : ""}.\n\nCordialement,\n${signature}`,
   };
 }
 
 const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
 
-/** On envoie ce qu'on a vu : la version et son empreinte affichées à l'écran. */
+/** On envoie ce qu'on a vu : la version (0 = original) et son empreinte affichées à l'écran. */
 export const documentEmailRequestSchema = z
   .object({
-    seq: z.number().int().min(1),
+    seq: z.number().int().min(0),
     expectedSha256: sha256Hex,
     to: z.email().max(254),
     subject: emailSubjectSchema,
@@ -42,10 +42,10 @@ export type DocumentEmailRequest = z.infer<typeof documentEmailRequestSchema>;
 export const documentEmailResponseSchema = z.object({ actionId: z.uuid(), payloadSha256: sha256Hex }).strict();
 export type DocumentEmailResponse = z.infer<typeof documentEmailResponseSchema>;
 
-/** Ce que l'écran « Envoyer » affiche avant toute modification (dernière version signée). */
+/** Ce que l'écran « Envoyer » affiche avant toute modification (dernière version ; l'original seul peut aussi partir). */
 export const documentEmailDraftSchema = z
   .object({
-    seq: z.number().int().min(1),
+    seq: z.number().int().min(0),
     sha256: sha256Hex,
     to: z.string(),
     toName: z.string().nullable(),

@@ -162,9 +162,9 @@ export function documentRoutes(app: FastifyInstance, deps: DocumentDeps): void {
     return r;
   });
 
-  const EMAIL_STATUS = { INTROUVABLE: 404, PAS_ENVOYABLE: 409, DOCUMENT_CHANGE: 409, FICHIER_PURGE: 409, ENVOI_EN_COURS: 409 } as const;
+  const EMAIL_STATUS = { INTROUVABLE: 404, DOCUMENT_CHANGE: 409, FICHIER_PURGE: 409, ENVOI_EN_COURS: 409 } as const;
 
-  /** Envoi au client : texte d'un modèle fixe, adresse de la fiche du client relié, dernière version signée. */
+  /** Envoi au client : texte d'un modèle fixe, adresse de la fiche du client relié, dernière version (l'original si rien n'est signé). */
   app.get<{ Params: { id: string } }>("/documents/:id/email-draft", { config: ADMIN_ONLY }, async (req, reply) => {
     const auth = authOf(req);
     const r = await withOrgContext(deps.db, ctxOf(auth), (tx) => getDocumentEmailDraft(tx, req.params.id, auth.userId));

@@ -118,7 +118,7 @@ const FILE_NAME_UNSAFE = /[\u0000-\u001f\u007f"\\/;]/;
 export const documentEmailPayloadSchema = z
   .object({
     documentId: z.uuid(),
-    seq: z.number().int().min(1),
+    seq: z.number().int().min(0),
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
     fileName: z
       .string()

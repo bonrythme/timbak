@@ -12,17 +12,18 @@ describe("envoi d'un document signé", () => {
   });
 
   it("texte proposé : modèle fixe, sans IA", () => {
-    expect(defaultDocumentEmail({ title: "Contrat", companyName: "PLOMBERIE DU LAGON", senderName: "Paul" })).toEqual({
+    expect(defaultDocumentEmail({ title: "Contrat", companyName: "PLOMBERIE DU LAGON", senderName: "Paul", signed: true })).toEqual({
       subject: "Contrat — PLOMBERIE DU LAGON",
       text: "Bonjour,\n\nVeuillez trouver ci-joint le document « Contrat », signé.\n\nCordialement,\nPaul — PLOMBERIE DU LAGON",
     });
-    expect(defaultDocumentEmail({ title: "Contrat", companyName: "SARL A", senderName: null }).text.endsWith("\nSARL A")).toBe(true);
+    expect(defaultDocumentEmail({ title: "Contrat", companyName: "SARL A", senderName: null, signed: false }).text).toBe("Bonjour,\n\nVeuillez trouver ci-joint le document « Contrat ».\n\nCordialement,\nSARL A");
   });
 
-  it("contenu de l'action : version signée seulement, nom de fichier sûr", () => {
+  it("contenu de l'action : version 0 (original) permise, nom de fichier sûr", () => {
     const ok = { documentId: crypto.randomUUID(), seq: 1, sha256: "a".repeat(64), fileName: "Contrat - signé.pdf", to: "a@b.fr", subject: "Contrat", text: "Bonjour" };
     expect(documentEmailPayloadSchema.safeParse(ok).success).toBe(true);
-    expect(documentEmailPayloadSchema.safeParse({ ...ok, seq: 0 }).success).toBe(false);
+    expect(documentEmailPayloadSchema.safeParse({ ...ok, seq: 0 }).success).toBe(true);
+    expect(documentEmailPayloadSchema.safeParse({ ...ok, seq: -1 }).success).toBe(false);
     expect(documentEmailPayloadSchema.safeParse({ ...ok, fileName: "a/b.pdf" }).success).toBe(false);
     expect(documentEmailPayloadSchema.safeParse({ ...ok, fileName: "a\nb.pdf" }).success).toBe(false);
     expect(documentEmailPayloadSchema.safeParse({ ...ok, extra: 1 }).success).toBe(false);

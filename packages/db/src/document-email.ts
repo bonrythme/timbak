@@ -11,7 +11,7 @@ import { auditLogs } from "./schema/quotes.js";
  * parti seulement par le moteur d'actions. Le PDF n'est jamais recopié dans l'action : seule son empreinte l'est,
  * revérifiée par l'exécuteur au moment de l'envoi.
  */
-export type DocumentEmailError = "INTROUVABLE" | "PAS_ENVOYABLE" | "DOCUMENT_CHANGE" | "FICHIER_PURGE" | "ENVOI_EN_COURS";
+export type DocumentEmailError = "INTROUVABLE" | "DOCUMENT_CHANGE" | "FICHIER_PURGE" | "ENVOI_EN_COURS";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function versionOf(tx: Tx, documentId: string, seq: number | "latest") {
@@ -40,13 +40,13 @@ export async function getDocumentEmailDraft(tx: Tx, id: string, userId: string):
   const [doc] = await tx.select({ title: externalDocuments.title, clientId: externalDocuments.clientId }).from(externalDocuments).where(eq(externalDocuments.id, id));
   if (!doc) return { error: "INTROUVABLE" };
   const v = await versionOf(tx, id, "latest");
-  if (!v || v.seq === 0) return { error: "PAS_ENVOYABLE" };
+  if (!v) return { error: "INTROUVABLE" };
   if (v.purged) return { error: "FICHIER_PURGE" };
   const [org] = await tx.select({ name: organizations.name, legalName: organizations.legalName }).from(organizations);
   const [me] = await tx.select({ displayName: users.displayName }).from(users).where(eq(users.id, userId));
   const [c] = doc.clientId ? await tx.select({ email: clients.email, name: clients.name }).from(clients).where(eq(clients.id, doc.clientId)) : [];
-  const m = defaultDocumentEmail({ title: doc.title, companyName: org?.legalName ?? org?.name ?? "", senderName: me?.displayName ?? null });
-  return { seq: v.seq, sha256: v.sha256, to: c?.email ?? "", toName: c?.name ?? null, subject: m.subject, text: m.text, attachmentName: documentFileName(doc.title, true), byteSize: v.byteSize };
+  const m = defaultDocumentEmail({ title: doc.title, companyName: org?.legalName ?? org?.name ?? "", senderName: me?.displayName ?? null, signed: v.seq > 0 });
+  return { seq: v.seq, sha256: v.sha256, to: c?.email ?? "", toName: c?.name ?? null, subject: m.subject, text: m.text, attachmentName: documentFileName(doc.title, v.seq > 0), byteSize: v.byteSize };
 }
 
 export async function prepareDocumentEmail(
@@ -74,7 +74,7 @@ export async function prepareDocumentEmail(
     documentId: input.documentId,
     seq: v.seq,
     sha256: v.sha256,
-    fileName: documentFileName(doc.title, true),
+    fileName: documentFileName(doc.title, v.seq > 0),
     to: input.req.to,
     ...(toName ? { toName } : {}),
     subject: input.req.subject,
