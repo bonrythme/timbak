@@ -13,6 +13,8 @@ import { expensesRoutes } from "./routes/expenses.js";
 import { microRoutes } from "./routes/micro.js";
 import { quoteRoutes } from "./routes/quotes.js";
 import { documentRoutes } from "./routes/documents.js";
+import { folderRoutes } from "./routes/folders.js";
+import type { DepotLinkConfig } from "./folders/depot-link.js";
 import { quoteDictationRoutes } from "./routes/quote-dictation.js";
 import type { Llm } from "./providers/llm.js";
 import type { Transcriber } from "./providers/transcriber.js";
@@ -53,6 +55,8 @@ export interface ServerDeps {
   fieldEnqueue?: FieldEnqueue | null;
   /** Factures électroniques (T2.4 étape 3a) : plateforme absente = fonction cachée. */
   einvoice?: { platform: EInvoicePlatform | null; tokenKey: Buffer; dailyActivations: number; queue?: EinvoiceQueue | null };
+  /** Lien de dépôt des dossiers (T3.3, ADR-042) : absent = lien indisponible. */
+  depot?: DepotLinkConfig | null;
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
@@ -132,6 +136,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   einvoiceRoutes(app, einvoiceDeps);
   receivedInvoiceRoutes(app, einvoiceDeps);
   documentRoutes(app, { db: deps.db, now });
+  folderRoutes(app, { db: deps.db, now, depot: deps.depot ?? null });
   quoteDictationRoutes(app, { db: deps.db, now, llm: deps.llm ?? null, transcriber: deps.transcriber ?? null });
 
   return app;

@@ -440,6 +440,7 @@ export interface FolderFileRow {
   aiStatus: AiStatus;
   aiVerdict: AiVerdict | null;
   aiMotif: string | null;
+  aiReruns: number;
 }
 
 export interface FolderPieceRow {
@@ -500,6 +501,7 @@ export async function getFolder(tx: Tx, id: string): Promise<FolderDetail | null
             aiStatus: folderFiles.aiStatus,
             aiVerdict: folderFiles.aiVerdict,
             aiMotif: folderFiles.aiMotif,
+            aiReruns: folderFiles.aiReruns,
           })
           .from(folderFiles)
           .where(inArray(folderFiles.pieceId, pieces.map((p) => p.id)))
@@ -566,4 +568,95 @@ export async function listFolders(tx: Tx, o: { archived: boolean; clientId?: str
     const asked = st.filter((s) => s !== "RETIREE");
     return { ...r, state: folderStateOf(st), piecesAsked: asked.length, piecesAccepted: asked.filter((s) => s === "ACCEPTEE").length };
   });
+}
+
+// ——— Lien de dépôt (jeton calculé par l'API, seule l'empreinte est gardée) ———
+
+export interface NewFolderLink {
+  folderId: string;
+  linkId: string;
+  tokenSha256: string;
+  keyVersion: number;
+  expiresAt: Date;
+  by: string;
+  now: Date;
+}
+
+/** Crée ou renouvelle le lien : l'ancien est révoqué dans la même transaction (un seul lien actif). */
+export async function createFolderLink(tx: Tx, l: NewFolderLink): Promise<{ ok: true } | { error: "INTROUVABLE" | "DOSSIER_RANGE" }> {
+  if (!isUuid(l.folderId)) return { error: "INTROUVABLE" };
+  const f = await lockFolder(tx, l.folderId);
+  if (!f) return { error: "INTROUVABLE" };
+  if (f.archivedAt) return { error: "DOSSIER_RANGE" };
+  await tx.update(folderLinks).set({ revokedAt: l.now }).where(and(eq(folderLinks.folderId, l.folderId), isNull(folderLinks.revokedAt)));
+  await tx.insert(folderLinks).values({
+    id: l.linkId,
+    organizationId: ORG,
+    folderId: l.folderId,
+    tokenSha256: l.tokenSha256,
+    keyVersion: l.keyVersion,
+    createdAt: l.now,
+    expiresAt: l.expiresAt,
+    createdBy: l.by,
+  });
+  return { ok: true };
+}
+
+export async function revokeFolderLink(tx: Tx, folderId: string, now: Date): Promise<{ ok: true } | { error: "INTROUVABLE" }> {
+  if (!isUuid(folderId)) return { error: "INTROUVABLE" };
+  const f = await lockFolder(tx, folderId);
+  if (!f) return { error: "INTROUVABLE" };
+  await tx.update(folderLinks).set({ revokedAt: now }).where(and(eq(folderLinks.folderId, folderId), isNull(folderLinks.revokedAt)));
+  return { ok: true };
+}
+
+/** Lien actif (révoqué : aucun ; expiré : rendu avec sa date, l'écran propose d'en créer un nouveau). */
+export async function activeFolderLink(tx: Tx, folderId: string): Promise<{ id: string; tokenSha256: string; keyVersion: number; expiresAt: Date } | null> {
+  if (!isUuid(folderId)) return null;
+  const [l] = await tx
+    .select({ id: folderLinks.id, tokenSha256: folderLinks.tokenSha256, keyVersion: folderLinks.keyVersion, expiresAt: folderLinks.expiresAt })
+    .from(folderLinks)
+    .where(and(eq(folderLinks.folderId, folderId), isNull(folderLinks.revokedAt)));
+  return l ?? null;
+}
+
+/** Premier partage du lien (copie ou email envoyé) : point de départ des relances, posé une seule fois. */
+export async function markFolderLinkShared(tx: Tx, folderId: string, now: Date): Promise<void> {
+  await tx.update(folders).set({ firstLinkSharedAt: now }).where(and(eq(folders.id, folderId), isNull(folders.firstLinkSharedAt)));
+}
+
+// ——— Fichiers pour le dirigeant ———
+
+export async function readFolderFile(tx: Tx, folderId: string, fileId: string, store: FolderStore): Promise<{ mime: FileMime; label: string; seq: number; content: Buffer | null } | null> {
+  if (!isUuid(folderId) || !isUuid(fileId)) return null;
+  const [r] = await tx
+    .select({ mime: folderFiles.mime, seq: folderFiles.seq, label: folderPieces.label, purgedAt: folderFiles.purgedAt })
+    .from(folderFiles)
+    .innerJoin(folderPieces, eq(folderPieces.id, folderFiles.pieceId))
+    .where(and(eq(folderFiles.id, fileId), eq(folderPieces.folderId, folderId)));
+  if (!r) return null;
+  return { mime: r.mime, seq: r.seq, label: r.label, content: r.purgedAt ? null : await store.get(tx, fileId) };
+}
+
+export type RecheckError = "INTROUVABLE" | "FICHIER_EFFACE" | "DEJA_RECONTROLE" | "EN_COURS";
+
+/** « Recontrôler » (dirigeant, une seule fois par fichier) : l'avis repart de zéro, hors plafond du dossier. */
+export async function recheckFile(tx: Tx, folderId: string, fileId: string): Promise<{ ok: true } | { error: RecheckError }> {
+  if (!isUuid(folderId) || !isUuid(fileId)) return { error: "INTROUVABLE" };
+  const f = await lockFolder(tx, folderId);
+  if (!f) return { error: "INTROUVABLE" };
+  const [r] = await tx
+    .select({ file: folderFiles })
+    .from(folderFiles)
+    .innerJoin(folderPieces, eq(folderPieces.id, folderFiles.pieceId))
+    .where(and(eq(folderFiles.id, fileId), eq(folderPieces.folderId, folderId)));
+  if (!r) return { error: "INTROUVABLE" };
+  if (r.file.purgedAt) return { error: "FICHIER_EFFACE" };
+  if (r.file.aiStatus === "A_FAIRE" || r.file.aiStatus === "EN_COURS") return { error: "EN_COURS" };
+  if (r.file.aiReruns >= 1) return { error: "DEJA_RECONTROLE" };
+  await tx
+    .update(folderFiles)
+    .set({ aiStatus: "A_FAIRE", aiVerdict: null, aiMotif: null, aiAttempts: 0, aiClaimedAt: null, nextRetryAt: null, aiReruns: r.file.aiReruns + 1 })
+    .where(eq(folderFiles.id, fileId));
+  return { ok: true };
 }

@@ -35,7 +35,7 @@ const einvoice = {
 
 // File « terrain » (T3.2 étape 2) : le worker met les vocaux par écrit et les range.
 const fieldEnqueue = createBullFieldEnqueue(config.redisUrl);
-const server = buildServer({ db, config, email, directory, scheduler, documentReader, llm, transcriber, einvoice, fieldEnqueue, logger: { level: config.isProduction ? "info" : "warn" } });
+const server = buildServer({ db, config, email, directory, scheduler, documentReader, llm, transcriber, einvoice, fieldEnqueue, depot: config.depot, logger: { level: config.isProduction ? "info" : "warn" } });
 const port = Number(process.env["PORT"] ?? 3000);
 
 server.listen({ port, host: "0.0.0.0" }).catch((error: unknown) => {

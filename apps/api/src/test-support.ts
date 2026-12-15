@@ -11,7 +11,7 @@ import { buildServer, type ServerDeps } from "./server.js";
 export const TEST_SECRET = "secret-de-test-uniquement-0123456789";
 
 /** Serveur de test : faux expéditeur (éventuellement lent), horloge réglable, journaux capturés. */
-export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: number; documentReader?: DocumentReader | null; llm?: Llm | null; transcriber?: Transcriber | null; einvoice?: ServerDeps["einvoice"]; fieldEnqueue?: ServerDeps["fieldEnqueue"] } = {}) {
+export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: number; documentReader?: DocumentReader | null; llm?: Llm | null; transcriber?: Transcriber | null; einvoice?: ServerDeps["einvoice"]; fieldEnqueue?: ServerDeps["fieldEnqueue"]; depot?: ServerDeps["depot"] } = {}) {
   const email = createFakeSender();
   const sender: EmailSender = opts.emailDelayMs
     ? {
@@ -42,6 +42,7 @@ export function testServer(db: Db, start = new Date(), opts: { emailDelayMs?: nu
     transcriber: opts.transcriber ?? null,
     ...(opts.einvoice ? { einvoice: opts.einvoice } : {}),
     ...(opts.fieldEnqueue ? { fieldEnqueue: opts.fieldEnqueue } : {}),
+    ...(opts.depot ? { depot: opts.depot } : {}),
     now: () => clock.now,
     logger: { level: "info", stream },
   });

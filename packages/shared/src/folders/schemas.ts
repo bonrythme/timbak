@@ -72,3 +72,96 @@ export const aiVerdictSchema = z
   })
   .strict();
 export type AiVerdictResult = z.infer<typeof aiVerdictSchema>;
+
+// ——— Échanges avec l'écran du dirigeant (T3.3 étape 2, routes ADMIN) ———
+
+export const pieceListDtoSchema = z
+  .object({ id: z.uuid(), name: z.string(), items: z.array(pieceItemSchema), catalogItemIds: z.array(z.uuid()), archived: z.boolean() })
+  .strict();
+export type PieceListDto = z.infer<typeof pieceListDtoSchema>;
+
+export const folderFileDtoSchema = z
+  .object({
+    id: z.uuid(),
+    seq: z.number().int(),
+    source: z.enum(FILE_SOURCES),
+    mime: z.enum(FILE_MIMES),
+    byteSize: z.number().int(),
+    receivedAt: z.string(),
+    setAside: z.boolean(),
+    erased: z.boolean(),
+    aiStatus: z.enum(AI_STATUSES),
+    aiVerdict: z.enum(AI_VERDICTS).nullable(),
+    aiMotif: z.string().nullable(),
+    canRecheck: z.boolean(),
+  })
+  .strict();
+export type FolderFileDto = z.infer<typeof folderFileDtoSchema>;
+
+export const folderPieceDtoSchema = z
+  .object({
+    id: z.uuid(),
+    label: z.string(),
+    instructions: z.string(),
+    accept: z.enum(PIECE_ACCEPT),
+    checks: z.array(z.enum(PIECE_CHECKS)),
+    status: z.enum(PIECE_STATUSES),
+    redoReason: z.string().nullable(),
+    files: z.array(folderFileDtoSchema),
+  })
+  .strict();
+export type FolderPieceDto = z.infer<typeof folderPieceDtoSchema>;
+
+export const folderDtoSchema = z
+  .object({
+    id: z.uuid(),
+    title: z.string(),
+    clientId: z.uuid(),
+    clientName: z.string(),
+    clientHasEmail: z.boolean(),
+    quoteId: z.uuid().nullable(),
+    quoteCancelled: z.boolean(),
+    missionId: z.uuid().nullable(),
+    state: z.enum(FOLDER_STATES),
+    archived: z.boolean(),
+    openedAt: z.string(),
+    firstLinkSharedAt: z.string().nullable(),
+    link: z.object({ expiresAt: z.string() }).strict().nullable(),
+    pieces: z.array(folderPieceDtoSchema),
+  })
+  .strict();
+export type FolderDto = z.infer<typeof folderDtoSchema>;
+
+export const folderListItemDtoSchema = z
+  .object({
+    id: z.uuid(),
+    title: z.string(),
+    clientName: z.string(),
+    state: z.enum(FOLDER_STATES),
+    openedAt: z.string(),
+    archived: z.boolean(),
+    piecesAsked: z.number().int(),
+    piecesAccepted: z.number().int(),
+  })
+  .strict();
+export type FolderListItemDto = z.infer<typeof folderListItemDtoSchema>;
+
+export const folderOpenRequestSchema = z
+  .object({
+    clientId: z.uuid(),
+    title: oneLine(FOLDER_LIMITS.titleMax).optional(),
+    listIds: z.array(z.uuid()).max(20),
+    missionId: z.uuid().nullable().optional(),
+  })
+  .strict();
+export type FolderOpenRequest = z.infer<typeof folderOpenRequestSchema>;
+
+export const pieceDecisionRequestSchema = z.discriminatedUnion("decision", [
+  z.object({ decision: z.literal("ACCEPTER") }).strict(),
+  z.object({ decision: z.literal("REFAIRE"), reason: oneLine(FOLDER_LIMITS.reasonMax) }).strict(),
+]);
+export type PieceDecisionRequest = z.infer<typeof pieceDecisionRequestSchema>;
+
+/** Lien recalculé pour le dirigeant seulement (« Copier le lien »). */
+export const folderLinkDtoSchema = z.object({ url: z.string(), expiresAt: z.string() }).strict();
+export type FolderLinkDto = z.infer<typeof folderLinkDtoSchema>;

@@ -149,3 +149,22 @@ describe("factures électroniques (SUPERPDP_*)", () => {
     expect(einvoicePlatformFor(loadConfig({ ...prod, BREVO_API_KEY: "k", SUPERPDP_MODE: "production", ...live }))?.env).toBe("PRODUCTION");
   });
 });
+
+describe("lien de dépôt des dossiers (T3.3, ADR-042)", () => {
+  const okProd = { ...prod, BREVO_API_KEY: "k" };
+  it("absent : lien indisponible ; complet : adresse sans / final, secret en octets, version 1", () => {
+    expect(loadConfig(base).depot).toBeNull();
+    const c = loadConfig({ ...base, DEPOT_PUBLIC_URL: "http://localhost:3000/", DEPOT_LINK_SECRET: "s".repeat(32) });
+    expect(c.depot).toEqual({ publicUrl: "http://localhost:3000", secret: Buffer.from("s".repeat(32)), keyVersion: 1 });
+  });
+  it("refuse un secret de moins de 32 octets", () => {
+    expect(() => loadConfig({ ...base, DEPOT_PUBLIC_URL: "http://localhost:3000", DEPOT_LINK_SECRET: "court" })).toThrow();
+  });
+  it("en production : l'un sans l'autre refusé, https obligatoire, TRUST_PROXY obligatoire", () => {
+    expect(() => loadConfig({ ...okProd, DEPOT_PUBLIC_URL: "https://api.timbak.fr" })).toThrow();
+    expect(() => loadConfig({ ...okProd, DEPOT_LINK_SECRET: "s".repeat(32) })).toThrow();
+    expect(() => loadConfig({ ...okProd, DEPOT_PUBLIC_URL: "http://api.timbak.fr", DEPOT_LINK_SECRET: "s".repeat(32), TRUST_PROXY: "1" })).toThrow();
+    expect(() => loadConfig({ ...okProd, DEPOT_PUBLIC_URL: "https://api.timbak.fr", DEPOT_LINK_SECRET: "s".repeat(32) })).toThrow();
+    expect(loadConfig({ ...okProd, DEPOT_PUBLIC_URL: "https://api.timbak.fr", DEPOT_LINK_SECRET: "s".repeat(32), TRUST_PROXY: "1" }).depot?.publicUrl).toBe("https://api.timbak.fr");
+  });
+});
