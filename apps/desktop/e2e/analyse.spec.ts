@@ -90,7 +90,7 @@ test("Analyse d'activité : chiffres du mois, marge connue, constats au clic, ex
   await page.getByRole("button", { name: "Je suis salarié : j'ai un code d'accès" }).click();
   await page.getByLabel("Code d'accès").fill(code);
   await page.getByRole("button", { name: "Me connecter" }).click();
-  await expect(page.getByRole("heading", { name: "Bonjour Léo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Mes (missions|chantiers|interventions|commandes|dossiers)$/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Analyse d'activité" })).toHaveCount(0);
   const token = await page.evaluate(() => window.localStorage.getItem("timbak.session"));
   const month = new Date().toISOString().slice(0, 7);

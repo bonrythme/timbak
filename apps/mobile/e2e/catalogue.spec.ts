@@ -40,7 +40,7 @@ test("salarié : pas de « Mon catalogue », et le serveur refuse le catalogue",
   await page.getByRole("button", { name: "Je suis salarié : j'ai un code d'accès" }).click();
   await page.getByLabel("Code d'accès").fill(code);
   await page.getByRole("button", { name: "Me connecter" }).click();
-  await expect(page.getByRole("heading", { name: "Bonjour Noé" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Mes (missions|chantiers|interventions|commandes|dossiers)$/ })).toBeVisible();
   await expect(page.getByText("Mon catalogue")).toHaveCount(0);
   const token = await page.evaluate(() => window.localStorage.getItem("timbak.session"));
   const res = await request.get(`${API}/catalog`, { headers: { authorization: `Bearer ${token}` } });

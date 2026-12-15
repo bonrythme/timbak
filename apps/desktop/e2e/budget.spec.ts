@@ -65,7 +65,7 @@ test("salarié : aucune carte budget et aucun appel au budget", async ({ page, r
   await page.getByRole("button", { name: "Je suis salarié : j'ai un code d'accès" }).click();
   await page.getByLabel("Code d'accès").fill(code);
   await page.getByRole("button", { name: "Me connecter" }).click();
-  await expect(page.getByRole("heading", { name: "Bonjour Léo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Mes (missions|chantiers|interventions|commandes|dossiers)$/ })).toBeVisible();
   await expect(page.getByText(ALERT)).toHaveCount(0);
   expect(budgetCalls).toEqual([]);
   expect(errors).toEqual([]);

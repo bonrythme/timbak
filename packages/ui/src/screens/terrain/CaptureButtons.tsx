@@ -25,12 +25,13 @@ export function CaptureButtons(props: { api: ApiClient; missionId: string; onSen
   const [notice, setNotice] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Remis à vrai au montage : en mode strict, React démonte puis remonte une fois.
+    alive.current = true;
+    return () => {
       alive.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   const rec = useRecorder((r) => addVocal(r), MAX_VOCAL_MS / 1000);
 
   function add(kind: Item["kind"], blob: Blob, durationMs: number | null) {
