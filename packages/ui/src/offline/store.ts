@@ -85,6 +85,11 @@ export interface ScopedStore {
     list(): Promise<LocalDraft[]>;
     get(localDraftId: string): Promise<LocalDraft | null>;
     remove(localDraftId: string): Promise<void>;
+    /**
+     * Lire puis écrire d'un seul tenant (revue I2) : la saisie et la réponse du serveur ne s'écrasent jamais.
+     * `fn` reçoit l'état actuel ; null efface. Sérialisé par brouillon dans cet onglet.
+     */
+    modify(localDraftId: string, fn: (cur: LocalDraft | null) => LocalDraft | null | Promise<LocalDraft | null>): Promise<LocalDraft | null>;
   };
   cache: {
     get<T>(key: string): Promise<CacheEntry<T> | null>;
@@ -138,6 +143,18 @@ const pending = (i: OutboxItem) => i.state === "PROGRAMME" || i.state === "A_ENV
 
 export function scopedFromRaw(raw: RawScope): ScopedStore {
   const all = () => raw.getAll<OutboxItem>("outbox");
+  // Une file par élément : chaque lecture-écriture attend la précédente sur le même élément.
+  const queues = new Map<string, Promise<unknown>>();
+  function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = queues.get(key) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    const settled = next.catch(() => undefined);
+    queues.set(key, settled);
+    void settled.then(() => {
+      if (queues.get(key) === settled) queues.delete(key);
+    });
+    return next;
+  }
   const outbox: ScopedStore["outbox"] = {
     async put(item) {
       const existing = await raw.get<OutboxItem>("outbox", item.id);
@@ -150,13 +167,14 @@ export function scopedFromRaw(raw: RawScope): ScopedStore {
     async get(id) {
       return (await raw.get<OutboxItem>("outbox", id)) ?? null;
     },
-    async update(id, patch) {
-      const cur = await raw.get<OutboxItem>("outbox", id);
-      if (!cur) return null;
-      const next = { ...cur, ...patch, id };
-      await raw.put("outbox", id, next);
-      return next;
-    },
+    update: (id, patch) =>
+      serial(`outbox/${id}`, async () => {
+        const cur = await raw.get<OutboxItem>("outbox", id);
+        if (!cur) return null;
+        const next = { ...cur, ...patch, id };
+        await raw.put("outbox", id, next);
+        return next;
+      }),
     remove: (id) => raw.delete("outbox", id),
     async count() {
       return (await all()).length;
@@ -174,20 +192,31 @@ export function scopedFromRaw(raw: RawScope): ScopedStore {
       for (const i of await all()) if (i.state === "PROGRAMME" || i.state === "ENVOI") await raw.put("outbox", i.id, { ...i, state: "A_ENVOYER" });
     },
   };
+  async function putDraft(d: LocalDraft, existing: LocalDraft | null) {
+    if (!existing && d.state !== "SYNCHRONISE") {
+      const waiting = (await raw.getAll<LocalDraft>("drafts")).filter((x) => x.state !== "SYNCHRONISE").length;
+      if (waiting >= MAX_LOCAL_DRAFTS) throw new OfflineFull("DRAFTS");
+    }
+    await raw.put("drafts", d.localDraftId, d);
+  }
   const drafts: ScopedStore["drafts"] = {
-    async put(d) {
-      const existing = await raw.get<LocalDraft>("drafts", d.localDraftId);
-      if (!existing && d.state !== "SYNCHRONISE") {
-        const waiting = (await raw.getAll<LocalDraft>("drafts")).filter((x) => x.state !== "SYNCHRONISE").length;
-        if (waiting >= MAX_LOCAL_DRAFTS) throw new OfflineFull("DRAFTS");
-      }
-      await raw.put("drafts", d.localDraftId, d);
-    },
+    put: (d) => serial(`drafts/${d.localDraftId}`, async () => putDraft(d, (await raw.get<LocalDraft>("drafts", d.localDraftId)) ?? null)),
     list: () => raw.getAll<LocalDraft>("drafts"),
     async get(id) {
       return (await raw.get<LocalDraft>("drafts", id)) ?? null;
     },
-    remove: (id) => raw.delete("drafts", id),
+    remove: (id) => serial(`drafts/${id}`, () => raw.delete("drafts", id)),
+    modify: (id, fn) =>
+      serial(`drafts/${id}`, async () => {
+        const cur = (await raw.get<LocalDraft>("drafts", id)) ?? null;
+        const next = await fn(cur);
+        if (next === null) {
+          if (cur) await raw.delete("drafts", id);
+          return null;
+        }
+        await putDraft({ ...next, localDraftId: id }, cur);
+        return next;
+      }),
   };
   const cache: ScopedStore["cache"] = {
     async get<T>(key: string) {

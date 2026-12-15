@@ -109,35 +109,28 @@ export function createSyncEngine(o: {
   async function syncDraft(d: LocalDraft, queue: LocalDraft[]): Promise<Outcome> {
     try {
       const q = await o.api.syncQuote(d, correctedIso(d.editedAtLocal, o.api.clockOffset()));
-      const current = (await o.store.drafts.get(d.localDraftId)) ?? d;
-      await o.store.drafts.put(mergeServerReply(current, d, q));
+      // La saisie faite pendant l'envoi est relue au moment même de l'écriture (revue I2).
+      await o.store.drafts.modify(d.localDraftId, (current) => mergeServerReply(current ?? d, d, q));
       o.onChange();
       return "SUITE";
     } catch (e) {
       const code = e instanceof ApiError ? e.code : "RESEAU";
       if (e instanceof ApiError && e.status === 409 && COPY_CODES.has(code)) {
         // La version du serveur gagne (ADR-008) ; celle de l'appareil devient un nouveau brouillon (choix de Nicolas).
-        const current = (await o.store.drafts.get(d.localDraftId)) ?? d;
-        const copy: LocalDraft = {
-          ...current,
-          localDraftId: newId(),
-          quoteId: null,
-          baseEditedAt: null,
-          copyOf: current.quoteId,
-          problem: code,
-          dirty: true,
-          state: "A_SYNCHRONISER",
-          attempts: 0,
-          nextTryAt: 0,
-        };
-        await o.store.drafts.remove(d.localDraftId);
-        await o.store.drafts.put(copy);
-        queue.push(copy);
+        let copy: LocalDraft | null = null;
+        await o.store.drafts.modify(d.localDraftId, async (cur) => {
+          const current = cur ?? d;
+          copy = { ...current, localDraftId: newId(), quoteId: null, baseEditedAt: null, copyOf: current.quoteId, problem: code, dirty: true, state: "A_SYNCHRONISER", attempts: 0, nextTryAt: 0 };
+          // La copie est écrite avant que l'original disparaisse : rien ne se perd si l'écriture échoue.
+          await o.store.drafts.put(copy);
+          return null;
+        });
+        if (copy) queue.push(copy);
         o.onChange();
         return "SUITE";
       }
       const f = onFailure(e, d);
-      await o.store.drafts.put({ ...d, ...((await o.store.drafts.get(d.localDraftId)) ?? {}), ...f.patch, state: f.definitive ? "PAS_ENREGISTRE" : "A_SYNCHRONISER" });
+      await o.store.drafts.modify(d.localDraftId, (cur) => ({ ...d, ...(cur ?? {}), ...f.patch, state: f.definitive ? "PAS_ENREGISTRE" : "A_SYNCHRONISER" }));
       o.onChange();
       return f.outcome;
     }

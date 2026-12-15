@@ -217,3 +217,34 @@ describe("brouillons de devis", () => {
     expect(mergeServerReply(sent, sent, quote("q1", "x"))).toMatchObject({ dirty: false, state: "SYNCHRONISE" });
   });
 });
+
+describe("écritures concurrentes sur l'appareil (revue I2)", () => {
+  it("saisie enregistrée pendant que la réponse du serveur est rangée : la saisie reste, à renvoyer", async () => {
+    const { scopedFromRaw } = await import("./store.js");
+    const { saveLocalDraft } = await import("./drafts.js");
+    // Magasin brut dont les lectures rendent la valeur lue tout de suite mais répondent 10 ms plus tard.
+    const data = new Map<string, unknown>();
+    const raw = {
+      getAll: async <T,>(s: string) => [...data.entries()].filter(([k]) => k.startsWith(`${s}/`)).map(([, v]) => v as T),
+      get: async <T,>(s: string, k: string) => {
+        const v = data.get(`${s}/${k}`) as T | undefined;
+        await new Promise((r) => setTimeout(r, 10));
+        return v;
+      },
+      put: async <T,>(s: string, k: string, v: T) => void data.set(`${s}/${k}`, v),
+      delete: async (s: string, k: string) => void data.delete(`${s}/${k}`),
+      clear: async (s: string) => [...data.keys()].filter((k) => k.startsWith(`${s}/`)).forEach((k) => data.delete(k)),
+    };
+    const store = scopedFromRaw(raw);
+    await store.drafts.put(draft("d1", { input: input("v1") }));
+    let reply!: (q: QuoteDetailDto) => void;
+    const syncQuote = vi.fn(() => new Promise<QuoteDetailDto>((r) => (reply = r)));
+    const engine = createSyncEngine({ store, api: { sendReport: vi.fn(), syncQuote, clockOffset: () => null }, now: () => 1, onChange: () => undefined, onSession: vi.fn(), schedule: false });
+    const pass = engine.run();
+    await vi.waitFor(() => expect(syncQuote).toHaveBeenCalled());
+    const save = saveLocalDraft(store, { localDraftId: "d1", quoteId: null, input: input("v2"), baseEditedAt: null }, 500);
+    reply(quote("q1", "2026-12-15T12:00:00.000Z"));
+    await Promise.all([pass, save]);
+    expect(await store.drafts.get("d1")).toMatchObject({ input: input("v2"), dirty: true, state: "A_SYNCHRONISER", quoteId: "q1", baseEditedAt: "2026-12-15T12:00:00.000Z" });
+  });
+});

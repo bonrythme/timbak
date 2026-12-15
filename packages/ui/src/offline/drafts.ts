@@ -12,7 +12,11 @@ export async function saveLocalDraft(
   d: { localDraftId: string; quoteId: string | null; input: QuoteDraftInput; baseEditedAt: string | null },
   nowMs: number,
 ): Promise<LocalDraft> {
-  const cur = await store.drafts.get(d.localDraftId);
+  const saved = await store.drafts.modify(d.localDraftId, (cur) => nextDraft(cur, d, nowMs));
+  return saved!;
+}
+
+function nextDraft(cur: LocalDraft | null, d: { localDraftId: string; quoteId: string | null; input: QuoteDraftInput; baseEditedAt: string | null }, nowMs: number): LocalDraft {
   // Un abandon est une décision du dirigeant : la saisie est gardée, rien ne repart seul.
   const abandoned = cur?.state === "PAS_ENREGISTRE" && cur.problem === "BROUILLON_ABANDONNE";
   const next: LocalDraft = {
@@ -30,7 +34,6 @@ export async function saveLocalDraft(
     attempts: 0,
     nextTryAt: 0,
   };
-  await store.drafts.put(next);
   return next;
 }
 
@@ -39,8 +42,8 @@ export async function keepAsNewDraft(store: ScopedStore, localDraftId: string, n
   const cur = await store.drafts.get(localDraftId);
   if (!cur) throw new Error("brouillon introuvable");
   const fresh: LocalDraft = { ...cur, localDraftId: newId(), quoteId: null, baseEditedAt: null, editedAtLocal: Math.max(nowMs, cur.editedAtLocal + 1), dirty: true, state: "A_SYNCHRONISER", problem: null, copyOf: null, attempts: 0, nextTryAt: 0 };
-  await store.drafts.remove(localDraftId);
   await store.drafts.put(fresh);
+  await store.drafts.remove(localDraftId);
   return fresh;
 }
 
