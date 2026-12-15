@@ -179,7 +179,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   einvoiceRoutes(app, einvoiceDeps);
   receivedInvoiceRoutes(app, einvoiceDeps);
   documentRoutes(app, { db: deps.db, now });
-  folderRoutes(app, { db: deps.db, now, depot: deps.depot ?? null });
+  folderRoutes(app, { db: deps.db, now, depot: deps.depot ?? null, folderEnqueue: deps.folderEnqueue ?? null });
   depotRoutes(app, { db: deps.db, now, depot: deps.depot ?? null, folderEnqueue: deps.folderEnqueue ?? null });
   quoteDictationRoutes(app, { db: deps.db, now, llm: deps.llm ?? null, transcriber: deps.transcriber ?? null });
 

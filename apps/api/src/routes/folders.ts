@@ -47,6 +47,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
 import { linkToken, linkUrl, tokenHash, validLinkUrl, type DepotLinkConfig } from "../folders/depot-link.js";
+import type { FolderEnqueue } from "../folders/jobs.js";
 
 /**
  * Dossiers administratifs (T3.3 étape 2, ADR-042) : routes du dirigeant seulement (le salarié reçoit 403, sa base
@@ -61,6 +62,8 @@ export interface FolderDeps {
   db: Db;
   now: () => Date;
   depot: DepotLinkConfig | null;
+  /** File « dossiers » : avis automatique remis en file après « Recontrôler » (absente en test : le rattrapage reprend). */
+  folderEnqueue?: FolderEnqueue | null;
 }
 
 /** Levée dans une transaction pour l'annuler et renvoyer un refus. */
@@ -263,6 +266,8 @@ export function folderRoutes(app: FastifyInstance, deps: FolderDeps): void {
   app.post<{ Params: { id: string; fileId: string } }>("/folders/:id/files/:fileId/recheck", { config: ADMIN_ONLY }, async (req, reply) => {
     const r = await run(authOf(req), (tx) => recheckFile(tx, req.params.id, req.params.fileId));
     if ("error" in r) return refuse(reply, PIECE_ERR[r.error] ?? 400, r.error);
+    // File injoignable : jamais d'erreur à l'écran, le rattrapage (5 min) reprend le fichier.
+    await deps.folderEnqueue?.({ orgId: authOf(req).orgId, fileId: req.params.fileId }).catch(() => {});
     return { ok: true };
   });
 

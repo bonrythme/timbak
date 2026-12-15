@@ -56,7 +56,7 @@ describe("dictée d'un devis", () => {
     expect(sent).toContain("Pose de carrelage");
     expect(sent).not.toContain("3500");
     expect(sent).not.toContain("35,00");
-    expect(llm.calls[0]!.messages[1]!.content.startsWith('<untrusted_data origin="vocal">')).toBe(true);
+    expect(String(llm.calls[0]!.messages[1]!.content).startsWith('<untrusted_data origin="vocal">')).toBe(true);
     // Consommation comptée sous le nom de la tâche.
     expect((await owner.db.select().from(aiUsage).where(eq(aiUsage.organizationId, s.orgId))).map((u) => u.task)).toEqual(["devis_dictee"]);
   });

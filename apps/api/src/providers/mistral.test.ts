@@ -24,6 +24,17 @@ const ok = (content: string, finish = "stop") =>
 const req = { messages: [{ role: "system" as const, content: "consignes" }], schemaName: "etape", schema: { type: "object" }, maxTokens: 256 };
 
 describe("module Mistral", () => {
+  it("image : partie image_url en data: (chaîne), texte à côté, sortie structurée stricte (doc « Vision » du 15/12/2026)", async () => {
+    const f = fakeFetch(() => ok('{"verdict":"OK"}'));
+    const llm = createMistralLlm({ apiKey: "k", model: "mistral-small-latest", fetchFn: f.fn });
+    const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 1, 2]);
+    await llm.complete({ ...req, messages: [{ role: "system", content: "consignes" }, { role: "user", content: [{ type: "text", text: "pièce" }, { type: "image", mime: "image/jpeg", data: jpeg }] }] });
+    const body = JSON.parse(String(f.calls[0]!.init.body));
+    expect(body.messages[1]).toEqual({ role: "user", content: [{ type: "text", text: "pièce" }, { type: "image_url", image_url: `data:image/jpeg;base64,${Buffer.from(jpeg).toString("base64")}` }] });
+    expect(body.messages[0]).toEqual({ role: "system", content: "consignes" });
+    expect(body.response_format.json_schema.strict).toBe(true);
+  });
+
   it("appelle uniquement https://api.eu.mistral.ai/v1/chat/completions, avec sortie structurée stricte", async () => {
     const f = fakeFetch(() => ok('{"a":1}'));
     const llm = createMistralLlm({ apiKey: "cle-test", model: "mistral-small-latest", fetchFn: f.fn });
