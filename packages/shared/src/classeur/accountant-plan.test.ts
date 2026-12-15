@@ -35,7 +35,7 @@ describe("plan du ZIP pour le comptable", () => {
       { kind: "ANALYSE_PDF" as const, key: "2026-T1", size: 20 },
       { kind: "LIVRE_PDF" as const, key: "2026", size: 20 },
     ],
-    folders: [{ id: "d1", title: "Pose / radiateur", clientName: "Mme Payet", files: [{ id: "ff1", label: "RIB", ext: "pdf" as const, size: 30 }, { id: "ff2", label: "RIB", ext: "pdf" as const, size: 30 }] }],
+    folders: [{ id: "d1", title: "Pose / radiateur", clientName: "Mme Payet", files: [{ id: "ff1", name: "RIB.pdf", size: 30 }, { id: "ff2", name: "RIB.pdf", size: 30 }] }],
   };
 
   it("ordre et noms : lisez-moi d'abord, ventes, achats, documents, dossiers", () => {

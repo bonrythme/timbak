@@ -35,13 +35,14 @@ export function reportKeys(p: ExportPeriod): { key: string; from: string; to: st
 }
 
 export type ReportKind = "VENTES_CSV" | "ACHATS_CSV" | "FRAIS_CSV" | "ANALYSE_PDF" | "ANALYSE_CSV" | "LIVRE_PDF" | "LIVRE_CSV";
-export type FileExt = "pdf" | "xml" | "jpg" | "png";
+export type FileExt = "pdf" | "xml" | "jpg" | "png" | "bin";
 
 export interface AccountantFacts {
   sales: { id: string; number: string; size: number; einvoice: { id: string; size: number; ext: FileExt } | null }[];
   purchases: { id: string; date: string; supplier: string; supplierNumber: string | null; file: { id: string; size: number; ext: FileExt } | null; readable: { id: string; size: number } | null }[];
   reports: { kind: ReportKind; key: string; size: number }[];
-  folders: { id: string; title: string; clientName: string | null; files: { id: string; label: string; ext: FileExt; size: number }[] }[];
+  /** Fichiers d'un dossier déjà nommés comme dans « Télécharger le dossier » (`folderZipPlan`). */
+  folders: { id: string; title: string; clientName: string | null; files: { id: string; name: string; size: number }[] }[];
 }
 
 export type ZipSource =
@@ -103,7 +104,7 @@ export function accountantZipPlan(f: AccountantFacts, o: { withFolders: boolean 
   if (o.withFolders) {
     const dirs = uniqueZipNames(f.folders.map((d) => safeZipName(d.clientName ? `${d.title} - ${d.clientName}` : d.title)));
     f.folders.forEach((d, i) => {
-      out.push(...inFolder(zipPath(["Dossiers", dirs[i]!]), d.files.map((x) => ({ name: `${x.label}.${x.ext}`, entry: { source: { kind: "FOLDER_FILE" as const, id: x.id }, size: x.size } }))));
+      out.push(...inFolder(zipPath(["Dossiers", dirs[i]!]), d.files.map((x) => ({ name: x.name, entry: { source: { kind: "FOLDER_FILE" as const, id: x.id }, size: x.size } }))));
     });
   }
   return out;

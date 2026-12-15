@@ -108,11 +108,11 @@ function expenseSections(f: ActivityFigures): Section[] {
   return [{ title: "Vos frais par catégorie", header: ["", "Montant"], rows }];
 }
 
-const plain = (cents: number) => {
+export const plain = (cents: number) => {
   const a = Math.abs(cents);
   return `${cents < 0 ? "-" : ""}${Math.trunc(a / 100)},${String(a % 100).padStart(2, "0")}`;
 };
-const csvCell = (s: string) => {
+export const csvCell = (s: string) => {
   const t = s.replace(/[\r\n;]+/g, " ").replace(/ {2,}/g, " ");
   const safe = /^[=+\-@\t]/.test(t) ? `'${t}` : t;
   return safe.includes('"') ? `"${safe.replace(/"/g, '""')}"` : safe;

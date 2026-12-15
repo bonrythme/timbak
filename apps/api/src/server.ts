@@ -12,6 +12,7 @@ import { analyticsRoutes } from "./routes/analytics.js";
 import { expensesRoutes } from "./routes/expenses.js";
 import { microRoutes } from "./routes/micro.js";
 import { classeurRoutes } from "./routes/classeur.js";
+import { exportRoutes } from "./routes/exports.js";
 import { quoteRoutes } from "./routes/quotes.js";
 import { documentRoutes } from "./routes/documents.js";
 import { folderRoutes } from "./routes/folders.js";
@@ -62,6 +63,8 @@ export interface ServerDeps {
   depot?: DepotLinkConfig | null;
   /** Avis automatique sur les pièces déposées (T3.3, ADR-042) : absent = pas d'avis. */
   folderEnqueue?: FolderEnqueue | null;
+  /** Plafond du ZIP « Pour mon comptable » (ADR-043), 300 Mo par défaut ; réglable pour les tests. */
+  exportMaxBytes?: number;
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
@@ -158,6 +161,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   catalogRoutes(app, { db: deps.db, now });
   quoteRoutes(app, { db: deps.db, now, buildPdf: buildQuotePdf });
   classeurRoutes(app, { db: deps.db, now });
+  exportRoutes(app, { db: deps.db, now, ...(deps.exportMaxBytes === undefined ? {} : { maxBytes: deps.exportMaxBytes }) });
   invoiceRoutes(app, {
     db: deps.db,
     now,
