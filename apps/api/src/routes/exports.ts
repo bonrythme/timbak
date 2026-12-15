@@ -35,6 +35,7 @@ import {
   type ReportKind,
   type Role,
 } from "@timbak/shared";
+import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
@@ -55,6 +56,7 @@ import { todayFor } from "./tax-data.js";
 const ADMIN_ONLY: { access: "auth"; roles: Role[] } = { access: "auth", roles: ["ADMIN"] };
 const ctxOf = (a: AuthContext): OrgContext => ({ orgId: a.orgId, userId: a.userId, role: a.role });
 export const EXPORT_MAX_BYTES = 300 * 1024 * 1024;
+export const EXPORT_MAX_MS = 300_000;
 const query = z
   .object({ month: z.string().optional(), year: z.string().optional(), folders: z.enum(["0", "1"]).optional() })
   .strict();
@@ -98,6 +100,8 @@ export function exportRoutes(app: FastifyInstance, deps: ExportDeps): void {
       if (!reply.raw.writableFinished) ctrl.abort();
     };
     reply.raw.on("close", onClose);
+    // Un client qui ne lit plus ne garde pas le verrou ni la base indéfiniment : même délai que l'écran (5 minutes).
+    const timer = setTimeout(() => ctrl.abort(), EXPORT_MAX_MS);
     let tooBig = false;
     try {
       await withOrgContext(
@@ -105,7 +109,7 @@ export function exportRoutes(app: FastifyInstance, deps: ExportDeps): void {
         ctxOf(auth),
         async (tx) => {
           const at = deps.now();
-          const prepared = await prepare(tx, period, withFolders, at, ctrl.signal);
+          const prepared = await prepare(tx, auth.orgId, period, withFolders, at, ctrl.signal);
           if (zipSize(prepared.entries.map((e) => ({ path: e.name, size: e.size }))) > maxBytes) {
             tooBig = true; // réponse envoyée après la libération du verrou : un nouvel essai immédiat n'a pas de 429
             return;
@@ -128,6 +132,7 @@ export function exportRoutes(app: FastifyInstance, deps: ExportDeps): void {
       else request.log.error({ err: err instanceof Error ? err.message : "inconnue" }, "export comptable impossible");
       if (!reply.sent) return reply.code(500).send({ error: "ERREUR" });
     } finally {
+      clearTimeout(timer);
       reply.raw.off("close", onClose);
       exportLock.release(auth.orgId);
     }
@@ -146,12 +151,12 @@ export function exportRoutes(app: FastifyInstance, deps: ExportDeps): void {
    * Tout ce qui part dans le ZIP, octets des pièces exclus (lus un par un à l'écriture). Première passe : chaque fichier
    * gardé est relu UN PAR UN et son empreinte comparée (rien n'est accumulé) ; écart = pièce absente, signalée.
    */
-  async function prepare(tx: Tx, period: ExportPeriod, withFolders: boolean, at: Date, signal: AbortSignal) {
+  async function prepare(tx: Tx, orgId: string, period: ExportPeriod, withFolders: boolean, at: Date, signal: AbortSignal) {
     const range = exportPeriodRange(period);
     const territory = await orgTerritory(tx);
     const timeZone = TERRITORY_TIMEZONE[territory];
     const today = await todayFor(tx, at);
-    const [org] = await tx.select({ name: organizations.name, legalName: organizations.legalName, siret: organizations.siret }).from(organizations);
+    const [org] = await tx.select({ name: organizations.name, legalName: organizations.legalName, siret: organizations.siret }).from(organizations).where(eq(organizations.id, orgId));
     const company = { legalName: org?.legalName || org?.name || "", siret: org?.siret ?? null };
     const head = { company, period };
     const issues: string[] = [];
@@ -164,12 +169,16 @@ export function exportRoutes(app: FastifyInstance, deps: ExportDeps): void {
     const sales = await exportSales(tx, range);
     const facts: AccountantFacts = { sales: [], purchases: [], reports: [], folders: [] };
     for (const s of sales) {
-      if (!s.pdf || !(await sameHash("INVOICE_PDF", s.id, s.pdf.sha256))) {
-        issues.push(`Facture ${s.number} : le fichier gardé ne correspond plus à son empreinte, il n'est pas joint. Contactez-nous.`);
+      if (!s.pdf) {
+        issues.push(`Facture ${s.number} : pas de fichier gardé, elle n'est pas jointe (elle figure dans Ventes.csv). Contactez-nous.`);
+        continue;
+      }
+      if (!(await sameHash("INVOICE_PDF", s.id, s.pdf.sha256))) {
+        issues.push(`Facture ${s.number} : le fichier gardé a été modifié depuis son émission, il n'est pas joint (elle figure dans Ventes.csv). Contactez-nous.`);
         continue;
       }
       const e = s.einvoice && (await sameHash("EINVOICE_FILE", s.einvoice.id, s.einvoice.sha256)) ? s.einvoice : null;
-      if (s.einvoice && !e) issues.push(`Facture ${s.number} : le fichier de la plateforme ne correspond plus à son empreinte, il n'est pas joint.`);
+      if (s.einvoice && !e) issues.push(`Facture ${s.number} : le fichier de la plateforme a été modifié depuis son dépôt, il n'est pas joint.`);
       facts.sales.push({ id: s.id, number: s.number, size: s.pdf.size, einvoice: e ? { id: e.id, size: e.size, ext: e.ext } : null });
     }
 
@@ -178,7 +187,7 @@ export function exportRoutes(app: FastifyInstance, deps: ExportDeps): void {
       const label = `Facture reçue de ${p.supplier || "fournisseur inconnu"} du ${formatIsoDate(p.date)}`;
       let original = p.original;
       if (original && !(await sameHash("RECEIVED_FILE", original.id, original.sha256))) {
-        issues.push(`${label} : le fichier ne correspond plus à son empreinte, il n'est pas joint.`);
+        issues.push(`${label} : le fichier a été modifié depuis sa réception, il n'est pas joint.`);
         original = null;
       } else if (!original) issues.push(`${label} : pas encore de fichier.`);
       const readable = original && extOf(original.mediaType) !== "pdf" && p.readable && (await sameHash("RECEIVED_READABLE", p.readable.id, p.readable.sha256)) ? p.readable : null;
@@ -200,7 +209,7 @@ export function exportRoutes(app: FastifyInstance, deps: ExportDeps): void {
       memory.set(`${kind}:${key}`, bytes);
       facts.reports.push({ kind, key, size: bytes.length });
     };
-    if (sales.length > 0) report("VENTES_CSV", "", salesCsv(head, sales.filter((s) => facts.sales.some((f) => f.id === s.id))));
+    if (sales.length > 0) report("VENTES_CSV", "", salesCsv(head, sales.map((s) => ({ ...s, hasFile: facts.sales.some((f) => f.id === s.id) }))));
     if (purchases.length > 0) report("ACHATS_CSV", "", purchasesCsv(head, purchases.map((p) => ({ ...p, hasFile: facts.purchases.find((f) => f.id === p.id)?.file != null }))));
     const reportNames: string[] = [];
     const year = period.kind === "ANNEE" ? period.year : Number(period.month.slice(0, 4));
@@ -254,7 +263,7 @@ export function exportRoutes(app: FastifyInstance, deps: ExportDeps): void {
       period,
       at,
       territory,
-      counts: { sales: facts.sales.length, purchases: facts.purchases.length, purchasesWithFile: facts.purchases.filter((p) => p.file).length, folders: folderCount },
+      counts: { sales: sales.length, salesWithFile: facts.sales.length, purchases: facts.purchases.length, purchasesWithFile: facts.purchases.filter((p) => p.file).length, folders: folderCount },
       reports: reportNames,
       issues,
     });

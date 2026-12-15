@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseSearchQuery } from "@timbak/shared";
+import { exportFolderIds, exportPurchases, exportSales, readExportFile } from "./accountant-export.js";
 import { clientOverview, clientSummaries, searchAll } from "./classeur.js";
 import { openFolder } from "./folders.js";
 import { recordPayment } from "./invoice-payments.js";
@@ -123,6 +124,54 @@ describe("recherche globale", () => {
     const r = await search(A, "dupont");
     expect(r.groups.flatMap((g) => g.items)).toHaveLength(20);
     expect(r.groups.every((g) => g.items.length > 0)).toBe(true);
+  });
+
+  it("un groupe nombreux ne cache pas les autres : chaque groupe garde sa place (revue Fable I1)", async () => {
+    for (let i = 0; i < 25; i++) await client(A, `Lagon ${i}`);
+    await as(A, (tx) => openFolder(tx, { clientId: payet.clientId, listIds: [], title: "Dossier Lagon", by: A.adminId, now: new Date("2026-12-01T08:00:00Z") }));
+    const r = await search(A, "lagon");
+    expect(r.groups.flatMap((g) => g.items)).toHaveLength(20);
+    expect(ids(r, "FOLDERS")).toEqual(["Dossier Lagon"]);
+  });
+
+  it("le numéro qui finit par la saisie passe en tête de son groupe (revue Fable I1)", async () => {
+    // Factures plus récentes qui contiennent aussi « 001 » (…0010, …0011) : la triée par date passerait devant.
+    const later: string[] = [];
+    for (let i = 0; i < 10; i++) later.push((await seedIssuedInvoice(app, A, { issuedOn: "2026-12-10" })).number);
+    expect(payet.number.endsWith("001")).toBe(true);
+    expect(later.some((n) => n.includes("001") && !n.endsWith("001"))).toBe(true);
+    expect(ids(await search(A, "001"), "INVOICES")[0]).toBe(payet.number);
+  });
+
+  it("filtre explicite sous superutilisateur : résumé « Mes clients » et lectures de l'export (revue Fable I3)", async () => {
+    const [r] = await owner.db.execute<{ id: string }>(sql`insert into received_invoices (organization_id, platform_invoice_id, received_at, is_credit_note, seller_name, number, issue_date, currency, total_ht_cents, total_vat_cents, total_ttc_cents, amounts_to_check, state, state_changed_at)
+      values (${A.orgId}, ${Math.floor(Math.random() * 1e12)}, '2026-11-20T08:00:00Z', false, 'Point P', 'FA/1', '2026-11-03', 'EUR', 100, 20, 120, false, 'A_REGARDER', now()) returning id`);
+    const asOwner = <T>(o: SeededOrg, fn: (tx: Parameters<Parameters<typeof owner.db.transaction>[0]>[0]) => Promise<T>) =>
+      owner.db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('app.org_id', ${o.orgId}, true), set_config('app.role', 'ADMIN', true)`);
+        return fn(tx);
+      });
+    const nov = { start: "2026-11-01", end: "2026-12-31" };
+    const got = await asOwner(B, async (tx) => ({
+      summaries: await clientSummaries(tx),
+      sales: await exportSales(tx, nov),
+      purchases: await exportPurchases(tx, nov, "Europe/Paris"),
+      folders: await exportFolderIds(tx, nov, "Europe/Paris"),
+      pdf: await readExportFile(tx, "INVOICE_PDF", payet.invoiceId),
+      received: await readExportFile(tx, "RECEIVED_FILE", r!.id),
+    }));
+    expect(got.summaries.map((x) => x.clientId)).not.toContain(payet.clientId);
+    expect(got.sales.map((x) => x.id)).not.toContain(payet.invoiceId);
+    expect(got.sales).toHaveLength(1);
+    expect(got.purchases).toEqual([]);
+    expect(got.folders).toEqual([]);
+    expect(got.pdf).toBeNull();
+    expect(got.received).toBeNull();
+    // Et l'entreprise A voit bien les siens (le test ne passe pas par une liste vide par erreur).
+    const mine = await asOwner(A, async (tx) => ({ sales: await exportSales(tx, nov), purchases: await exportPurchases(tx, nov, "Europe/Paris"), pdf: await readExportFile(tx, "INVOICE_PDF", payet.invoiceId) }));
+    expect(mine.sales.map((x) => x.id)).toContain(payet.invoiceId);
+    expect(mine.purchases).toHaveLength(1);
+    expect(mine.pdf).not.toBeNull();
   });
 
   it("client archivé trouvé et marqué", async () => {

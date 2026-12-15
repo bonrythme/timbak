@@ -168,7 +168,7 @@ export function FicheClient(props: {
       {confirm !== null && (
         <Card className="border-status-pending/40" role="alertdialog" aria-label={CLIENTS_TEXT.archiveTitle}>
           <p className="text-base font-semibold text-text-primary">{CLIENTS_TEXT.archiveTitle}</p>
-          <p className="text-base text-text-body">{archiveConfirm(c.name, confirm)}</p>
+          <p className="text-base text-text-body">{archiveConfirm(c.name, confirm, props.pack)}</p>
           <div className="flex flex-col gap-2 md:flex-row">
             <Button variant="secondary" disabled={busy} onClick={() => void setArchived(true)}>
               {CLIENTS_TEXT.archiveYes}

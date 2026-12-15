@@ -122,8 +122,8 @@ export function pendingItems(c: PendingCounts, pack: TradePack | null): string[]
   if (c.openMissions > 0) out.push(`${c.openMissions} ${(c.openMissions === 1 ? t.singular : t.plural).toLowerCase()} en cours`);
   return out;
 }
-export function archiveConfirm(name: string, pending: readonly string[]): string {
-  const base = `${name} ne vous sera plus proposé pour les nouveaux devis, factures, dossiers et missions. Tout ce qui existe est gardé, et vous pourrez ressortir ce client à tout moment.`;
+export function archiveConfirm(name: string, pending: readonly string[], pack: TradePack | null = null): string {
+  const base = `${name} ne vous sera plus proposé pour les nouveaux devis, factures, dossiers et ${missionTexts(pack).plural.toLowerCase()}. Tout ce qui existe est gardé, et vous pourrez ressortir ce client à tout moment.`;
   return pending.length === 0 ? base : `${base} Il reste : ${pending.join(", ")}. Les relances et les dossiers continuent.`;
 }
 

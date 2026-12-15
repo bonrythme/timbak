@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appDb, ownerDb, seedIssuedInvoice, type SeededOrg } from "@timbak/db/testing";
-import { organizationTaxSettings } from "@timbak/db";
+import { organizationTaxSettings, PostgresFolderStore, type FolderStore, type Tx } from "@timbak/db";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { outgoingServer, readyOrg, req, type OutT } from "../einvoice/outgoing-test-support.js";
@@ -22,8 +22,8 @@ afterAll(async () => {
   await owner.close();
 });
 
-async function setup(o: { maxBytes?: number } = {}) {
-  const t = outgoingServer(app.db, undefined, o.maxBytes === undefined ? {} : { exportMaxBytes: o.maxBytes });
+async function setup(o: { maxBytes?: number; store?: FolderStore } = {}) {
+  const t = outgoingServer(app.db, undefined, { ...(o.maxBytes === undefined ? {} : { exportMaxBytes: o.maxBytes }), ...(o.store ? { exportStore: o.store } : {}) });
   const a = await readyOrg(t, owner, { connect: false });
   const org: SeededOrg = { orgId: a.orgId, adminId: a.userId, fieldId: "" };
   t.clock.now = new Date("2027-01-10T08:00:00Z");
@@ -81,7 +81,7 @@ describe("export pour le comptable", () => {
       "Livre des recettes 2026.csv",
     ]);
     const ventes = entry(r.rawPayload, "Ventes/Ventes.csv").toString("utf8");
-    expect(ventes).toContain(`${inv.number};Facture;05/12/2026;Mme Payet;90,00;18,00;108,00`);
+    expect(ventes).toContain(`${inv.number};Facture;05/12/2026;Mme Payet;90,00;18,00;108,00;Oui`);
     expect(ventes.split("\r\n").filter((l) => l.startsWith("F-"))).toHaveLength(1);
     const achats = entry(r.rawPayload, "Achats/Achats.csv").toString("utf8");
     expect(achats).toContain("'=Point P");
@@ -100,6 +100,8 @@ describe("export pour le comptable", () => {
     const names = list(r.rawPayload);
     expect(names).not.toContain(`Ventes/${inv.number}.pdf`);
     expect(pdfTexts(entry(r.rawPayload, "Lisez-moi.pdf")).join(" ")).toContain(inv.number);
+    // Le tableur garde la vente (montants de la base) : le total remis au comptable reste juste (revue Fable I2).
+    expect(entry(r.rawPayload, "Ventes/Ventes.csv").toString("utf8")).toContain(`${inv.number};Facture;05/12/2026;Mme Payet;90,00;18,00;108,00;Non`);
   });
 
   it("ZIP de l'année, entreprise non micro : 4 analyses trimestrielles ; dossiers seulement si demandés", async () => {
@@ -151,6 +153,83 @@ describe("export pour le comptable", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(exportLock.acquire(org.orgId)).toBe(true);
     exportLock.release(org.orgId);
+  });
+
+  it("client qui coupe en plein téléchargement : lecture arrêtée, verrou libéré (revue Fable I3)", async () => {
+    const reads: string[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    // Lecture lente des fichiers de dossiers : la 1re attend que le client ait coupé.
+    const store = new (class extends PostgresFolderStore {
+      override async get(tx: Tx, id: string) {
+        reads.push(id);
+        if (reads.length === 1) await gate;
+        return super.get(tx, id);
+      }
+    })();
+    const { t, token, org } = await setup({ store });
+    const inv = await seedIssuedInvoice(app, org, { issuedOn: "2026-05-05" });
+    const f = (await req(t, "POST", "/folders", token, { clientId: inv.clientId, listIds: [] })).json();
+    const piece = (await req(t, "POST", `/folders/${f.id}/pieces`, token, { label: "RIB", instructions: "", accept: "LES_DEUX", checks: ["LISIBLE"] })).json();
+    for (let seq = 1; seq <= 3; seq++) {
+      const jpg = Buffer.from([0xff, 0xd8, 0xff, seq, 0xff, 0xd9]);
+      const [ff] = await owner.db.execute<{ id: string }>(sql`insert into folder_files (organization_id, piece_id, seq, source, mime, byte_size, sha256, received_at)
+        values (${org.orgId}, ${piece.id}, ${seq}, 'DIRIGEANT', 'image/jpeg', ${jpg.length}, ${createHash("sha256").update(jpg).digest("hex")}, '2026-06-01T08:00:00Z') returning id`);
+      await owner.db.execute(sql`insert into folder_file_contents (file_id, organization_id, content) values (${ff!.id}, ${org.orgId}, ${jpg})`);
+    }
+    const address = await t.server.listen({ port: 0, host: "127.0.0.1" });
+    try {
+      const ctl = new AbortController();
+      const res = await fetch(`${address}/exports/accountant.zip?year=2026&folders=1`, { headers: { authorization: `Bearer ${token}` }, signal: ctl.signal });
+      expect(res.status).toBe(200);
+      const reader = res.body!.getReader();
+      // Le client lit (contre-pression) jusqu'à ce que l'écriture atteigne le 1er fichier de dossier.
+      for (let i = 0; i < 200 && reads.length === 0; i++) await Promise.race([reader.read(), new Promise((r) => setTimeout(r, 20))]);
+      expect(reads).toHaveLength(1);
+      ctl.abort(); // le client ferme la connexion pendant la lecture du 1er fichier
+      await new Promise((r) => setTimeout(r, 100));
+      release();
+      for (let i = 0; i < 100 && !exportLock.acquire(org.orgId); i++) await new Promise((r) => setTimeout(r, 20));
+      exportLock.release(org.orgId);
+      expect(reads).toHaveLength(1); // les 2 autres fichiers ne sont jamais lus
+      expect(exportLock.acquire(org.orgId)).toBe(true);
+      exportLock.release(org.orgId);
+    } finally {
+      release();
+      t.server.server.closeAllConnections(); // connexions gardées ouvertes par fetch
+      await t.server.close();
+    }
+  });
+
+  it("facture émise pendant l'export : absente du fichier, jamais à moitié (instantané, revue Fable I3)", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    let started: () => void = () => {};
+    const reading = new Promise<void>((r) => (started = r));
+    const store = new (class extends PostgresFolderStore {
+      override async get(tx: Tx, id: string) {
+        started();
+        await gate;
+        return super.get(tx, id);
+      }
+    })();
+    const { t, token, org } = await setup({ store });
+    const first = await seedIssuedInvoice(app, org, { issuedOn: "2026-12-05" });
+    const f = (await req(t, "POST", "/folders", token, { clientId: first.clientId, listIds: [] })).json();
+    const piece = (await req(t, "POST", `/folders/${f.id}/pieces`, token, { label: "RIB", instructions: "", accept: "LES_DEUX", checks: ["LISIBLE"] })).json();
+    const jpg = Buffer.from([0xff, 0xd8, 0xff, 1, 0xff, 0xd9]);
+    const [ff] = await owner.db.execute<{ id: string }>(sql`insert into folder_files (organization_id, piece_id, seq, source, mime, byte_size, sha256, received_at)
+      values (${org.orgId}, ${piece.id}, 1, 'DIRIGEANT', 'image/jpeg', ${jpg.length}, ${createHash("sha256").update(jpg).digest("hex")}, '2026-12-01T08:00:00Z') returning id`);
+    await owner.db.execute(sql`insert into folder_file_contents (file_id, organization_id, content) values (${ff!.id}, ${org.orgId}, ${jpg})`);
+    const pending = zipOf(t, token, "month=2026-12&folders=1");
+    await reading; // l'export écrit déjà le ZIP
+    const during = await seedIssuedInvoice(app, org, { issuedOn: "2026-12-06" });
+    release();
+    const zip = (await pending).rawPayload;
+    const names = list(zip);
+    expect(names).toContain(`Ventes/${first.number}.pdf`);
+    expect(names).not.toContain(`Ventes/${during.number}.pdf`);
+    expect(entry(zip, "Ventes/Ventes.csv").toString("utf8")).not.toContain(during.number);
   });
 
   it("salarié : 403 ; autre entreprise : aucune pièce de la première", async () => {

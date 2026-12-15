@@ -9,13 +9,13 @@ const period = { kind: "MOIS" as const, month: "2026-12" };
 describe("tableurs du comptable", () => {
   it("Ventes.csv : « ; », montants en euros à la virgule, avoir en négatif, aucune formule possible", () => {
     const csv = salesCsv({ company, period }, [
-      { number: "F-2026-0012", kind: "FACTURE", issuedOn: "2026-12-03", clientName: "=HYPERLINK(\"x\")", htCents: 9000, vatCents: 1800, ttcCents: 10800 },
-      { number: "A-2026-0001", kind: "AVOIR", issuedOn: "2026-12-04", clientName: "+33 Dupont; Fils", htCents: 1000, vatCents: 200, ttcCents: 1200 },
+      { number: "F-2026-0012", kind: "FACTURE", issuedOn: "2026-12-03", clientName: "=HYPERLINK(\"x\")", htCents: 9000, vatCents: 1800, ttcCents: 10800, hasFile: true },
+      { number: "A-2026-0001", kind: "AVOIR", issuedOn: "2026-12-04", clientName: "+33 Dupont; Fils", htCents: 1000, vatCents: 200, ttcCents: 1200, hasFile: false },
     ]);
     expect(csv.startsWith("﻿Ventes;Décembre 2026\r\n")).toBe(true);
-    expect(csv).toContain("Numéro;Type;Date;Client;HT;TVA;TTC\r\n");
-    expect(csv).toContain(`F-2026-0012;Facture;03/12/2026;'=HYPERLINK(""x"");90,00;18,00;108,00`.replace(`'=HYPERLINK(""x"")`, `"'=HYPERLINK(""x"")"`));
-    expect(csv).toContain("A-2026-0001;Avoir;04/12/2026;'+33 Dupont Fils;-10,00;-2,00;-12,00");
+    expect(csv).toContain("Numéro;Type;Date;Client;HT;TVA;TTC;Fichier joint\r\n");
+    expect(csv).toContain(`F-2026-0012;Facture;03/12/2026;'=HYPERLINK(""x"");90,00;18,00;108,00;Oui`.replace(`'=HYPERLINK(""x"")`, `"'=HYPERLINK(""x"")"`));
+    expect(csv).toContain("A-2026-0001;Avoir;04/12/2026;'+33 Dupont Fils;-10,00;-2,00;-12,00;Non");
   });
 
   it("Achats.csv : montant hors euro jamais présenté en euros (ADR-032), pièce sans fichier dite", () => {
@@ -36,7 +36,7 @@ describe("lisez-moi", () => {
       period,
       at: new Date("2026-12-15T10:00:00Z"),
       territory: "REUNION",
-      counts: { sales: 2, purchases: 3, purchasesWithFile: 2, folders: null },
+      counts: { sales: 2, salesWithFile: 2, purchases: 3, purchasesWithFile: 2, folders: null },
       reports: ["Livre des recettes 2026"],
       issues: ["Facture F-2026-0007 : le fichier gardé ne correspond plus à son empreinte, il n'est pas joint.", "Facture reçue de Acme Ltd du 05/12/2026 : pas encore de fichier."],
     };

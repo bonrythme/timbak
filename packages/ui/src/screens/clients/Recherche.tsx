@@ -31,6 +31,7 @@ export function Recherche(props: { api: ApiClient; initial: string; pack: TradeP
     const timer = setTimeout(() => {
       props.api.search(q, ctl.signal).then(
         (data) => {
+          if (ctl.signal.aborted) return; // une saisie plus récente est en cours
           setResult({ q, data });
           setError(null);
         },

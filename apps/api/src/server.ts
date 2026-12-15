@@ -1,5 +1,5 @@
 import cors from "@fastify/cors";
-import type { Db } from "@timbak/db";
+import type { Db, FolderStore } from "@timbak/db";
 import type { Server } from "node:http";
 import Fastify, { type FastifyError, type FastifyHttpOptions, type FastifyInstance, type FastifyServerOptions } from "fastify";
 import type { ActionScheduler } from "./actions/scheduler.js";
@@ -65,6 +65,8 @@ export interface ServerDeps {
   folderEnqueue?: FolderEnqueue | null;
   /** Plafond du ZIP « Pour mon comptable » (ADR-043), 300 Mo par défaut ; réglable pour les tests. */
   exportMaxBytes?: number;
+  /** Lecture des fichiers de dossiers pendant l'export (tests : lecture lente pour couper au milieu). */
+  exportStore?: FolderStore;
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
@@ -161,7 +163,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   catalogRoutes(app, { db: deps.db, now });
   quoteRoutes(app, { db: deps.db, now, buildPdf: buildQuotePdf });
   classeurRoutes(app, { db: deps.db, now });
-  exportRoutes(app, { db: deps.db, now, ...(deps.exportMaxBytes === undefined ? {} : { maxBytes: deps.exportMaxBytes }) });
+  exportRoutes(app, { db: deps.db, now, ...(deps.exportMaxBytes === undefined ? {} : { maxBytes: deps.exportMaxBytes }), ...(deps.exportStore ? { store: deps.exportStore } : {}) });
   invoiceRoutes(app, {
     db: deps.db,
     now,

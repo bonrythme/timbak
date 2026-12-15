@@ -21,6 +21,9 @@ import { listFolders } from "./folders.js";
 import { clientInvoiceFacts, listInvoices } from "./invoices.js";
 import { listMissionsForClient } from "./missions.js";
 import type { Tx } from "./org-context.js";
+
+/** Motif « finit par » (`%`, `_`, `\` pris comme du texte). */
+const likeEnd = (text: string) => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}`;
 import { listQuotes, toClientDto } from "./quotes.js";
 import { clients } from "./schema/quotes.js";
 
@@ -112,6 +115,8 @@ export async function searchAll(tx: Tx, q: ParsedQuery): Promise<SearchResultDto
   const amount = q.amountCents;
   const textMatch = (col: ReturnType<typeof sql>) => (text ? sql`${folded(col)} like ${text} escape '\\'` : sql`false`);
   const numMatch = (col: ReturnType<typeof sql>) => (num ? sql`upper(${col}) like ${num} escape '\\'` : sql`false`);
+  /** Numéro égal ou qui finit par la saisie : en tête de son groupe (« 12 » trouve F-2026-0012 avant F-2026-0120). */
+  const numFirst = (col: ReturnType<typeof sql>) => (q.number ? sql`(upper(${col}) like ${likeEnd(q.number)} escape '\\') desc,` : sql``);
   const amountMatch = (ttc: ReturnType<typeof sql>, ht: ReturnType<typeof sql>) => (amount !== null ? sql`(${ttc} = ${amount} or ${ht} = ${amount})` : sql`false`);
   type Row = { id: string; label: string; detail: string | null; state: string | null; amount: string | null; currency: string | null; client_id: string | null; archived: boolean };
   const run = (query: ReturnType<typeof sql>) => tx.execute<Row>(sql`${query} limit ${SEARCH_LIMIT}`);
@@ -121,13 +126,13 @@ export async function searchAll(tx: Tx, q: ParsedQuery): Promise<SearchResultDto
       from clients c where c.organization_id = ${ORG} and ${textMatch(sql`c.name`)} order by c.archived_at is not null, lower(c.name)`),
     QUOTES: await run(sql`select q.id, q.number as label, c.name as detail, q.status::text as state, q.total_ttc_cents::text as amount, null as currency, q.client_id, false as archived
       from quotes q left join clients c on c.id = q.client_id
-      where q.organization_id = ${ORG} and q.number is not null and (${numMatch(sql`q.number`)} or ${amountMatch(sql`q.total_ttc_cents`, sql`q.total_ht_cents`)}) order by q.updated_at desc`),
+      where q.organization_id = ${ORG} and q.number is not null and (${numMatch(sql`q.number`)} or ${amountMatch(sql`q.total_ttc_cents`, sql`q.total_ht_cents`)}) order by ${numFirst(sql`q.number`)} q.updated_at desc`),
     INVOICES: await run(sql`select i.id, i.number as label, i.client_snapshot->>'name' as detail, i.kind::text as state, i.total_ttc_cents::text as amount, null as currency, i.client_id, false as archived
-      from invoices i where i.organization_id = ${ORG} and i.status = 'EMISE' and (${numMatch(sql`i.number`)} or ${amountMatch(sql`i.total_ttc_cents`, sql`i.total_ht_cents`)}) order by i.issued_on desc, i.number desc`),
+      from invoices i where i.organization_id = ${ORG} and i.status = 'EMISE' and (${numMatch(sql`i.number`)} or ${amountMatch(sql`i.total_ttc_cents`, sql`i.total_ht_cents`)}) order by ${numFirst(sql`i.number`)} i.issued_on desc, i.number desc`),
     RECEIVED: await run(sql`select r.id, r.seller_name as label, r.number as detail, r.state::text as state, r.total_ttc_cents::text as amount, r.currency, null as client_id, false as archived
       from received_invoices r where r.organization_id = ${ORG}
         and (${textMatch(sql`r.seller_name`)} or ${numMatch(sql`r.number`)} or (coalesce(r.currency, 'EUR') = 'EUR' and ${amountMatch(sql`r.total_ttc_cents`, sql`r.total_ht_cents`)}))
-      order by r.received_at desc`),
+      order by ${numFirst(sql`r.number`)} r.received_at desc`),
     FOLDERS: await run(sql`select f.id, f.title as label, c.name as detail, null as state, null as amount, null as currency, f.client_id, f.archived_at is not null as archived
       from folders f left join clients c on c.id = f.client_id where f.organization_id = ${ORG} and ${textMatch(sql`f.title`)} order by f.opened_at desc`),
     MISSIONS: await run(sql`select m.id, m.title as label, c.name as detail, m.status::text as state, null as amount, null as currency, m.client_id, false as archived
@@ -135,10 +140,21 @@ export async function searchAll(tx: Tx, q: ParsedQuery): Promise<SearchResultDto
     DOCUMENTS: await run(sql`select e.id, e.title as label, c.name as detail, e.state as state, null as amount, null as currency, e.client_id, e.archived_at is not null as archived
       from external_documents e left join clients c on c.id = e.client_id where e.organization_id = ${ORG} and ${textMatch(sql`e.title`)} order by e.updated_at desc`),
   };
-  let left = SEARCH_LIMIT;
+  // Places réparties équitablement : chaque groupe non vide garde sa part, le reste revient aux groupes plus nombreux
+  // (25 clients « Dupont » ne cachent pas le dossier « Dupont »).
+  const take = Object.fromEntries(SEARCH_GROUPS.map((k) => [k, 0])) as Record<SearchGroup, number>;
+  for (let left = SEARCH_LIMIT, moved = true; left > 0 && moved; ) {
+    moved = false;
+    for (const key of SEARCH_GROUPS)
+      if (left > 0 && take[key] < found[key].length) {
+        take[key]++;
+        left--;
+        moved = true;
+      }
+  }
   const groups: SearchResultDto["groups"] = [];
   for (const key of SEARCH_GROUPS) {
-    const items: SearchItem[] = found[key].slice(0, left).map((r) => ({
+    const items: SearchItem[] = found[key].slice(0, take[key]).map((r) => ({
       id: r.id,
       label: r.label ?? "",
       detail: r.detail,
@@ -148,7 +164,6 @@ export async function searchAll(tx: Tx, q: ParsedQuery): Promise<SearchResultDto
       clientId: r.client_id,
       archived: r.archived,
     }));
-    left -= items.length;
     if (items.length > 0) groups.push({ key, items });
   }
   return { groups };

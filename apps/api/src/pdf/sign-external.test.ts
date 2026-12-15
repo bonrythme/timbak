@@ -27,7 +27,7 @@ async function pdf(pages: number, o: { rotate?: number; crop?: [number, number, 
 function runs(bytes: Uint8Array): { text: string; m: number[] }[] {
   const s = Buffer.from(bytes).toString("latin1");
   const out: { text: string; m: number[] }[] = [];
-  for (const st of s.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+  for (const st of s.matchAll(/stream\r?\n([\s\S]*?)\nendstream/g)) {
     let c: string;
     try {
       c = inflateSync(Buffer.from(st[1]!, "latin1")).toString("latin1");

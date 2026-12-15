@@ -26,13 +26,14 @@ export interface SaleRow {
   htCents: number;
   vatCents: number;
   ttcCents: number;
+  hasFile: boolean;
 }
 export function salesCsv(h: Head, rows: readonly SaleRow[]): string {
   const out = head("Ventes", h);
-  out.push("Numéro;Type;Date;Client;HT;TVA;TTC");
+  out.push("Numéro;Type;Date;Client;HT;TVA;TTC;Fichier joint");
   for (const r of rows) {
     const s = r.kind === "AVOIR" ? -1 : 1;
-    out.push([csvCell(r.number), KIND[r.kind], formatIsoDate(r.issuedOn), csvCell(r.clientName), plain(s * r.htCents), plain(s * r.vatCents), plain(s * r.ttcCents)].join(";"));
+    out.push([csvCell(r.number), KIND[r.kind], formatIsoDate(r.issuedOn), csvCell(r.clientName), plain(s * r.htCents), plain(s * r.vatCents), plain(s * r.ttcCents), r.hasFile ? "Oui" : "Non"].join(";"));
   }
   return finish(out);
 }
@@ -68,10 +69,10 @@ export interface ReadmeInput {
   period: ExportPeriod;
   at: Date;
   territory: Territory;
-  counts: { sales: number; purchases: number; purchasesWithFile: number; folders: number | null };
+  counts: { sales: number; salesWithFile: number; purchases: number; purchasesWithFile: number; folders: number | null };
   /** Documents joints à la racine : « Livre des recettes 2026 », « Analyse d'activité 2026-T1 »… */
   reports: string[];
-  /** Points à vérifier : pièce dont l'empreinte ne correspond plus (non jointe), facture reçue sans fichier… */
+  /** Points à vérifier : pièce modifiée depuis son émission (non jointe), facture reçue sans fichier… */
   issues: string[];
 }
 
@@ -99,7 +100,7 @@ export async function accountantReadmePdf(i: ReadmeInput): Promise<Uint8Array> {
 
   para("Ce que contient ce fichier", { bold: true, size: 12, gap: 4 });
   const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
-  para(`Ventes : ${plural(i.counts.sales, "pièce", "pièces")} (factures, acomptes et avoirs émis sur la période, date d'émission), avec le tableau Ventes.csv.`);
+  para(`Ventes : ${plural(i.counts.sales, "pièce", "pièces")} (factures, acomptes et avoirs émis sur la période, date d'émission)${i.counts.salesWithFile === i.counts.sales ? "" : `, dont ${i.counts.salesWithFile} avec leur fichier`}, avec le tableau Ventes.csv.`);
   para(`Achats : ${plural(i.counts.purchases, "facture reçue", "factures reçues")} (date de la facture, sinon date de réception), dont ${i.counts.purchasesWithFile} avec leur fichier, avec le tableau Achats.csv.`);
   for (const r of i.reports) para(`${r}.`);
   para(i.counts.folders === null ? "Dossiers administratifs : non joints." : `Dossiers administratifs : ${i.counts.folders} joints.`);

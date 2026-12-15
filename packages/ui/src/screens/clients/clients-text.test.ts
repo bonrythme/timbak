@@ -63,6 +63,7 @@ describe("textes du classeur", () => {
     expect(pendingItems({ dueCount: 1, waitingQuotes: 2, openFolders: 1, openMissions: 3 }, "CHANTIER")).toEqual(["1 facture à payer", "2 devis en attente", "1 dossier ouvert", "3 chantiers en cours"]);
     expect(pendingItems({ dueCount: 2, waitingQuotes: 1, openFolders: 2, openMissions: 1 }, "INTERVENTION")).toEqual(["2 factures à payer", "1 devis en attente", "2 dossiers ouverts", "1 intervention en cours"]);
     expect(archiveConfirm("Mme Payet", [])).toBe("Mme Payet ne vous sera plus proposé pour les nouveaux devis, factures, dossiers et missions. Tout ce qui existe est gardé, et vous pourrez ressortir ce client à tout moment.");
+    expect(archiveConfirm("Mme Payet", [], "CHANTIER")).toContain("dossiers et chantiers.");
     expect(archiveConfirm("Mme Payet", ["1 facture à payer", "1 dossier ouvert"])).toContain("Il reste : 1 facture à payer, 1 dossier ouvert. Les relances et les dossiers continuent.");
   });
 
