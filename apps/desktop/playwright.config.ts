@@ -13,7 +13,11 @@ export default defineConfig({
     baseURL: "http://localhost:1420",
     ...devices["Desktop Chrome"],
     // Micro simulé (dictée d'un devis, T2.2 étape 2) : un son de test, sans fenêtre d'autorisation.
-    launchOptions: { ...(executablePath ? { executablePath } : {}), args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
+    launchOptions: {
+      ...(executablePath ? { executablePath } : {}),
+      // Sans locale UTF-8 (conteneurs), Chromium refuse les noms de fichiers accentués (« signé.pdf » devient « download »).
+      env: { ...process.env, LANG: process.env["LANG"] || "C.UTF-8" },
+      args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
   },
   webServer: [
     {
