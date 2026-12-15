@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { checkReadable, finishOnboardingViaApi, lastCodeFor, uniqueEmail, watchErrors } from "./support.js";
+import { checkReadable, finishOnboardingViaApi, lastCodeFor, ownAddress, uniqueEmail, watchErrors } from "./support.js";
 
 test("le dirigeant crée son compte, se connecte et ajoute un salarié", async ({ page, request }) => {
   const errors = watchErrors(page);
   const email = uniqueEmail("paul");
 
+  await ownAddress(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Me connecter" })).toBeVisible();
   expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
