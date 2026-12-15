@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type BrowserContextOptions, type Page } from "@playwright/test";
-import { API, checkReadable, FORBIDDEN_WORDS, lastCodeFor, uniqueEmail, watchErrors } from "./support.js";
+import { API, ownAddress, checkReadable, FORBIDDEN_WORDS, lastCodeFor, uniqueEmail, watchErrors } from "./support.js";
 
 /* T3.1 — Mode Terrain : code d'accès, mission ouverte directement, Photo et Vocal, contraste ≥ 7:1, déconnexion. */
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T3.1";
@@ -33,6 +33,7 @@ async function adminWithMission(request: APIRequestContext) {
 }
 
 async function pair(page: Page, code: string) {
+  await ownAddress(page);
   await page.goto("/");
   await page.getByRole("button", { name: "Je suis salarié : j'ai un code d'accès" }).click();
   await page.getByLabel("Code d'accès").fill(code);

@@ -58,6 +58,11 @@ import { FicheMission } from "./screens/missions/FicheMission.js";
 import { MesMissions } from "./screens/missions/MesMissions.js";
 import { NouvelleMission } from "./screens/missions/NouvelleMission.js";
 import { missionTexts } from "./screens/missions/missions-label.js";
+import { createIndexedDbOfflineStore } from "./offline/indexeddb-store.js";
+import { bootOffline, useOnline, FIELD_MISSIONS_KEY, fieldMissionKey, logoutEverywhere, ME_KEY, onUnauthorized, openFor, readThrough, type OfflineSession } from "./offline/session.js";
+import { ConfirmerDeconnexion } from "./screens/ConfirmerDeconnexion.js";
+import type { LocalDraft, OfflineStore } from "./offline/store.js";
+import { saveLocalDraft } from "./offline/drafts.js";
 import { CaptureButtons } from "./screens/terrain/CaptureButtons.js";
 import { MesChantiersTerrain } from "./screens/terrain/MesChantiersTerrain.js";
 import { MissionTerrain } from "./screens/terrain/MissionTerrain.js";
@@ -68,7 +73,7 @@ type View =
   | { name: "inscription" }
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
-  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null }
+  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; offlineSince?: number | null; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null }
   | { name: "client-fiche"; client: ClientDto }
   | { name: "banque-import" }
   | { name: "banque-pointer" }
@@ -94,7 +99,7 @@ type View =
   | { name: "historique"; item: CatalogItemAdminDto }
   | { name: "reprendre" }
   | { name: "devis" }
-  | { name: "devis-brouillon"; quote: QuoteDetailDto; fromDictation?: FromDictation }
+  | { name: "devis-brouillon"; quote: QuoteDetailDto | null; local?: LocalDraft | null; fromDictation?: FromDictation }
   | { name: "devis-dictee" }
   | { name: "devis-apercu"; id: string }
   | { name: "devis-signe"; quote: QuoteDetailDto; result?: AcceptResultDto | null }
@@ -110,6 +115,7 @@ type View =
   | { name: "facture-envoi"; invoice: InvoiceDetailDto; initial: QuoteEmailForm | null }
   | { name: "reglages-factures"; back: { name: "factures" } | { name: "facture-apercu"; id: string } }
   | { name: "terrain"; me: Me; autoOpen: boolean }
+  | { name: "deconnexion"; pending: number; back: View }
   | { name: "terrain-mission"; me: Me; id: string }
   | { name: "missions" }
   | { name: "mission"; id: string }
@@ -120,6 +126,8 @@ export interface AppProps {
   storage?: TokenStorage;
   /** false sur mobile : une vue web mobile ne télécharge pas de PDF (T2.2, étape 1). */
   canDownload?: boolean;
+  /** Stockage hors-ligne de l'appareil (T3.2) ; IndexedDB par défaut. */
+  offlineStore?: OfflineStore;
 }
 
 const acceptKey = (quoteId: string) => `devis-accord-${quoteId}`;
@@ -142,8 +150,12 @@ function deviceToday(): string {
 }
 
 /** Navigation simple par état (pas de routeur en T0.2). */
-export function App({ apiUrl, storage, canDownload = true }: AppProps) {
+export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppProps) {
   const api = useMemo(() => createApiClient(apiUrl, storage ?? window.localStorage), [apiUrl, storage]);
+  const backing = useMemo(() => offlineStore ?? createIndexedDbOfflineStore(), [offlineStore]);
+  /** Session hors-ligne de la personne connectée (T3.2) : sa file d'envoi, ses brouillons, son cache. */
+  const [offline, setOffline] = useState<OfflineSession | null>(null);
+  const offlineRef = useRef<OfflineSession | null>(null);
   const [view, setView] = useState<View>({ name: "chargement" });
   // Envois validés en délai d'annulation (bandeau), et message bref après coup.
   const [scheduled, setScheduled] = useState<Scheduled[]>([]);
@@ -337,19 +349,37 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     }
   }
 
+  /** T3.2 (§ 6) : un nouveau devis naît sur l'appareil, puis part au serveur (même hors ligne). */
   async function newQuote() {
-    const settings = await api.quoteSettings();
-    const quote = await api.createQuote({ clientId: null, site: null, note: null, validityDays: settings.validityDays, depositBp: settings.depositBp, lines: [] });
-    setView({ name: "devis-brouillon", quote });
+    const session = offlineRef.current;
+    if (!session) throw new Error("Session pas prête.");
+    const { value: settings } = await readThrough(session, "quote-settings", () => api.quoteSettings());
+    const local = await saveLocalDraft(
+      session.store,
+      { localDraftId: crypto.randomUUID(), quoteId: null, baseEditedAt: null, input: { clientId: null, site: null, note: null, validityDays: settings.validityDays, depositBp: settings.depositBp, lines: [] } },
+      Date.now(),
+    );
+    session.notify();
+    session.engine.kick();
+    setView({ name: "devis-brouillon", quote: null, local });
   }
 
   async function openQuote(id: string) {
     try {
-      const quote = await api.quote(id);
-      setView(quote.status === "BROUILLON" ? { name: "devis-brouillon", quote } : { name: "devis-signe", quote });
+      const session = offlineRef.current;
+      const local = session ? ((await session.store.drafts.list()).find((d) => d.quoteId === id) ?? null) : null;
+      // Sans réseau, un brouillon jamais ouvert en ligne n'a pas sa fiche en cache : celle de l'appareil suffit.
+      const quote = session ? await readThrough(session, `quote:${id}`, () => api.quote(id)).then((r) => r.value, (e: unknown) => (local ? null : Promise.reject(e))) : await api.quote(id);
+      if (!quote) return setView({ name: "devis-brouillon", quote: null, local });
+      setView(quote.status === "BROUILLON" || local?.dirty ? { name: "devis-brouillon", quote, local } : { name: "devis-signe", quote });
     } catch (e) {
       flash(errorMessage(e), "info");
     }
+  }
+
+  /** Brouillon de l'appareil pas encore sur le serveur (ou en copie) : ouvert tel quel. */
+  function openLocalDraft(local: LocalDraft) {
+    setView({ name: "devis-brouillon", quote: null, local });
   }
 
   function isPending(id: string): boolean {
@@ -506,10 +536,62 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     }
   }
 
+  /** Ouvre la base de la personne connectée (une seule à la fois), T3.2. */
+  async function ensureOffline(me: Me): Promise<OfflineSession> {
+    const cur = offlineRef.current;
+    if (cur && cur.userId === me.user.id) return cur;
+    cur?.close();
+    return keepSession(await openFor(backing, me, api, sessionExpired));
+  }
+  function keepSession(session: OfflineSession): OfflineSession {
+    offlineRef.current = session;
+    setOffline(session);
+    return session;
+  }
+  /** 401 (session expirée ou révoquée) : cache effacé, file verrouillée, écran de connexion (§ 4.2). */
+  function sessionExpired() {
+    const session = offlineRef.current;
+    offlineRef.current = null;
+    setOffline(null);
+    void onUnauthorized(backing, session).finally(() => setView({ name: "connexion" }));
+  }
+  // Un 401 reçu par n'importe quel écran ferme la session et verrouille la base (revue I6, § 4.2).
+  const expiredRef = useRef(sessionExpired);
+  expiredRef.current = sessionExpired;
+  useEffect(() => api.onUnauthorized(() => expiredRef.current()), [api]);
+  // Accueil réduit (hors connexion) : au retour du réseau, l'accueil complet revient de lui-même.
+  const online = useOnline();
+  const offlineHome = view.name === "accueil" && view.offlineSince != null;
+  useEffect(() => {
+    if (online && offlineHome) void enter();
+  }, [online]);
+  /** Démarrage ou retour sans réseau : écrans réduits, sur ce qui est en cache. */
+  function goOffline(me: Me, fetchedAt: number | null) {
+    setPack(me.organization.tradePack);
+    if (me.role !== "ADMIN") return setView({ name: "terrain", me, autoOpen: true });
+    setView({ name: "accueil", me, onboarding: null, actionsToApprove: 0, offlineSince: fetchedAt ?? Date.now() });
+  }
+  /** « Me déconnecter » : prévient si des envois ou des brouillons ne sont pas partis (ils seraient perdus). */
+  async function askLogout(back: View) {
+    const s = offlineRef.current;
+    const pending = s ? (await s.store.outbox.countUnsent().catch(() => 0)) + (await s.store.drafts.list().catch(() => [])).filter((d) => d.dirty || d.state !== "SYNCHRONISE").length : 0;
+    if (pending > 0) return setView({ name: "deconnexion", pending, back });
+    await logout();
+  }
+  async function logout() {
+    const session = offlineRef.current;
+    offlineRef.current = null;
+    setOffline(null);
+    await logoutEverywhere({ backing, api, session });
+    setView({ name: "connexion" });
+  }
+
   async function enter() {
     try {
       const me = await api.me();
       setPack(me.organization.tradePack);
+      const session = await ensureOffline(me);
+      void prewarm(session, me);
       // Salarié (T3.1) : ses missions seulement, aucun autre écran n'est monté.
       if (me.role !== "ADMIN") return setView({ name: "terrain", me, autoOpen: true });
       const onboarding = await api.onboarding();
@@ -535,15 +617,58 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       const missing = (await api.remindersMissingEmail().catch(() => null))?.items ?? [];
       const missingEmail: MissingEmailHome | null = missing.length > 0 ? { count: missing.length, firstClientId: missing[0]!.clientId } : null;
       setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, refused, missingEmail, reports });
-    } catch {
+    } catch (e) {
+      // Plus de réseau en cours de route : la personne déjà ouverte continue sur son cache (T3.2).
+      const session = offlineRef.current;
+      if (e instanceof ApiError && e.status === 0 && session) {
+        const cached = await session.store.cache.get<Me>(ME_KEY).catch(() => null);
+        if (cached) return goOffline(cached.value, cached.fetchedAt);
+      }
+      if (e instanceof ApiError && e.status === 401) return sessionExpired();
       setView({ name: "connexion" });
     }
   }
 
+  /** Cache de lecture rafraîchi en ligne (§ 5 et § 6.5) : ce dont la personne a besoin sans réseau. */
+  async function prewarm(session: OfflineSession, me: Me) {
+    if (me.role !== "ADMIN") {
+      const list = await readThrough(session, FIELD_MISSIONS_KEY, () => api.fieldMissions()).catch(() => null);
+      for (const m of list?.value ?? []) await readThrough(session, fieldMissionKey(m.id), () => api.fieldMission(m.id)).catch(() => null);
+      return;
+    }
+    // § 6.5 : ce qu'il faut pour reprendre un brouillon de devis sans réseau.
+    await Promise.all([
+      readThrough(session, "clients", () => api.clients()),
+      readThrough(session, "vat", () => api.vatCategories()),
+      readThrough(session, "catalog", () => api.catalog()),
+      readThrough(session, "quote-settings", () => api.quoteSettings()),
+    ]).catch(() => null);
+    const missions = await readThrough(session, "missions:OPEN", () => api.missions("OPEN")).catch(() => null);
+    for (const m of (missions?.value ?? []).slice(0, 30)) await readThrough(session, `mission:${m.id}`, () => api.mission(m.id)).catch(() => null);
+    const quotes = await readThrough(session, "quotes", () => api.quotes()).catch(() => null);
+    for (const q of (quotes?.value ?? []).filter((q) => q.status === "BROUILLON").slice(0, 20)) {
+      await readThrough(session, `quote:${q.id}`, () => api.quote(q.id)).catch(() => null);
+    }
+  }
+
   useEffect(() => {
-    if (api.hasSession()) void enter();
-    else setView({ name: "connexion" });
-  }, [api]);
+    let alive = true;
+    void (async () => {
+      // T3.2 : /me d'abord ; sans réseau, la personne mémorisée avec le jeton et son cache ; 401 : verrou.
+      const boot = await bootOffline({ backing, api, onSession: sessionExpired }).catch(() => ({ kind: "CONNEXION" as const, reason: "SANS_SESSION" as const }));
+      if (!alive) {
+        if (boot.kind !== "CONNEXION") boot.session.close();
+        return;
+      }
+      if (boot.kind === "CONNEXION") return setView({ name: "connexion" });
+      keepSession(boot.session);
+      if (boot.kind === "HORS_LIGNE") return boot.me ? goOffline(boot.me, boot.fetchedAt) : setView({ name: "connexion" });
+      await enter();
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [api, backing]);
 
   return (
     <>
@@ -579,10 +704,13 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       return <CodeAcces api={api} onConnected={() => void enter()} onBack={() => setView({ name: "connexion" })} />;
     case "parcours":
       return <Parcours api={api} {...(view.only ? { only: view.only } : {})} onDone={() => (view.then ? setView(view.then) : void enter())} />;
+    case "deconnexion":
+      return <ConfirmerDeconnexion pending={view.pending} onStay={() => setView(view.back)} onLogout={() => void logout()} />;
     case "accueil":
       return (
         <Accueil
           me={view.me}
+          offlineSince={view.offlineSince ?? null}
           onboarding={view.onboarding}
           actionsToApprove={view.actionsToApprove}
           budget={view.budget ?? null}
@@ -613,7 +741,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           onExpenses={() => setView({ name: "frais" })}
           missionsLabel={missionTexts(pack).list}
           onMissions={() => setView({ name: "missions" })}
-          onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
+          onLogout={() => void askLogout(view)}
         />
       );
     case "equipe":
@@ -622,19 +750,22 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
       return (
         <MesChantiersTerrain
           api={api}
+          offline={offline}
           userName={view.me.user.displayName}
           list={missionTexts(pack).list}
           none={missionTexts(pack).noneForWorker}
           autoOpen={view.autoOpen}
           onOpen={(id) => setView({ name: "terrain-mission", me: view.me, id })}
-          onLogout={() => void api.logout().finally(() => setView({ name: "connexion" }))}
+          onLogout={() => void askLogout(view)}
         />
       );
     case "terrain-mission":
+      if (!offline) return <main className="min-h-screen" aria-busy="true" />;
       return (
         <MissionTerrain
           key={view.id}
           api={api}
+          offline={offline}
           id={view.id}
           userName={view.me.user.displayName}
           closedNotice={missionTexts(pack).closedNotice}
@@ -643,18 +774,21 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
         />
       );
     case "missions":
-      return <MesMissions api={api} pack={pack} refreshKey={refreshKey} onOpen={(id) => setView({ name: "mission", id })} onCreate={() => setView({ name: "mission-form", back: { name: "missions" } })} onBack={() => void enter()} />;
+      return <MesMissions api={api} offline={offline} pack={pack} refreshKey={refreshKey} onOpen={(id) => setView({ name: "mission", id })} onCreate={() => setView({ name: "mission-form", back: { name: "missions" } })} onBack={() => void enter()} />;
     case "mission":
       return (
         <FicheMission
           key={view.id}
           api={api}
+          offline={offline}
           pack={pack}
           id={view.id}
           refreshKey={refreshKey}
           onEdit={(mission) => setView({ name: "mission-form", mission, back: { name: "mission", id: mission.id } })}
           // Sur mobile, le dirigeant a aussi Photo et Vocal (§ 3.3) ; le fil se recharge après chaque envoi.
-          {...(!canDownload ? { capture: (m: AdminMissionDTO) => <CaptureButtons api={api} missionId={m.id} onSent={() => setRefreshKey((k) => k + 1)} onClosed={() => setRefreshKey((k) => k + 1)} /> } : {})}
+          {...(!canDownload && offline
+            ? { capture: (m: AdminMissionDTO) => <CaptureButtons offline={offline} missionId={m.id} closedNotice={missionTexts(pack).closedNotice} offsetMs={api.clockOffset} onSent={() => setRefreshKey((k) => k + 1)} /> }
+            : {})}
           onBack={() => setView({ name: "missions" })}
         />
       );
@@ -858,14 +992,15 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     case "reprendre":
       return <ReprendreMemoire api={api} onDone={() => { flash("Prestations ajoutées.", "ok"); setView({ name: "catalogue" }); }} onBack={() => setView({ name: "catalogue" })} />;
     case "devis":
-      return <MesDevis api={api} refreshKey={refreshKey} onOpen={(q) => void openQuote(q.id)} onNew={newQuote} onDictate={() => setView({ name: "devis-dictee" })} onSettings={() => setView({ name: "reglages-devis" })} onBack={() => void enter()} />;
+      if (!offline) return <main className="min-h-screen" aria-busy="true" />;
+      return <MesDevis api={api} offline={offline} refreshKey={refreshKey} onOpen={(q) => void openQuote(q.id)} onOpenLocal={openLocalDraft} onNew={newQuote} onDictate={() => setView({ name: "devis-dictee" })} onSettings={() => setView({ name: "reglages-devis" })} onBack={() => void enter()} />;
     case "devis-dictee":
       return (
         <DicterDevis
           api={api}
           onDrafted={(quoteId, fromDictation) =>
             void api.quote(quoteId).then(
-              (quote) => setView({ name: "devis-brouillon", quote, fromDictation }),
+              (quote) => setView({ name: "devis-brouillon", quote, local: null, fromDictation }),
               (e: unknown) => flash(errorMessage(e), "info"),
             )
           }
@@ -876,11 +1011,14 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
     case "reglages-devis":
       return <ReglagesDevis api={api} onSaved={() => { flash("Réglages enregistrés.", "ok"); setView({ name: "devis" }); }} onBack={() => setView({ name: "devis" })} />;
     case "devis-brouillon":
+      if (!offline) return <main className="min-h-screen" aria-busy="true" />;
       return (
         <DevisBrouillon
-          key={view.quote.id}
+          key={view.local?.localDraftId ?? view.quote?.localDraftId ?? view.quote?.id ?? "nouveau"}
           api={api}
+          offline={offline}
           quote={view.quote}
+          local={view.local ?? null}
           fromDictation={view.fromDictation ?? null}
           onPreview={(id) => setView({ name: "devis-apercu", id })}
           onBack={() => setView({ name: "devis" })}
@@ -900,7 +1038,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
             flash(`Devis ${quote.number ?? ""} signé et tamponné.`, "ok");
             setView({ name: "devis-signe", quote });
           }}
-          onEdit={(quote) => setView({ name: "devis-brouillon", quote })}
+          onEdit={(quote) => setView({ name: "devis-brouillon", quote, local: null })}
           onSignature={() => api.me().then((me) => setView({ name: "parcours", me, only: "SIGNATURE" }), () => undefined)}
           onTaxes={() => api.me().then((me) => setView({ name: "parcours", me, only: "TAXES" }), () => undefined)}
           onBack={() => setView({ name: "devis" })}
@@ -924,7 +1062,7 @@ export function App({ apiUrl, storage, canDownload = true }: AppProps) {
           }}
           onCorrected={(quote) => {
             flash("Copie prête à corriger. L'ancien devis est classé « Remplacé ».", "ok");
-            setView({ name: "devis-brouillon", quote });
+            setView({ name: "devis-brouillon", quote, local: null });
           }}
           onInvoice={async (quote) => setView({ name: "facture-brouillon", invoice: await api.invoiceFromQuote(quote.id) })}
           onDeposit={async (quote) => setView({ name: "facture-acompte", invoice: await api.depositFromQuote(quote.id) })}

@@ -42,6 +42,8 @@ export const meAdminSchema = z.object({
   role: z.literal("ADMIN"),
   user: z.object({ id: z.uuid(), displayName: z.string(), email: z.string() }),
   organization: z.object({ id: z.uuid(), name: z.string(), tradePack: tradePackOut }),
+  /** Heure du serveur (T3.2) : l'appareil en déduit l'écart de son horloge. */
+  serverTime: z.string(),
 });
 
 /** GET /me pour le salarié : jamais d'email, d'identifiant d'entreprise ni de donnée du dirigeant. */
@@ -49,6 +51,7 @@ export const meFieldSchema = z.object({
   role: z.literal("FIELD"),
   user: z.object({ id: z.uuid(), displayName: z.string() }),
   organization: z.object({ name: z.string(), tradePack: tradePackOut }),
+  serverTime: z.string(),
 });
 
 export const teamMemberSchema = z.object({

@@ -23,7 +23,7 @@ export function meRoutes(app: FastifyInstance, deps: { db: Db }): void {
     });
     if (!row) return reply.code(401).send({ error: "NON_CONNECTE" });
     // Schémas de sortie distincts : le serveur retire tout ce que le salarié ne doit pas recevoir.
-    const data = { role: row.user.role, user: row.user, organization: row.organization };
+    const data = { role: row.user.role, user: row.user, organization: row.organization, serverTime: new Date().toISOString() };
     return row.user.role === "ADMIN" ? meAdminSchema.parse(data) : meFieldSchema.parse(data);
   });
 }

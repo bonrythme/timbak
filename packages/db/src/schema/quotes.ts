@@ -116,6 +116,8 @@ export const quotes = pgTable(
     createdBy: uuid("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    // T3.2 (ADR-039) : heure de la dernière modification voulue (corrigée de l'écart d'horloge, bornée à maintenant).
+    editedAt: timestamp("edited_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("quotes_org_id_uq").on(t.organizationId, t.id),
@@ -148,6 +150,25 @@ export const quotes = pgTable(
     check("quotes_replaced", sql`(${t.replacedByQuoteId} IS NOT NULL) = (${t.status} = 'REMPLACE')`),
     index("quotes_org_updated_idx").on(t.organizationId, t.updatedAt),
   ],
+);
+
+/**
+ * T3.2 (ADR-039) : brouillon créé sur un appareil, éventuellement hors ligne. La clé (entreprise, identifiant local)
+ * rend la création idempotente ; la ligne reste après l'abandon (`discarded_at`) pour qu'un rejeu ne ressuscite rien.
+ * La clé étrangère est posée en SQL (`ON DELETE SET NULL (quote_id)`, que Drizzle ne sait pas écrire).
+ */
+export const quoteLocalDrafts = pgTable(
+  "quote_local_drafts",
+  {
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    localDraftId: uuid("local_draft_id").notNull(),
+    quoteId: uuid("quote_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    discardedAt: timestamp("discarded_at", { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.localDraftId] }), uniqueIndex("quote_local_drafts_quote_uq").on(t.quoteId)],
 );
 
 export const quoteLines = pgTable(

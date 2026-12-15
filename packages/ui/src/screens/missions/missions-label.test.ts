@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { missionStatusLabel, missionTexts, reportCountLabel } from "./missions-label.js";
+import { missionStatusLabel, missionTexts, reportCountLabel, scheduledLabel } from "./missions-label.js";
 
 const FORBIDDEN = /\b(OCR|Factur-X|DSP2|BIC|RLS|EBE|BFR|SIG|LLM|prompt|token|webhook|FIELD|ADMIN|mission_id)\b/i;
 
@@ -21,6 +21,10 @@ describe("libellés des missions au métier", () => {
     expect(missionStatusLabel("ANNULEE", "COMMANDE")).toEqual({ text: "Annulée", tone: "neutral" });
   });
 
+  it("date prévue : une seule formule quand il n'y en a pas (T3.2)", () => {
+    expect(scheduledLabel(null)).toBe("Sans date");
+    expect(scheduledLabel("2026-12-15")).toMatch(/15/);
+  });
   it("nombre d'envois sans pastille", () => {
     expect(reportCountLabel(0)).toBe("Aucun envoi");
     expect(reportCountLabel(1)).toBe("1 envoi");

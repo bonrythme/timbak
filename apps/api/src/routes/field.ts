@@ -25,7 +25,7 @@ import {
   normalizeMime,
   sniffMediaType,
   TRADE_PACKS,
-  validateCapturedAt,
+  capturedAtProblem,
   type TradePack,
 } from "@timbak/shared";
 import { and, eq, gte, sql } from "drizzle-orm";
@@ -90,7 +90,10 @@ export function fieldRoutes(app: FastifyInstance, deps: FieldDeps): void {
       const reportId = uuid.safeParse(request.headers["x-report-id"]);
       const capturedAt = request.headers["x-captured-at"];
       const now = deps.now();
-      if (!p.success || !reportId.success || typeof capturedAt !== "string" || !validateCapturedAt(capturedAt, now)) return refuse(reply, 400, "DONNEES_INVALIDES");
+      if (!p.success || !reportId.success || typeof capturedAt !== "string") return refuse(reply, 400, "DONNEES_INVALIDES");
+      // T3.2 : codes distincts pour que l'appareil dise pourquoi la prise n'est pas partie.
+      const timeProblem = capturedAtProblem(capturedAt, now);
+      if (timeProblem) return refuse(reply, 400, timeProblem === "INVALIDE" ? "DONNEES_INVALIDES" : timeProblem);
       const body = request.body;
       if (!Buffer.isBuffer(body) || body.length === 0) return refuse(reply, 415, "FICHIER_INVALIDE");
       // Type déclaré ramené avant le « ; » (ajustement 2 de Nicolas), comparé au type réel.
@@ -116,13 +119,18 @@ export function fieldRoutes(app: FastifyInstance, deps: FieldDeps): void {
       const r = await run(auth, async (tx) => {
         const since = new Date(now.getTime() - 3_600_000);
         const [n] = await tx
-          .select({ n: sql<number>`count(*)::int` })
+          .select({ n: sql<number>`count(*)::int`, oldest: sql<string | null>`min(${fieldReports.receivedAt})` })
           .from(fieldReports)
           .where(and(eq(fieldReports.authorId, auth.userId), gte(fieldReports.receivedAt, since)));
         if ((n?.n ?? 0) >= MAX_REPORTS_PER_HOUR) {
           // Un renvoi d'un envoi déjà reçu reste permis : il ne crée rien.
           const known = await tx.select({ id: fieldReports.id }).from(fieldReports).where(eq(fieldReports.id, reportId.data)).limit(1);
-          if (known.length === 0) return { status: "TROP_D_ENVOIS" as const };
+          if (known.length === 0) {
+            // T3.2 : pause de l'appareil jusqu'à la sortie du plus ancien envoi de l'heure glissante (1 s à 1 h).
+            const oldest = n?.oldest ? Date.parse(n.oldest) : now.getTime();
+            const retryAfter = Math.min(3600, Math.max(1, Math.ceil((oldest + 3_600_000 - now.getTime()) / 1000)));
+            return { status: "TROP_D_ENVOIS" as const, retryAfter };
+          }
         }
         return insertReport(
           tx,
@@ -152,7 +160,7 @@ export function fieldRoutes(app: FastifyInstance, deps: FieldDeps): void {
         case "INTROUVABLE":
           return refuse(reply, 404, "INTROUVABLE");
         case "TROP_D_ENVOIS":
-          return refuse(reply, 429, "TROP_D_ENVOIS");
+          return reply.header("retry-after", String(r.retryAfter)).code(429).send({ error: "TROP_D_ENVOIS" });
       }
     });
   });

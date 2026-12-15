@@ -1,3 +1,4 @@
+import { offlineBanner } from "../offline/session.js";
 import { formatIsoDate, type AiBudgetDto, type DeclarationDtoOut, type Me, type OnboardingState, type ReportsOverviewDto, type ThresholdsDtoOut } from "@timbak/shared";
 import type { ReactNode } from "react";
 import { BudgetCard } from "../components/BudgetCard.js";
@@ -29,8 +30,18 @@ export interface MissingEmailHome {
   firstClientId: string;
 }
 
-export function Accueil(props: { me: Me; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; missingEmail?: MissingEmailHome | null; onMissingEmail?: (m: MissingEmailHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onAnalytics?: () => void; onExpenses?: () => void; missionsLabel?: string; onMissions?: () => void; onLogout: () => void }) {
+export function Accueil(props: { me: Me; offlineSince?: number | null; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; missingEmail?: MissingEmailHome | null; onMissingEmail?: (m: MissingEmailHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onAnalytics?: () => void; onExpenses?: () => void; missionsLabel?: string; onMissions?: () => void; onLogout: () => void }) {
   const o = props.onboarding;
+  /** T3.2 (§ 5 bis) : hors connexion, seuls « Mes devis » et les missions restent actifs ; aucune carte. */
+  const offline = props.offlineSince ?? null;
+  const Net = ({ label, onClick }: { label: string; onClick: () => void }) =>
+    offline === null ? (
+      <SecondaryButton onClick={onClick}>{label}</SecondaryButton>
+    ) : (
+      <button type="button" disabled aria-disabled className="min-h-12 w-full rounded-full border border-[var(--border-strong)] px-6 text-base text-text-muted opacity-60">
+        {label}
+      </button>
+    );
   // Une seule carte calme (ambre) quand les taux restent à confirmer ou ont changé depuis la confirmation.
   const taxesToCheck = o !== null && (o.taxes === null || o.taxesStale || o.taxesIncomplete);
   const taxesTitle = o?.taxesStale ? "Vos taux ont changé, vérifiez-les" : o?.taxesIncomplete ? "Complétez vos taux" : "Confirmer vos taux";
@@ -162,21 +173,28 @@ export function Accueil(props: { me: Me; onboarding: OnboardingState | null; act
     <Screen title={`Bonjour ${props.me.user.displayName}`}>
       <p className="text-base text-text-muted">{props.me.organization.name}</p>
       {/* 3 cartes au maximum, par priorité : TVA obligatoire, actions à valider, factures refusées ou rejetées, relance qui attend l'email du client, déclaration pas partie ou rythme de TVA, factures fournisseurs à regarder, virements à pointer, taux, déclaration URSSAF, seuil de TVA, budget de l'assistant, signature. */}
-      {cards.slice(0, 3)}
+      {offline === null && cards.slice(0, 3)}
+      {offline !== null && (
+        <p role="status" className="flex items-center gap-2 text-base text-text-body">
+          <span aria-hidden className="inline-block size-3 rounded-full bg-status-pending" />
+          {offlineBanner(offline)}
+        </p>
+      )}
       {props.me.role === "ADMIN" && (
-        <PrimaryButton type="button" onClick={props.onTeam}>
+        <PrimaryButton type="button" onClick={props.onTeam} disabled={offline !== null}>
           Mon équipe
         </PrimaryButton>
       )}
       {props.me.role === "ADMIN" && props.onMissions && <SecondaryButton onClick={props.onMissions}>{props.missionsLabel ?? "Mes missions"}</SecondaryButton>}
       {props.me.role === "ADMIN" && props.onQuotes && <SecondaryButton onClick={props.onQuotes}>Mes devis</SecondaryButton>}
-      {props.me.role === "ADMIN" && props.onInvoices && <SecondaryButton onClick={props.onInvoices}>Mes factures</SecondaryButton>}
-      {props.me.role === "ADMIN" && props.onAnalytics && <SecondaryButton onClick={props.onAnalytics}>Analyse d'activité</SecondaryButton>}
-      {props.me.role === "ADMIN" && props.onExpenses && <SecondaryButton onClick={props.onExpenses}>Mes frais</SecondaryButton>}
-      {props.me.role === "ADMIN" && props.micro && props.onFigures && <SecondaryButton onClick={() => props.onFigures?.("recettes")}>Mes chiffres</SecondaryButton>}
-      {props.me.role === "ADMIN" && props.onReceived && <SecondaryButton onClick={props.onReceived}>Factures reçues</SecondaryButton>}
-      {props.me.role === "ADMIN" && props.onBank && <SecondaryButton onClick={() => props.onBank?.("disponible")}>Ma banque</SecondaryButton>}
-      {props.me.role === "ADMIN" && props.onCatalog && <SecondaryButton onClick={props.onCatalog}>Mon catalogue</SecondaryButton>}
+      {props.me.role === "ADMIN" && props.onInvoices && <Net label="Mes factures" onClick={props.onInvoices} />}
+      {props.me.role === "ADMIN" && props.onAnalytics && <Net label="Analyse d'activité" onClick={props.onAnalytics} />}
+      {props.me.role === "ADMIN" && props.onExpenses && <Net label="Mes frais" onClick={props.onExpenses} />}
+      {props.me.role === "ADMIN" && props.micro && props.onFigures && <Net label="Mes chiffres" onClick={() => props.onFigures?.("recettes")} />}
+      {props.me.role === "ADMIN" && props.onReceived && <Net label="Factures reçues" onClick={props.onReceived} />}
+      {props.me.role === "ADMIN" && props.onBank && <Net label="Ma banque" onClick={() => props.onBank?.("disponible")} />}
+      {props.me.role === "ADMIN" && props.onCatalog && <Net label="Mon catalogue" onClick={props.onCatalog} />}
+      {offline !== null && <p className="text-base text-text-muted">Il faut du réseau pour les autres écrans.</p>}
       <SecondaryButton onClick={props.onLogout}>Me déconnecter</SecondaryButton>
     </Screen>
   );

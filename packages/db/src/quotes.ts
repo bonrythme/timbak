@@ -45,6 +45,7 @@ import {
   quoteCounters,
   quoteDocuments,
   quoteLines,
+  quoteLocalDrafts,
   quoteSettings,
   quoteVatTotals,
   quotes,
@@ -227,6 +228,28 @@ async function checkRefs(tx: Tx, input: QuoteDraftInput): Promise<DraftError | n
   return null;
 }
 
+/** Le brouillon enregistré est-il exactement celui envoyé (rejeu d'un envoi dont la réponse s'est perdue) ? */
+async function sameDraft(
+  tx: Tx,
+  id: string,
+  q: { clientId: string | null; site: string | null; note: string | null; validityDays: number; depositBp: number | null },
+  input: QuoteDraftInput,
+): Promise<boolean> {
+  if (q.clientId !== input.clientId || q.site !== input.site || q.note !== input.note || q.validityDays !== input.validityDays || q.depositBp !== input.depositBp) return false;
+  const lines = await tx
+    .select({ catalogItemId: quoteLines.catalogItemId, label: quoteLines.label, unit: quoteLines.unit, qtyMilli: quoteLines.qtyMilli, unitPriceCents: quoteLines.unitPriceCents, vatCategory: quoteLines.vatCategory })
+    .from(quoteLines)
+    .where(eq(quoteLines.quoteId, id))
+    .orderBy(quoteLines.position);
+  return (
+    lines.length === input.lines.length &&
+    lines.every((l, i) => {
+      const x = input.lines[i]!;
+      return l.catalogItemId === x.catalogItemId && l.label === x.label && l.unit === x.unit && l.qtyMilli === x.qtyMilli && l.unitPriceCents === x.unitPriceCents && l.vatCategory === x.vatCategory;
+    })
+  );
+}
+
 async function insertLines(tx: Tx, quoteId: string, input: QuoteDraftInput): Promise<void> {
   if (input.lines.length === 0) return;
   await tx.insert(quoteLines).values(
@@ -256,20 +279,103 @@ export async function createDraft(tx: Tx, input: QuoteDraftInput, userId: string
   return { id: q.id };
 }
 
-/** Enregistre un brouillon en entier (dernier enregistrement gagnant, ADR-008). Le devis est verrouillé d'abord. */
-export async function saveDraft(tx: Tx, id: string, input: QuoteDraftInput): Promise<"OK" | DraftError> {
-  const [q] = await tx.select({ status: quotes.status }).from(quotes).where(eq(quotes.id, id)).for("update");
+/**
+ * Heure de la modification venue d'un appareil (T3.2, ADR-039). Sans `o` (écran en ligne) : maintenant.
+ * `editedAt` est déjà corrigé de l'écart d'horloge par l'appareil ; il est borné à maintenant ici.
+ */
+/** À la milliseconde (précision des dates JavaScript), pour que la garde de version compare des valeurs identiques. */
+const editedAtSql = (at?: Date) =>
+  at ? sql`date_trunc('milliseconds', least(${at.toISOString()}::timestamptz, now()))` : sql`date_trunc('milliseconds', now())`;
+
+export interface DraftClock {
+  editedAt: Date;
+  /** Version du serveur sur laquelle l'appareil a travaillé ; null s'il n'en a jamais reçu (création, réponse perdue). */
+  baseEditedAt: Date | null;
+}
+
+/**
+ * Enregistre un brouillon en entier. Le devis est verrouillé d'abord.
+ * Avec `o` (T3.2) : dernier modifié gagnant (ADR-008) ET garde de version (ADR-039) — une version que
+ * l'appareil n'a jamais vue n'est jamais écrasée ; il en fera une copie.
+ */
+export async function saveDraft(tx: Tx, id: string, input: QuoteDraftInput, o?: DraftClock): Promise<"OK" | DraftError | "VERSION_PLUS_RECENTE"> {
+  const [q] = await tx
+    .select({ status: quotes.status, editedAt: quotes.editedAt, clientId: quotes.clientId, site: quotes.site, note: quotes.note, validityDays: quotes.validityDays, depositBp: quotes.depositBp })
+    .from(quotes)
+    .where(eq(quotes.id, id))
+    .for("update");
   if (!q) return "INTROUVABLE";
   if (q.status !== "BROUILLON") return "PAS_UN_BROUILLON";
+  // La version de départ de l'appareil est la version actuelle : c'est une suite, l'heure (même un peu décalée) ne compte pas.
+  const continues = o?.baseEditedAt != null && o.baseEditedAt.getTime() === q.editedAt.getTime();
+  if (o && !continues && (o.baseEditedAt !== null || o.editedAt.getTime() <= q.editedAt.getTime())) {
+    // Réponse perdue puis même envoi rejoué : rien de différent à garder, donc rien à copier.
+    return (await sameDraft(tx, id, q, input)) ? "OK" : "VERSION_PLUS_RECENTE";
+  }
   const bad = await checkRefs(tx, input);
   if (bad) return bad;
   await tx
     .update(quotes)
-    .set({ clientId: input.clientId, site: input.site, note: input.note, validityDays: input.validityDays, depositBp: input.depositBp, updatedAt: sql`now()` })
+    .set({
+      clientId: input.clientId,
+      site: input.site,
+      note: input.note,
+      validityDays: input.validityDays,
+      depositBp: input.depositBp,
+      updatedAt: sql`now()`,
+      // Une suite avance toujours la version, même si l'heure corrigée de l'appareil est un peu en arrière.
+      editedAt: continues ? sql`greatest(${quotes.editedAt} + interval '1 millisecond', ${editedAtSql(o?.editedAt)})` : editedAtSql(o?.editedAt),
+    })
     .where(eq(quotes.id, id));
   await tx.delete(quoteLines).where(eq(quoteLines.quoteId, id));
   await insertLines(tx, id, input);
   return "OK";
+}
+
+/**
+ * Création idempotente d'un brouillon fait sur un appareil (T3.2, ADR-039). La correspondance
+ * (entreprise, identifiant local) est verrouillée : deux envois simultanés donnent un seul devis.
+ * Rejeu : abandonné → BROUILLON_ABANDONNE ; plus brouillon → PAS_UN_BROUILLON ; sinon la sauvegarde
+ * est appliquée avec les règles de `saveDraft` (une réponse perdue ne fait perdre aucune modification).
+ */
+export async function createDraftOnce(
+  tx: Tx,
+  input: QuoteDraftInput,
+  userId: string,
+  o: DraftClock & { localDraftId: string },
+): Promise<{ id: string; created: boolean } | { error: DraftError | "BROUILLON_ABANDONNE" | "VERSION_PLUS_RECENTE" }> {
+  await tx.insert(quoteLocalDrafts).values({ organizationId: ORG, localDraftId: o.localDraftId }).onConflictDoNothing();
+  const [m] = await tx
+    .select({ quoteId: quoteLocalDrafts.quoteId, discardedAt: quoteLocalDrafts.discardedAt })
+    .from(quoteLocalDrafts)
+    .where(eq(quoteLocalDrafts.localDraftId, o.localDraftId))
+    .for("update");
+  if (!m) throw new Error("createDraftOnce : correspondance introuvable");
+  if (m.discardedAt) return { error: "BROUILLON_ABANDONNE" };
+  if (m.quoteId) {
+    const r = await saveDraft(tx, m.quoteId, input, o);
+    if (r === "INTROUVABLE") return { error: "BROUILLON_ABANDONNE" };
+    return r === "OK" ? { id: m.quoteId, created: false } : { error: r };
+  }
+  const bad = await checkRefs(tx, input);
+  if (bad) return { error: bad };
+  const [q] = await tx
+    .insert(quotes)
+    .values({
+      organizationId: ORG,
+      clientId: input.clientId,
+      site: input.site,
+      note: input.note,
+      validityDays: input.validityDays,
+      depositBp: input.depositBp,
+      createdBy: userId,
+      editedAt: editedAtSql(o.editedAt),
+    })
+    .returning({ id: quotes.id });
+  if (!q) throw new Error("createDraftOnce : devis non créé");
+  await insertLines(tx, q.id, input);
+  await tx.update(quoteLocalDrafts).set({ quoteId: q.id }).where(eq(quoteLocalDrafts.localDraftId, o.localDraftId));
+  return { id: q.id, created: true };
 }
 
 /** Abandon d'un brouillon. Un brouillon qui corrige un devis signé ne s'abandonne pas : l'ancien reste « Remplacé ». */
@@ -278,7 +384,10 @@ export async function deleteDraft(tx: Tx, id: string): Promise<"OK" | "INTROUVAB
   if (!q) return "INTROUVABLE";
   if (q.status !== "BROUILLON") return "PAS_UN_BROUILLON";
   if ((await tx.select({ id: quotes.id }).from(quotes).where(eq(quotes.replacedByQuoteId, id)).limit(1)).length > 0) return "CORRECTION";
+  // T3.2 : la correspondance d'un brouillon fait sur un appareil reste, marquée abandonnée (jamais recréé par un rejeu).
+  const [m] = await tx.select({ local: quoteLocalDrafts.localDraftId }).from(quoteLocalDrafts).where(eq(quoteLocalDrafts.quoteId, id)).for("update");
   await tx.delete(quotes).where(eq(quotes.id, id));
+  if (m) await tx.update(quoteLocalDrafts).set({ discardedAt: sql`now()` }).where(eq(quoteLocalDrafts.localDraftId, m.local));
   return "OK";
 }
 
@@ -328,7 +437,7 @@ async function signBlockers(tx: Tx, q: QuoteRow, lines: LineRow[], vat: VatConte
   return out;
 }
 
-export async function getQuote(tx: Tx, id: string, today: string): Promise<QuoteDetailDto | null> {
+export async function getQuote(tx: Tx, id: string, today: string): Promise<Omit<QuoteDetailDto, "serverTime"> | null> {
   const [q] = await tx.select().from(quotes).where(eq(quotes.id, id));
   if (!q) return null;
   const lines = await loadLines(tx, id);
@@ -379,6 +488,8 @@ export async function getQuote(tx: Tx, id: string, today: string): Promise<Quote
     invoice: q.status === "ACCEPTE" ? await quoteInvoice(tx, id) : null,
     deposits: q.status === "BROUILLON" ? [] : await depositsOfQuote(tx, id, today),
     updatedAt: q.updatedAt.toISOString(),
+    editedAt: q.editedAt.toISOString(),
+    localDraftId: (await tx.select({ l: quoteLocalDrafts.localDraftId }).from(quoteLocalDrafts).where(eq(quoteLocalDrafts.quoteId, id)))[0]?.l ?? null,
     lastEmail: q.status === "BROUILLON" ? null : await lastQuoteEmail(tx, id),
   };
 }

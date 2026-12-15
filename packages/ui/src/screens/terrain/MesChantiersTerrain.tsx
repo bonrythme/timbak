@@ -1,6 +1,8 @@
 import { sortFieldMissions, type FieldMissionDTO } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
+import { FIELD_MISSIONS_KEY, offlineBanner, readThrough, useOfflineTick, useRefreshWhenOnline, type OfflineSession } from "../../offline/session.js";
+import { pendingLabel } from "./terrain-label.js";
 import { frDate } from "../quotes/quote-label.js";
 import { deviceDay } from "./terrain-label.js";
 
@@ -8,25 +10,38 @@ import { deviceDay } from "./terrain-label.js";
  * Accueil du salarié (T3.1, § 4.1) : ses missions ouvertes, aujourd'hui d'abord (date du téléphone). S'il n'en a
  * qu'une, elle s'ouvre directement (au premier chargement seulement).
  */
-export function MesChantiersTerrain(props: { api: ApiClient; userName: string; list: string; none: string; autoOpen: boolean; onOpen: (id: string, only: boolean) => void; onLogout: () => void }) {
+export function MesChantiersTerrain(props: { api: ApiClient; offline: OfflineSession | null; userName: string; list: string; none: string; autoOpen: boolean; onOpen: (id: string, only: boolean) => void; onLogout: () => void }) {
   const [rows, setRows] = useState<FieldMissionDTO[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [since, setSince] = useState<number | null>(null);
+  const refresh = useRefreshWhenOnline(since !== null);
+  const [pending, setPending] = useState(0);
+  const tick = useOfflineTick(props.offline);
 
   useEffect(() => {
     let alive = true;
-    props.api
-      .fieldMissions()
-      .then((r) => {
+    void props.offline?.store.outbox.countPending().then((n) => alive && setPending(n));
+    return () => {
+      alive = false;
+    };
+  }, [tick, props.offline]);
+
+  useEffect(() => {
+    let alive = true;
+    // T3.2 : sans réseau, la liste gardée sur le téléphone (déjà filtrée pour le salarié).
+    readThrough(props.offline, FIELD_MISSIONS_KEY, () => props.api.fieldMissions())
+      .then(({ value: r, fetchedAt, fromCache }) => {
         if (!alive) return;
+        setSince(fromCache ? fetchedAt : null);
         const sorted = sortFieldMissions(r, deviceDay(new Date().toISOString()));
-        if (sorted.length === 1 && props.autoOpen) return props.onOpen(sorted[0]!.id, true);
+        if (sorted.length === 1 && props.autoOpen && refresh === 0) return props.onOpen(sorted[0]!.id, true);
         setRows(sorted);
       })
       .catch((e) => alive && setError(errorMessage(e)));
     return () => {
       alive = false;
     };
-  }, [props.api]);
+  }, [props.api, refresh]);
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-5 bg-chrome-bg p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
@@ -35,6 +50,13 @@ export function MesChantiersTerrain(props: { api: ApiClient; userName: string; l
         <p className="text-base text-text-body">{props.userName}</p>
       </div>
       <h1 className="text-3xl font-semibold text-text-primary">{props.list}</h1>
+      {since !== null && <p role="status" className="text-base text-text-primary">{offlineBanner(since)}</p>}
+      {pendingLabel(pending) && (
+        <p role="status" className="flex items-center gap-2 text-base text-text-primary tabular-nums">
+          <span aria-hidden className="inline-block size-3 rounded-full bg-status-pending" />
+          {pendingLabel(pending)}
+        </p>
+      )}
       {error && <p role="alert" className="text-base text-text-primary">{error}</p>}
       {rows !== null && rows.length === 0 && <p className="text-base text-text-body">{props.none}</p>}
       <ul className="flex flex-col gap-3" aria-label={props.list}>
