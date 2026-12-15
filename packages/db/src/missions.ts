@@ -14,6 +14,8 @@ import {
 } from "@timbak/shared";
 import type { MediaStore } from "./media-store.js";
 import type { Tx } from "./org-context.js";
+import { catalogItems } from "./schema/catalog.js";
+import { fieldReportTranscripts, missionSuggestions } from "./schema/field-ai.js";
 import { fieldReports, missionAssignees, missions } from "./schema/missions.js";
 import { clients, quoteLines, quotes } from "./schema/quotes.js";
 import { users } from "./schema/users.js";
@@ -38,6 +40,7 @@ async function adminRows(tx: Tx, where: ReturnType<typeof sql>): Promise<AdminMi
       clientName: clients.name,
       quoteNumber: quotes.number,
       reportCount: sql<number>`(select count(*)::int from field_reports r where r.mission_id = ${missions.id})`,
+      toReview: sql<boolean>`exists (select 1 from mission_suggestions s where s.mission_id = ${missions.id} and s.state = 'PROPOSEE')`,
     })
     .from(missions)
     .leftJoin(clients, eq(clients.id, missions.clientId))
@@ -52,7 +55,7 @@ async function adminRows(tx: Tx, where: ReturnType<typeof sql>): Promise<AdminMi
     .innerJoin(users, eq(users.id, missionAssignees.userId))
     .where(inArray(missionAssignees.missionId, ids))
     .orderBy(asc(users.displayName));
-  return rows.map(({ m, clientName, quoteNumber, reportCount }) => ({
+  return rows.map(({ m, clientName, quoteNumber, reportCount, toReview }) => ({
     id: m.id,
     title: m.title,
     status: m.status,
@@ -72,6 +75,7 @@ async function adminRows(tx: Tx, where: ReturnType<typeof sql>): Promise<AdminMi
     updatedAt: m.updatedAt.toISOString(),
     assignees: people.filter((p) => p.missionId === m.id).map((p) => ({ id: p.id, name: p.name })),
     reportCount,
+    toReview,
   }));
 }
 
@@ -328,15 +332,50 @@ function isUniqueViolation(e: unknown): boolean {
   return code === "23505";
 }
 
-/** Fil des remontées d'une mission, pour le dirigeant (avec l'auteur ; jamais les octets). */
+/**
+ * Fil des remontées d'une mission, pour le dirigeant (avec l'auteur ; jamais les octets). T3.2 étape 2 : avec le
+ * vocal mis par écrit et sa proposition (tables lisibles par le dirigeant seulement, RLS).
+ */
 export async function listReports(tx: Tx, missionId: string): Promise<AdminReportDTO[]> {
   const rows = await tx
-    .select({ ...reportCols, authorId: fieldReports.authorId, authorName: users.displayName })
+    .select({
+      ...reportCols,
+      authorId: fieldReports.authorId,
+      authorName: users.displayName,
+      tStatus: fieldReportTranscripts.status,
+      tText: fieldReportTranscripts.text,
+      tManualRetryAt: fieldReportTranscripts.manualRetryAt,
+      s: {
+        id: missionSuggestions.id,
+        intent: missionSuggestions.intent,
+        summary: missionSuggestions.summary,
+        statusHint: missionSuggestions.statusHint,
+        incident: missionSuggestions.incident,
+        catalogItemId: missionSuggestions.catalogItemId,
+        state: missionSuggestions.state,
+      },
+      itemLabel: catalogItems.label,
+    })
     .from(fieldReports)
     .innerJoin(users, eq(users.id, fieldReports.authorId))
+    .leftJoin(fieldReportTranscripts, eq(fieldReportTranscripts.reportId, fieldReports.id))
+    .leftJoin(missionSuggestions, eq(missionSuggestions.reportId, fieldReports.id))
+    .leftJoin(catalogItems, eq(catalogItems.id, missionSuggestions.catalogItemId))
     .where(eq(fieldReports.missionId, missionId))
     .orderBy(desc(fieldReports.capturedAt));
-  return rows.map((r) => ({ ...toReport(r), authorId: r.authorId, authorName: r.authorName }));
+  return rows.map((r) => ({
+    ...toReport(r),
+    authorId: r.authorId,
+    authorName: r.authorName,
+    transcript: r.tStatus
+      ? {
+          status: r.tStatus === "FAITE" || r.tStatus === "ECHEC" ? r.tStatus : ("EN_ATTENTE" as const),
+          text: r.tStatus === "FAITE" ? r.tText : null,
+          canRetry: r.tStatus === "ECHEC" && r.tManualRetryAt === null,
+        }
+      : null,
+    suggestion: r.s?.id ? { ...r.s, catalogItemLabel: r.itemLabel ?? null } : null,
+  }));
 }
 
 export async function reportMeta(tx: Tx, missionId: string, reportId: string): Promise<{ id: string; kind: FieldReportKind; mime: string; purgedAt: string | null } | null> {

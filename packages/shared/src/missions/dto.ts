@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { suggestionSchema, transcriptSchema } from "./routing.js";
 import { MAX_PLACE_LENGTH, MAX_STEP_LENGTH, MAX_MISSION_STEPS, MAX_TITLE_LENGTH } from "./from-quote.js";
 import { FIELD_REPORT_KINDS } from "./reports.js";
 import { MISSION_STATUSES } from "./status.js";
@@ -76,7 +77,15 @@ export const fieldMissionSchema = z
 export type FieldMissionDTO = z.infer<typeof fieldMissionSchema>;
 
 /** Remontée vue par le dirigeant : avec l'auteur. */
-export const adminReportSchema = fieldReportSchema.extend({ authorId: z.uuid(), authorName: z.string() }).strict();
+export const adminReportSchema = fieldReportSchema
+  .extend({
+    authorId: z.uuid(),
+    authorName: z.string(),
+    /** T3.2 étape 2 : vocal mis par écrit et sa proposition, pour le dirigeant seulement (jamais dans `fieldReportSchema`). */
+    transcript: transcriptSchema.nullable(),
+    suggestion: suggestionSchema.nullable(),
+  })
+  .strict();
 export type AdminReportDTO = z.infer<typeof adminReportSchema>;
 
 export const adminMissionSchema = z
@@ -100,6 +109,8 @@ export const adminMissionSchema = z
     updatedAt: z.string(),
     assignees: z.array(z.object({ id: z.uuid(), name: z.string() }).strict()),
     reportCount: z.number().int(),
+    /** T3.2 étape 2 : au moins une proposition à valider (mention ambre « À regarder », sans chiffre). */
+    toReview: z.boolean(),
   })
   .strict();
 export type AdminMissionDTO = z.infer<typeof adminMissionSchema>;
