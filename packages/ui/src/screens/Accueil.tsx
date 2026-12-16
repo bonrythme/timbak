@@ -31,7 +31,7 @@ export interface MissingEmailHome {
   firstClientId: string;
 }
 
-export function Accueil(props: { me: Me; offlineSince?: number | null; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; missingEmail?: MissingEmailHome | null; onMissingEmail?: (m: MissingEmailHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onAnalytics?: () => void; onExpenses?: () => void; missionsLabel?: string; onMissions?: () => void; onPlanning?: () => void; onRequests?: () => void; onDocuments?: () => void; onFolders?: () => void; onSearch?: (q: string) => void; onClients?: () => void; onAccountant?: () => void; onLogout: () => void }) {
+export function Accueil(props: { me: Me; offlineSince?: number | null; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; missingEmail?: MissingEmailHome | null; onMissingEmail?: (m: MissingEmailHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onAnalytics?: () => void; onExpenses?: () => void; missionsLabel?: string; onMissions?: () => void; onPlanning?: () => void; onRequests?: () => void; newRequests?: number; onDocuments?: () => void; onFolders?: () => void; onSearch?: (q: string) => void; onClients?: () => void; onAccountant?: () => void; onLogout: () => void }) {
   const o = props.onboarding;
   /** T3.2 (§ 5 bis) : hors connexion, seuls « Mes devis » et les missions restent actifs ; aucune carte. */
   const offline = props.offlineSince ?? null;
@@ -77,6 +77,14 @@ export function Accueil(props: { me: Me; offlineSince?: number | null; onboardin
         </p>
         <p className="text-base text-text-body">Rien ne part sans votre accord.</p>
         <SecondaryButton onClick={props.onActions}>Voir</SecondaryButton>
+      </Card>,
+    );
+  const nouvelles = props.newRequests ?? 0;
+  if (nouvelles > 0 && props.onRequests)
+    cards.push(
+      <Card key="demandes" className="border-status-pending/40">
+        <p className="text-base font-semibold text-status-pending">{nouvelles === 1 ? "1 nouvelle demande" : `${nouvelles} nouvelles demandes`}</p>
+        <SecondaryButton onClick={() => props.onRequests?.()}>Voir</SecondaryButton>
       </Card>,
     );
   const refused = props.refused ?? null;
@@ -173,7 +181,7 @@ export function Accueil(props: { me: Me; offlineSince?: number | null; onboardin
   return (
     <Screen title={`Bonjour ${props.me.user.displayName}`}>
       <p className="text-base text-text-muted">{props.me.organization.name}</p>
-      {/* 3 cartes au maximum, par priorité : TVA obligatoire, actions à valider, factures refusées ou rejetées, relance qui attend l'email du client, déclaration pas partie ou rythme de TVA, factures fournisseurs à regarder, virements à pointer, taux, déclaration URSSAF, seuil de TVA, budget de l'assistant, signature. */}
+      {/* 3 cartes au maximum, par priorité : TVA obligatoire, actions à valider, nouvelles demandes, factures refusées ou rejetées, relance qui attend l'email du client, déclaration pas partie ou rythme de TVA, factures fournisseurs à regarder, virements à pointer, taux, déclaration URSSAF, seuil de TVA, budget de l'assistant, signature. */}
       {offline === null && cards.slice(0, 3)}
       {offline !== null && (
         <p role="status" className="flex items-center gap-2 text-base text-text-body">

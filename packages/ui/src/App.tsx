@@ -94,7 +94,7 @@ type View =
   | { name: "inscription" }
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
-  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; offlineSince?: number | null; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null }
+  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; offlineSince?: number | null; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; newRequests?: number; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null }
   | { name: "client-fiche"; client: ClientDto; back?: View }
   | { name: "clients"; archived: boolean }
   | { name: "client"; id: string }
@@ -746,6 +746,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       const microData = profile && a?.declarationPeriod ? await microHome() : null;
       const toMatch = (await api.bankAvailable().catch(() => null))?.toMatchCount ?? 0;
       const toReview = (await api.einvoiceStatus().catch(() => null))?.toReview ?? 0;
+      const newRequests = (await api.requestsCount().catch(() => null))?.nouvelles ?? 0;
       // Factures rejetées ou refusées par le client, pas encore annulées par un avoir : une carte (T2.4 étape 3b).
       const bad = ((await api.invoices().catch(() => null)) ?? []).filter((i) => needsCorrection(i.einvoice) && i.state !== "ANNULEE_PAR_AVOIR");
       const refused: RefusedHome | null = bad.length > 0 ? { labels: bad.map((i) => (i.einvoice!.label === "REJETEE" ? "REJETEE" : "REFUSEE")), firstId: bad[0]!.id } : null;
@@ -753,7 +754,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       // Relances d'impayés (T2.5) : relances dues dont le client n'a pas d'adresse email.
       const missing = (await api.remindersMissingEmail().catch(() => null))?.items ?? [];
       const missingEmail: MissingEmailHome | null = missing.length > 0 ? { count: missing.length, firstClientId: missing[0]!.clientId } : null;
-      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, refused, missingEmail, reports });
+      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, newRequests, refused, missingEmail, reports });
     } catch (e) {
       // Plus de réseau en cours de route : la personne déjà ouverte continue sur son cache (T3.2).
       const session = offlineRef.current;
@@ -867,6 +868,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           toMatch={view.toMatch ?? 0}
           onBank={bankTab}
           toReview={view.toReview ?? 0}
+          newRequests={view.newRequests ?? 0}
           onReceived={() => setView({ name: "recues" })}
           refused={view.refused ?? null}
           onRefused={(r) => (r.labels.length === 1 ? void openInvoice(r.firstId) : setView({ name: "factures" }))}

@@ -389,3 +389,19 @@ describe("[Répondre au client] / [Poser la question] (REQUEST_REPLY, niveau 2)"
     expect((await rowOf(id)).status).toBe("TRAITEE");
   });
 });
+
+describe("carte d'accueil « N nouvelles demandes »", () => {
+  it("compte les nouvelles seulement (ni ouvertes, ni indésirables, ni d'une autre entreprise) ; salarié 403", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const other = await signup(t);
+    expect((await req(t, "GET", "/requests/count", s.token)).json()).toEqual({ nouvelles: 0 });
+    await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    const opened = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await req(t, "POST", `/requests/${opened}/open`, s.token);
+    await linkRequest(s, [], { wanted: "Gagnez un iPhone", readingState: "INDESIRABLE" });
+    await linkRequest(other, [{ itemId: other.pose, qty: "3" }]);
+    expect((await req(t, "GET", "/requests/count", s.token)).json()).toEqual({ nouvelles: 1 });
+    expect((await req(t, "GET", "/requests/count", s.field)).statusCode).toBe(403);
+  });
+});

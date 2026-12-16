@@ -312,6 +312,7 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     refreshCalendar: (id: string) => call<{ ok: true }>("POST", `/planning/calendars/${id}/refresh`, {}),
     // Demandes entrantes (T4.1 étape 2, ADR-045).
     requests: (ignored = false) => call<ClientRequestListItem[]>("GET", `/requests?etat=${ignored ? "ignorees" : "actives"}`),
+    requestsCount: () => call<{ nouvelles: number }>("GET", "/requests/count"),
     request: (id: string) => call<ClientRequestDetail>("GET", `/requests/${id}`),
     openRequest: (id: string) => call<ClientRequestDetail>("POST", `/requests/${id}/open`, {}),
     ignoreRequest: (id: string) => call<ClientRequestDetail>("POST", `/requests/${id}/ignore`, {}),

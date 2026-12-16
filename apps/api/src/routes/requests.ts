@@ -1,4 +1,5 @@
 import {
+  countNewRequests,
   createClient,
   createDraft,
   getCatalogItem,
@@ -150,6 +151,9 @@ export function requestRoutes(app: FastifyInstance, deps: RequestsDeps): void {
       }),
     );
   });
+
+  /** Carte d'accueil « N nouvelles demandes » (sans pastille rouge). */
+  app.get("/requests/count", { config: ADMIN_ONLY }, async (request) => ({ nouvelles: await run(authOf(request), (tx) => countNewRequests(tx)) }));
 
   app.get("/requests/:id", { config: ADMIN_ONLY }, async (request, reply) => {
     const p = idParams.safeParse(request.params);

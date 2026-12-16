@@ -44,7 +44,7 @@ test("horaires réglés, agenda lu (« Occupé »), créneau libre → chantier 
   await page.getByText("Où trouver cette adresse ?").click();
   expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
   expect(await page.locator("main").innerText()).not.toMatch(FORBIDDEN_WORDS);
-  await expect(page.getByRole("checkbox", { name: "Afficher le titre de la mission dans mon agenda" })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Afficher le titre du chantier dans mon agenda" })).not.toBeChecked();
   await shot(page, "desktop-01-reglages");
 
   // Semaine : rendez-vous simulé demain 10 h – 11 h (heure de Paris) → « Occupé ».

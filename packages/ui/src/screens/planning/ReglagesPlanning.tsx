@@ -226,7 +226,7 @@ export function ReglagesPlanning(props: { api: ApiClient; pack: TradePack | null
         {feed && feed.available && (
           <>
             {!feed.active && <p className="text-base text-status-pending">Lien coupé : votre agenda ne reçoit plus votre planning.</p>}
-            <CheckboxOption label="Afficher le titre de la mission dans mon agenda" checked={feed.showTitles} disabled={busy} onCheckedChange={(v) => void run(async () => setFeed(await props.api.setAgendaFeedTitles(v === true)))} />
+            <CheckboxOption label={`Afficher le titre ${t.ofThe} dans mon agenda`} checked={feed.showTitles} disabled={busy} onCheckedChange={(v) => void run(async () => setFeed(await props.api.setAgendaFeedTitles(v === true)))} />
             {confirm?.kind === "renew" || confirm?.kind === "revoke" ? (
               <div className="flex flex-col gap-2">
                 <p className="text-base text-text-body">L'ancien lien ne marchera plus{confirm.kind === "renew" ? " : il faudra coller le nouveau dans votre agenda" : ""}. Continuer ?</p>

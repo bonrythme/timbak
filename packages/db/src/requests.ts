@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { Db, Tx } from "./org-context.js";
 import { catalogItems } from "./schema/catalog.js";
 import { clients } from "./schema/quotes.js";
@@ -150,8 +150,12 @@ export async function lockRequest(tx: Tx, id: string): Promise<ClientRequestRow 
   return r ? toRow(r) : null;
 }
 
+/** Nouvelles demandes de la carte d'accueil : les « probablement indésirables » ne comptent pas. */
 export async function countNewRequests(tx: Tx): Promise<number> {
-  const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(clientRequests).where(eq(clientRequests.status, "NOUVELLE"));
+  const [r] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(clientRequests)
+    .where(and(eq(clientRequests.status, "NOUVELLE"), ne(clientRequests.readingState, "INDESIRABLE")));
   return r?.n ?? 0;
 }
 
