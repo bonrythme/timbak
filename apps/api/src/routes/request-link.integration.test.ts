@@ -286,4 +286,17 @@ describe("page publique du lien de demande", () => {
     expect(logs).not.toContain('x-demande-token":"');
     expect(logs).not.toContain("Payet");
   });
+
+  it("erreur interne sous /demande (base coupée) : 500 avec les en-têtes de la page (noindex, no-store, nosniff, CSP)", async () => {
+    const broken = new Proxy(app.db, {
+      get(t, k) {
+        if (k === "transaction" || k === "execute" || k === "select") return () => Promise.reject(new Error("base coupée"));
+        return Reflect.get(t, k);
+      },
+    });
+    const t = testServer(broken, new Date(START), { requestLink: LINK });
+    const r = await t.server.inject({ method: "GET", url: "/demande/formulaire", remoteAddress: ip(), headers: { "x-demande-token": "A".repeat(43) } });
+    expect(r.statusCode).toBe(500);
+    expect(r.headers).toMatchObject({ "x-robots-tag": "noindex, nofollow", "referrer-policy": "no-referrer", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": CSP });
+  });
 });

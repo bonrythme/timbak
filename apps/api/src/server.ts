@@ -132,6 +132,15 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   // Aucune erreur interne (requête SQL, paramètres, pile d'appels) ne part vers le client ni dans les journaux.
   app.setErrorHandler((error: FastifyError, request, reply) => {
     const status = typeof error.statusCode === "number" && error.statusCode < 500 ? error.statusCode : 500;
+    // Pages publiques (dépôt T3.3, demande T4.1) : mêmes en-têtes que la page, y compris sur une erreur interne.
+    if (isPublicPage(request.url)) {
+      void reply
+        .header("x-robots-tag", "noindex, nofollow")
+        .header("referrer-policy", "no-referrer")
+        .header("cache-control", "no-store")
+        .header("x-content-type-options", "nosniff")
+        .header("content-security-policy", DEPOT_CSP);
+    }
     if (status >= 500) {
       const cause = (error as { cause?: { code?: unknown } }).cause;
       request.log.error({ errorName: error.name, sqlState: typeof cause?.code === "string" ? cause.code : undefined }, "erreur interne");
@@ -141,14 +150,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     if (status === 413 && request.url.startsWith("/quotes/dictation/audio")) return reply.code(413).send({ error: "TROP_LONG" });
     // Photo ou vocal au-delà du plafond de son type (T3.1).
     if (status === 413 && /^\/missions\/[^/]+\/reports/.test(request.url)) return reply.code(413).send({ error: "TROP_GROS" });
-    // Page de dépôt (T3.3 étape 2) : mêmes en-têtes que la page, réponses simples.
     if (isPublicPage(request.url)) {
-      void reply
-        .header("x-robots-tag", "noindex, nofollow")
-        .header("referrer-policy", "no-referrer")
-        .header("cache-control", "no-store")
-        .header("x-content-type-options", "nosniff")
-        .header("content-security-policy", DEPOT_CSP);
       if (status === 413) return reply.code(413).send({ error: "TROP_GROS" });
       if (status === 415) return reply.code(415).send({ error: "FICHIER_INVALIDE" });
     }
