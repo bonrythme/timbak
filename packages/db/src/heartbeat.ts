@@ -1,6 +1,7 @@
 import { HOME_FAMILY_ORDER, RADAR_THRESHOLDS, addDays, type HomeFamily, type RadarFacts } from "@timbak/shared";
 import { sql } from "drizzle-orm";
 import type { Tx } from "./org-context.js";
+import { withdrawPendingAction } from "./pending-actions.js";
 
 /*
  * Faits du briefing et du radar (T4.2, ADR-046), lus sous RLS. À appeler sous ADMIN ou SYSTEM seulement : un salarié lit
@@ -159,4 +160,39 @@ export async function hideSubjects(tx: Tx, userId: string, family: HomeFamily, s
       VALUES (nullif(current_setting('app.org_id', true), '')::uuid, ${userId}::uuid, ${family}, ${subject}, ${untilDate}::date)
       ON CONFLICT (organization_id, user_id, family, subject) DO UPDATE SET until_date = excluded.until_date`);
   }
+}
+
+/** Mission verrouillée pour [Prévenir le client] : statut et client (nom, email tel qu'enregistré). */
+export async function lockMissionForNotice(tx: Tx, missionId: string): Promise<{ status: string; clientName: string | null; clientEmail: string | null } | null> {
+  const [m] = await rowsOf<{ status: string; client_name: string | null; client_email: string | null }>(
+    tx,
+    sql`SELECT m.status::text AS status, c.name AS client_name, c.email AS client_email
+        FROM missions m LEFT JOIN clients c ON c.id = m.client_id WHERE m.id = ${missionId}::uuid FOR UPDATE OF m`,
+  );
+  return m ? { status: m.status, clientName: m.client_name, clientEmail: m.client_email } : null;
+}
+
+/** Message de report de cette mission créé ce jour local, s'il n'a été ni refusé ni en échec. */
+export async function todaysDelayNotice(tx: Tx, source: string, dayStart: Date, dayEnd: Date): Promise<{ id: string; payloadSha256: string; status: string } | null> {
+  const [a] = await rowsOf<{ id: string; payload_sha256: string; status: string }>(
+    tx,
+    sql`SELECT id, payload_sha256, status::text AS status FROM pending_actions
+        WHERE kind = 'EMAIL' AND source = ${source} AND status NOT IN ('REJECTED', 'FAILED')
+          AND created_at >= ${iso(dayStart)}::timestamptz AND created_at < ${iso(dayEnd)}::timestamptz
+        ORDER BY created_at DESC LIMIT 1`,
+  );
+  return a ? { id: a.id, payloadSha256: a.payload_sha256, status: a.status } : null;
+}
+
+/** Mission close (terminée ou annulée) : un message de report encore « à valider » est retiré. */
+export async function withdrawDelayNotices(tx: Tx, source: string): Promise<void> {
+  const rows = await rowsOf<{ id: string }>(tx, sql`SELECT id FROM pending_actions WHERE kind = 'EMAIL' AND source = ${source} AND status = 'PENDING_APPROVAL'`);
+  for (const r of rows) await withdrawPendingAction(tx, r.id);
+}
+
+/** Nom de l'entreprise (raison sociale sinon nom) et du dirigeant qui signe le message. */
+export async function senderIdentity(tx: Tx, userId: string): Promise<{ companyName: string; senderName: string | null }> {
+  const [o] = await rowsOf<{ company: string }>(tx, sql`SELECT coalesce(nullif(legal_name, ''), name) AS company FROM organizations LIMIT 1`);
+  const [u] = await rowsOf<{ name: string | null }>(tx, sql`SELECT display_name AS name FROM users WHERE id = ${userId}::uuid`);
+  return { companyName: o?.company ?? "", senderName: u?.name ?? null };
 }

@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   applyTransition,
+  delayNoticeSource,
   OPEN_MISSION_STATUSES,
   TransitionError,
   type AdminMissionDTO,
@@ -16,6 +17,7 @@ import {
   MAX_MISSION_SPAN_DAYS,
   zonedToUtc,
 } from "@timbak/shared";
+import { withdrawDelayNotices } from "./heartbeat.js";
 import { orgTerritory } from "./quotes.js";
 import type { MediaStore } from "./media-store.js";
 import type { Tx } from "./org-context.js";
@@ -206,6 +208,8 @@ export async function changeStatus(tx: Tx, id: string, to: MissionStatus, now: D
     throw e;
   }
   await tx.update(missions).set({ ...next, updatedAt: sql`now()` }).where(eq(missions.id, id));
+  // Mission close : le message de report du jour encore à valider n'a plus lieu d'être (T4.2, R5).
+  if (next.status === "TERMINEE" || next.status === "ANNULEE") await withdrawDelayNotices(tx, delayNoticeSource(id));
   return (await getMission(tx, id))!;
 }
 
