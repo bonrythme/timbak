@@ -1,6 +1,8 @@
 # Jamais dans une image (CLAUDE.md, règle 7) : secrets, historique, mémoire du projet, fichiers locaux.
 .env
 .env.*
+**/.env
+**/.env.*
 .git
 .claude
 **/dump.rdb

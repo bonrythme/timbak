@@ -30,6 +30,12 @@ const envNames = (block: string, anchors: Map<string, string>) => {
   for (const m of block.matchAll(/<<: \*([a-z-]+)/g)) for (const n of anchors.get(m[1]!)?.matchAll(/^ {2}([A-Z][A-Z0-9_]*):/gm) ?? []) names.add(n[1]!);
   return names;
 };
+/** Variables passées avec une valeur non vide (`NOM: ""` = vidée exprès, voir compose.prod.yml). */
+const givenNames = (block: string, anchors: Map<string, string>) => {
+  const texts = [block, ...[...block.matchAll(/<<: \*([a-z-]+)/g)].map((m) => anchors.get(m[1]!) ?? "")];
+  const emptied = new Set(texts.flatMap((t) => [...t.matchAll(/^ +([A-Z][A-Z0-9_]*): ""\s*$/gm)].map((m) => m[1]!)));
+  return new Set([...envNames(block, anchors)].filter((n) => !emptied.has(n)));
+};
 /** Ancres `x-…: &nom` définies en tête du fichier. */
 function anchorsOf(yml: string): Map<string, string> {
   const out = new Map<string, string>();
@@ -57,14 +63,26 @@ describe("deploy/compose.prod.yml", () => {
   });
   it("l'API et le worker n'ont ni l'administrateur de la base ni les clés de sauvegarde", () => {
     for (const s of ["api", "worker"]) {
-      const names = envNames(sp.get(s)!, anchors);
+      const names = givenNames(sp.get(s)!, anchors);
       expect(names.has("APP_DATABASE_URL"), s).toBe(true);
       expect([...names].filter((n) => n === "ADMIN_DATABASE_URL" || n === "BACKUP_RECIPIENTS" || n.startsWith("S3_")), s).toEqual([]);
     }
   });
+  it("api et worker vident les accès d'exploitation (Coolify donne toutes les variables à tous les services)", () => {
+    for (const svc of ["api", "worker"]) {
+      const all = envNames(sp.get(svc)!, anchors);
+      const given = givenNames(sp.get(svc)!, anchors);
+      for (const name of ["ADMIN_DATABASE_URL", "POSTGRES_ADMIN_PASSWORD", "S3_ACCESS_KEY", "S3_SECRET_KEY", "BACKUP_RECIPIENTS"]) {
+        expect(all.has(name) && !given.has(name), `${svc} ${name}`).toBe(true);
+      }
+    }
+  });
   it("seuls migrate et ops ont l'administrateur de la base", () => {
-    const withAdmin = [...sp.keys()].filter((s) => envNames(sp.get(s)!, anchors).has("ADMIN_DATABASE_URL"));
+    const withAdmin = [...sp.keys()].filter((s) => givenNames(sp.get(s)!, anchors).has("ADMIN_DATABASE_URL"));
     expect(withAdmin.sort()).toEqual(["migrate", "ops"]);
+  });
+  it("service ops avec init (arrêt propre) en production", () => {
+    expect(sp.get("ops")).toMatch(/^\s+init: true\s*$/m);
   });
   it("migrations une seule fois, avant l'API et le worker", () => {
     const m = sp.get("migrate")!;
@@ -85,7 +103,7 @@ describe("deploy/compose.prod.yml", () => {
     const literal = new Set(["NODE_ENV: production", "TRUST_PROXY: \"1\"", "PORT: \"3000\"", "TZ: Europe/Paris", "POSTGRES_USER: postgres", "POSTGRES_DB: timbak"]);
     for (const file of [prod, ctrl]) {
       for (const m of file.matchAll(/^ +([A-Z][A-Z0-9_]*): (.+)$/gm)) {
-        const ok = /^\$\{[A-Z][A-Z0-9_]*\}$/.test(m[2]!) || literal.has(`${m[1]}: ${m[2]}`);
+        const ok = /^\$\{[A-Z][A-Z0-9_]*\}$/.test(m[2]!) || m[2] === '""' || literal.has(`${m[1]}: ${m[2]}`);
         expect(ok, m[0].trim()).toBe(true);
       }
     }
@@ -118,7 +136,7 @@ describe("Dockerfile et .dockerignore", () => {
   });
   it(".dockerignore écarte secrets, historique et fichiers locaux", () => {
     const lines = new Set(read(".dockerignore").split("\n").map((l) => l.trim()));
-    for (const p of [".env", ".env.*", ".git", ".claude", "**/dump.rdb", "**/node_modules"]) expect(lines.has(p), p).toBe(true);
+    for (const p of [".env", ".env.*", "**/.env", "**/.env.*", ".git", ".claude", "**/dump.rdb", "**/node_modules"]) expect(lines.has(p), p).toBe(true);
   });
 });
 

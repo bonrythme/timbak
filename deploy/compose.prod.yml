@@ -3,6 +3,13 @@
 # Aucun port publié : le proxy de Coolify joint l'API par le réseau interne (domaine api.timbak.app sur le service api).
 
 x-app-env: &app-env
+  # Coolify ajoute toutes les variables de l'application à chaque service : on vide ici les accès réservés
+  # à migrate et ops (l'API et le worker refusent de démarrer s'ils les reçoivent quand même).
+  ADMIN_DATABASE_URL: ""
+  POSTGRES_ADMIN_PASSWORD: ""
+  S3_ACCESS_KEY: ""
+  S3_SECRET_KEY: ""
+  BACKUP_RECIPIENTS: ""
   NODE_ENV: production
   PORT: "3000"
   TRUST_PROXY: "1"
@@ -121,6 +128,7 @@ services:
       context: ..
       target: ops
     command: ["sleep", "infinity"]
+    init: true
     environment:
       TZ: Europe/Paris
       ADMIN_DATABASE_URL: ${ADMIN_DATABASE_URL}
