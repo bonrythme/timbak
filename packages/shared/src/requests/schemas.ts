@@ -121,3 +121,22 @@ export type RequestReading = z.infer<typeof requestReadingSchema>;
 
 /** « Coller un email » (dirigeant). */
 export const pasteRequestSchema = z.object({ text: block(REQUEST_LIMITS.pasteChars).pipe(z.string().min(1)) }).strict();
+
+/** Créneau en heure locale du territoire (« 2026-12-17 », « 09:00 », « 10:00 »). */
+export const localSlotSchema = z.object({ date: z.iso.date(), debut: z.string(), fin: z.string() }).strict();
+export type LocalSlot = z.infer<typeof localSlotSchema>;
+
+/** Détail de la couleur, calculé par le code et gardé avec la demande (montré tel quel au dirigeant). */
+export const lightDetailSchema = z
+  .object({
+    reason: z.enum(["STOCK", "PLANNING", "HORAIRES", "PAS_CLAIR", "VIDE", "NON_RELIE", "QUANTITE"]).nullable(),
+    lines: z.array(z.object({ itemId: z.uuid().nullable(), label: z.string(), qtyMilli: z.number().int().nullable(), unit: z.string().nullable() }).strict()),
+    missing: z.array(z.string()),
+    restockKnown: z.boolean(),
+    slot: localSlotSchema.nullable(),
+    /** Agenda non relu depuis plus de 2 h : à signaler à côté du créneau. */
+    staleAgenda: z.object({ label: z.string(), since: z.string() }).strict().nullable(),
+    question: z.string().nullable(),
+  })
+  .strict();
+export type LightDetail = z.infer<typeof lightDetailSchema>;
