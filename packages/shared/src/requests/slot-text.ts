@@ -16,5 +16,6 @@ export function hourText(hhmm: string): string {
 }
 
 export function slotText(s: LocalSlot): string {
+  if (s.jours && s.jours > 1) return `${s.jours} jours à partir du ${dayText(s.date)}, ${hourText(s.debut)}`;
   return `${dayText(s.date)}, de ${hourText(s.debut)} à ${hourText(s.fin)}`;
 }

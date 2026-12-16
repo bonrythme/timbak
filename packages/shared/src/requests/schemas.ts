@@ -125,7 +125,8 @@ export type RequestReading = z.infer<typeof requestReadingSchema>;
 export const pasteRequestSchema = z.object({ text: block(REQUEST_LIMITS.pasteChars).pipe(z.string().min(1)) }).strict();
 
 /** Créneau en heure locale du territoire (« 2026-12-17 », « 09:00 », « 10:00 »). */
-export const localSlotSchema = z.object({ date: z.iso.date(), debut: z.string(), fin: z.string() }).strict();
+/** `jours` (2 ou plus) : travail de plusieurs journées d'affilée ; `debut` est l'heure du premier jour, `fin` celle du dernier. */
+export const localSlotSchema = z.object({ date: z.iso.date(), debut: z.string(), fin: z.string(), jours: z.number().int().min(2).max(60).optional() }).strict();
 export type LocalSlot = z.infer<typeof localSlotSchema>;
 
 /** Détail de la couleur, calculé par le code et gardé avec la demande (montré tel quel au dirigeant). */

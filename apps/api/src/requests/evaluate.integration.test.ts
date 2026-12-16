@@ -1,4 +1,4 @@
-import { createCatalogItem, createClient, insertClientRequest, organizationTaxSettings, putWorkTime, recordStockMovement, setCatalogItemArchived, withOrgContext, type NewClientRequest, type Tx } from "@timbak/db";
+import { createCatalogItem, createClient, createMission, insertClientRequest, organizationTaxSettings, putWorkTime, recordStockMovement, setCatalogItemArchived, withOrgContext, type NewClientRequest, type Tx } from "@timbak/db";
 import { appDb, ownerDb, seedOrg, type SeededOrg } from "@timbak/db/testing";
 import { afterAll, describe, expect, it } from "vitest";
 import { evaluateRequest } from "./evaluate.js";
@@ -95,17 +95,32 @@ describe("evaluateRequest", () => {
     expect(row?.client_id).toBe(client.id);
   });
 
-  it("3 jours de pose cherchent une journée libre entière", async () => {
+  it("3 jours de pose cherchent 3 journées travaillées libres d'affilée (week-end sauté)", async () => {
     const org = await seedOrg(owner, "EvalDays");
     const item = await as(org, async (tx) => {
       await putWorkTime(tx, { workDays: ["MON", "TUE", "WED", "THU", "FRI"], workHours: { start: "08:00", end: "17:00" } }, { userId: org.adminId, now: NOW });
       const r = await createCatalogItem(tx, { kind: "PRESTATION", label: "Chantier", reference: null, unit: "JOUR", unitPriceCents: 40000, vatCategory: "NORMAL", purchasePriceCents: null, onRequestLink: true }, org.adminId);
       if (!("id" in r)) throw new Error("catalogue");
+      // Vendredi 18 pris une heure : jeudi 17 ne suffit plus pour 3 jours d'affilée.
+      const m = await createMission(tx, { title: "Dépannage", steps: [], scheduledOn: "2026-12-18", startTime: "10:00", durationMinutes: 60 }, org.adminId);
+      if (!("id" in m)) throw new Error("mission");
       return r.id;
     });
     const { id } = await as(org, (tx) => insertClientRequest(tx, request({ items: [{ itemId: item, qty: "3" }], other: null })));
     const ev = await as(org, (tx) => evaluateRequest(tx, id, NOW));
-    // Première journée libre entière après le délai de prévenance : jeudi 17.
-    expect(ev?.detail.slot).toEqual({ date: "2026-12-17", debut: "08:00", fin: "17:00" });
+    // Lundi 21, mardi 22, mercredi 23.
+    expect(ev?.result.light).toBe("VERT");
+    expect(ev?.detail.slot).toEqual({ date: "2026-12-21", debut: "08:00", fin: "17:00", jours: 3 });
+    // 2 jours : jeudi 17 et vendredi 18 ne vont pas ; le week-end ne compte pas → lundi 21.
+    const two = await as(org, (tx) => insertClientRequest(tx, request({ items: [{ itemId: item, qty: "2" }], other: null })));
+    expect((await as(org, (tx) => evaluateRequest(tx, two.id, NOW)))?.detail.slot).toEqual({ date: "2026-12-21", debut: "08:00", fin: "17:00", jours: 2 });
+  });
+
+  it("durée plus longue qu'une journée de travail (10 h pour 9 h) → 2 journées libres, jamais « pas de place » à vie", async () => {
+    const { org, pose } = await setup("EvalLong");
+    const { id } = await as(org, (tx) => insertClientRequest(tx, request({ items: [{ itemId: pose, qty: "10" }], other: null })));
+    const ev = await as(org, (tx) => evaluateRequest(tx, id, NOW));
+    expect(ev?.result.light).toBe("VERT");
+    expect(ev?.detail.slot).toEqual({ date: "2026-12-17", debut: "08:00", fin: "17:00", jours: 2 });
   });
 });

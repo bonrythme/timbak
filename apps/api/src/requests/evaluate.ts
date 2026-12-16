@@ -47,8 +47,13 @@ import {
 
 /** Recherche bornée aux 120 jours d'agenda copiés (ADR-044). */
 const SEARCH_AHEAD_DAYS = 120;
-/** Fenêtre parcourue pour le premier créneau après un délai. */
-const AFTER_SPAN_DAYS = 60;
+/** Fenêtre parcourue pour le premier créneau après un délai : jusqu'au bout des 120 jours copiés. */
+const AFTER_SPAN_DAYS = SEARCH_AHEAD_DAYS;
+const WEEKDAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"] as const;
+const weekdayOf = (date: string) => {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  return WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]!;
+};
 
 const hhmm = (at: Date, territory: Territory) => {
   const m = localMinutes(at, territory);
@@ -138,19 +143,41 @@ export async function evaluateRequest(tx: Tx, requestId: string, now: Date): Pro
   const workTimeKnown = work.workDays.length > 0 && work.workHours !== null;
   const span = searchDuration(basis.lines, rules);
   const dayLength = work.workHours ? Math.max(15, minutesOf(work.workHours.end) - minutesOf(work.workHours.start)) : rules.defaultDurationMinutes;
-  // Plusieurs journées : la première journée libre entière est proposée comme début.
-  const durationMinutes = "days" in span ? dayLength : span.minutes;
+  // Plus long qu'une journée de travail : compté en journées entières (10 h pour une journée de 9 h → 2 journées).
+  const days = "days" in span ? span.days : span.minutes > dayLength ? Math.min(60, Math.ceil(span.minutes / dayLength)) : 0;
+  // Plusieurs journées : autant de journées travaillées entièrement libres, d'affilée (jours non travaillés sautés).
+  const durationMinutes = days > 0 || !("minutes" in span) ? dayLength : span.minutes;
   const horizon = addDays(today, SEARCH_AHEAD_DAYS);
 
   const find = async (fromDay: string, toDay: string): Promise<Slot | null> => {
     const from = fromDay < today ? today : fromDay;
     const to = toDay > horizon ? horizon : toDay;
     if (!workTimeKnown || from > to) return null;
-    const missions = await planningMissions(tx, addDays(from, -1), addDays(to, 1));
-    const agenda = await busyBetween(tx, dayBounds(from, territory).start, dayBounds(to, territory).end);
+    // Un travail de plusieurs jours qui commence dans la période peut finir après : on lit un peu plus loin.
+    const until = days > 1 ? (addDays(to, 2 * days + 7) > horizon ? horizon : addDays(to, 2 * days + 7)) : to;
+    const missions = await planningMissions(tx, addDays(from, -1), addDays(until, 1));
+    const agenda = await busyBetween(tx, dayBounds(from, territory).start, dayBounds(until, territory).end);
     const busy = [...missions.flatMap((m) => missionBusy(m, rules, territory)), ...agenda.map((b) => ({ start: b.start, end: b.end, kind: "AGENDA" as const }))];
-    const slots = freeSlots({ workDays: work.workDays, workHours: work.workHours, rules, busy, from: dayBounds(from, territory).start, to: dayBounds(to, territory).end, durationMinutes, now, territory, max: 1 });
-    return slots[0] ?? null;
+    const slots = freeSlots({ workDays: work.workDays, workHours: work.workHours, rules, busy, from: dayBounds(from, territory).start, to: dayBounds(until, territory).end, durationMinutes, now, territory, max: days > 1 ? 400 : 1 });
+    if (days <= 1) return slots[0] ?? null;
+    const freeDay = new Map(slots.map((s) => [localDate(s.start, territory), s] as const));
+    for (const [date, first] of freeDay) {
+      if (date > to) break;
+      let last = first;
+      let d = date;
+      let n = 1;
+      while (n < days) {
+        d = addDays(d, 1);
+        if (d > until) break;
+        if (!work.workDays.includes(weekdayOf(d))) continue;
+        const next = freeDay.get(d);
+        if (!next) break;
+        last = next;
+        n++;
+      }
+      if (n === days) return { start: first.start, end: last.end };
+    }
+    return null;
   };
 
   const slotInWindow = await find(r.wishedFrom, r.wishedTo);
@@ -167,7 +194,7 @@ export async function evaluateRequest(tx: Tx, requestId: string, now: Date): Pro
     slotInWindow,
     slotFrom: (date) => (after.has(date) ? (after.get(date) ?? null) : null),
   });
-  const slot = "slot" in result && result.slot ? toLocalSlot(result.slot, territory) : null;
+  const slot = "slot" in result && result.slot ? { ...toLocalSlot(result.slot, territory), ...(days > 1 ? { jours: days } : {}) } : null;
   const stale = slot ? staleAgenda(await listCalendarSources(tx), now) : null;
   const detail = lightDetailSchema.parse({
     reason: result.light === "VERT" ? null : result.reason,
