@@ -116,7 +116,7 @@ describe("garde-fou RLS", () => {
     const rows = await owner.db.execute<{ fn: string; owner: string; definer: boolean; config: string[] | null }>(sql`
       select p.proname as fn, pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig as config
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'auth_private'`);
-    expect(rows.length).toBe(5);
+    expect(rows.length).toBe(6);
     for (const r of rows) {
       expect({ fn: r.fn, owner: r.owner, definer: r.definer, searchPath: r.config?.some((c) => c.startsWith("search_path=")) }).toEqual({
         fn: r.fn,
@@ -208,6 +208,50 @@ describe("garde-fou RLS", () => {
     expect(pol.map((x) => x.cmd)).toEqual(["SELECT"]);
   });
 
+  it("conservation : la liste des entreprises appartient à timbak_jobs, lit des dates et des identifiants seulement (T4.3 1b, ADR-048)", async () => {
+    const rows = await owner.db.execute<{ fn: string; owner: string; definer: boolean; config: string[] | null }>(sql`
+      select p.proname as fn, pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig as config
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'conservation_private' order by p.proname`);
+    expect(rows.map((r) => r.fn)).toEqual(["orgs_with_conservation_work"]);
+    for (const r of rows) {
+      expect({ owner: r.owner, definer: r.definer, searchPath: r.config?.some((c) => c.startsWith("search_path=")) }).toEqual({ owner: "timbak_jobs", definer: true, searchPath: true });
+    }
+    const pub = await owner.db.execute<{ ok: boolean }>(sql`select has_function_privilege('public', 'conservation_private.orgs_with_conservation_work(timestamptz)', 'EXECUTE') as ok`);
+    expect(pub[0]?.ok).toBe(false);
+    const cols = await owner.db.execute<{ c: string }>(sql`
+      select table_name || '.' || column_name as c from information_schema.column_privileges
+      where grantee = 'timbak_jobs' and table_name in ('missions', 'external_documents', 'external_document_versions', 'external_document_files', 'conservation_notices') order by 1`);
+    expect(cols.map((c) => c.c)).toEqual([
+      "conservation_notices.cancelled_at",
+      "conservation_notices.done_at",
+      "conservation_notices.organization_id",
+      "external_document_files.organization_id",
+      "external_document_files.purged_at",
+      "external_document_files.version_id",
+      "external_document_versions.document_id",
+      "external_document_versions.id",
+      "external_document_versions.organization_id",
+      "external_document_versions.signed_at",
+      "external_documents.created_at",
+      "external_documents.folder_file_id",
+      "external_documents.id",
+      "external_documents.organization_id",
+      "missions.client_id",
+      "missions.closed_at",
+      "missions.id",
+      "missions.organization_id",
+      "missions.status",
+    ]);
+  });
+
+  it("comptes jamais confirmés : fonction de timbak_auth, qui n'efface que codes, personnes et entreprises (ADR-048)", async () => {
+    const del = await owner.db.execute<{ t: string }>(sql`
+      select table_name as t from information_schema.role_table_grants where grantee = 'timbak_auth' and privilege_type = 'DELETE' order by 1`);
+    expect(del.map((d) => d.t)).toEqual(["login_codes", "organizations", "users"]);
+    const pub = await owner.db.execute<{ ok: boolean }>(sql`select has_function_privilege('public', 'auth_private.purge_unconfirmed_accounts(timestamptz)', 'EXECUTE') as ok`);
+    expect(pub[0]?.ok).toBe(false);
+  });
+
   it("toute fonction SECURITY DEFINER de la base figure sur la liste déclarée (ADR-042)", async () => {
     const rows = await owner.db.execute<{ fn: string }>(sql`
       select n.nspname || '.' || p.proname as fn from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -215,6 +259,7 @@ describe("garde-fou RLS", () => {
     expect(rows.map((r) => r.fn)).toEqual([
       "actions_private.lost_wakeups",
       "actions_private.mark_uncertain",
+      "auth_private.purge_unconfirmed_accounts",
       "auth_private.redeem_pairing_code",
       "auth_private.request_login_code",
       "auth_private.resolve_session",
@@ -222,6 +267,7 @@ describe("garde-fou RLS", () => {
       "auth_private.verify_login_code",
       "calendar_private.orgs_with_sources",
       "calendar_private.resolve_feed",
+      "conservation_private.orgs_with_conservation_work",
       "depot_private.depot_resolve",
       "einvoice_private.activations_since",
       "einvoice_private.orgs_to_sync",
