@@ -1,11 +1,45 @@
 import type { ReactNode } from "react";
+import { useLayout, type Layout } from "../shell/layout.js";
+import { Logo, Mark } from "./brand.js";
+
+/**
+ * Marque en tête d'écran (T4.4) : logo centré à l'entrée (connexion, parcours), monogramme + « TIMBAK » sur téléphone,
+ * rien sur ordinateur large (le logo est dans la barre latérale).
+ */
+export function BrandHeader({ layout, aside }: { layout: Layout; aside?: ReactNode }) {
+  if (layout === "shell") return aside ? <div className="flex justify-end">{aside}</div> : null;
+  if (layout === "entry")
+    return (
+      <div className="flex flex-col items-center gap-4">
+        <Logo height={34} />
+        {aside && <div className="self-end">{aside}</div>}
+      </div>
+    );
+  return (
+    <div className="flex items-center justify-between">
+      <p className="flex items-center gap-2 text-base font-semibold tracking-wide text-text-secondary">
+        <Mark size={20} decorative />
+        TIMBAK
+      </p>
+      {aside}
+    </div>
+  );
+}
+
+/** Classes de la zone d'écran : colonne centrée (téléphone, entrée) ou zone de droite de la coque (ordinateur large). */
+export function screenClass(layout: Layout, wide = false): string {
+  return layout === "shell"
+    ? "flex w-full max-w-[1200px] flex-col gap-6 px-10 py-8"
+    : `mx-auto flex min-h-screen w-full ${wide ? "max-w-md md:max-w-5xl" : "max-w-md"} flex-col gap-6 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]`;
+}
 
 /** Écran centré, une seule intention. */
 export function Screen({ title, children }: { title: string; children: ReactNode }) {
+  const layout = useLayout();
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center gap-6 p-6">
-      <p className="text-base font-semibold tracking-wide text-text-muted">Timbak</p>
-      <h1 className="text-3xl font-semibold text-text-primary">{title}</h1>
+    <main className={layout === "shell" ? screenClass(layout) : "mx-auto flex min-h-screen w-full max-w-md flex-col justify-center gap-6 p-6"}>
+      <BrandHeader layout={layout} />
+      <h1 className={`${layout === "shell" ? "text-[28px] leading-tight" : "text-3xl"} font-semibold text-text-primary`}>{title}</h1>
       {children}
     </main>
   );

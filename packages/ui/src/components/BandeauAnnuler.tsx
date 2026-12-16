@@ -13,7 +13,7 @@ export interface Scheduled {
  * un par envoi en attente. Pour un envoi, le délai réel est tenu par le serveur ; pour une saisie de stock (T2.1),
  * c'est l'écran qui attend la fin du délai avant d'enregistrer.
  */
-export function BandeauAnnuler(props: { scheduled: Scheduled[]; message: { text: string; tone: "ok" | "info" } | null; onCancel: (id: string) => void; onElapsed: (id: string) => void }) {
+export function BandeauAnnuler(props: { scheduled: Scheduled[]; message: { text: string; tone: "ok" | "info" } | null; onCancel: (id: string) => void; onElapsed: (id: string) => void; /** Barre latérale affichée (T4.4) : centré sur la zone de contenu. */ offsetLeft?: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (props.scheduled.length === 0) return;
@@ -26,7 +26,7 @@ export function BandeauAnnuler(props: { scheduled: Scheduled[]; message: { text:
 
   if (props.scheduled.length === 0 && !props.message) return null;
   return (
-    <div className="fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <div className={`fixed right-0 bottom-0 ${props.offsetLeft ? "left-[var(--sidebar-width)]" : "left-0"} z-50 flex flex-col items-center gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]`}>
       {props.scheduled.map((s) => {
         // Lu à chaque rendu (toutes les 200 ms) : jamais plus de 5, jamais moins de 1.
         const seconds = Math.min(5, Math.max(1, Math.ceil((s.deadline - Date.now()) / 1000)));

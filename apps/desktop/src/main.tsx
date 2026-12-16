@@ -10,6 +10,6 @@ if (!root) throw new Error("Élément #root introuvable");
 
 createRoot(root).render(
   <StrictMode>
-    <App apiUrl={apiUrl} />
+    <App apiUrl={apiUrl} layout="desktop" />
   </StrictMode>,
 );

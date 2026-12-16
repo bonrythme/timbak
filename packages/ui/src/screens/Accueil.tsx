@@ -28,7 +28,7 @@ export interface MissingEmailHome {
   firstClientId: string;
 }
 
-export function Accueil(props: { me: Me; offlineSince?: number | null; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; home?: HomeDto | null; pack?: TradePack | null; onTarget: (t: HomeTarget) => void; onHide?: (c: HomeCandidate) => void; onMore?: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null; onAnalytics?: () => void; onExpenses?: () => void; missionsLabel?: string; onMissions?: () => void; onPlanning?: () => void; onRequests?: () => void; newRequests?: number; onDocuments?: () => void; onFolders?: () => void; onSearch?: (q: string) => void; onClients?: () => void; onAccountant?: () => void; onLogout: () => void }) {
+export function Accueil(props: { me: Me; offlineSince?: number | null; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; home?: HomeDto | null; pack?: TradePack | null; onTarget: (t: HomeTarget) => void; onHide?: (c: HomeCandidate) => void; onMore?: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null; onAnalytics?: () => void; onExpenses?: () => void; missionsLabel?: string; onMissions?: () => void; onPlanning?: () => void; onRequests?: () => void; newRequests?: number; onDocuments?: () => void; onFolders?: () => void; onSearch?: (q: string) => void; onClients?: () => void; onAccountant?: () => void; onLogout: () => void; /** Barre latérale affichée (T4.4) : elle remplace les boutons de navigation et la recherche. */ inShell?: boolean }) {
   /** T3.2 (§ 5 bis) : hors connexion, seuls « Mes devis » et les missions restent actifs ; aucune carte. */
   const offline = props.offlineSince ?? null;
   const Net = ({ label, onClick }: { label: string; onClick: () => void }) =>
@@ -73,38 +73,42 @@ export function Accueil(props: { me: Me; offlineSince?: number | null; onboardin
           {offlineBanner(offline)}
         </p>
       )}
-      {props.me.role === "ADMIN" && props.onSearch && offline === null && (
-        <input
-          type="search"
-          aria-label={CLIENTS_TEXT.searchLabel}
-          placeholder={CLIENTS_TEXT.searchPlaceholder}
-          value=""
-          onChange={(e) => props.onSearch?.(e.target.value)}
-          className="min-h-12 w-full rounded-[var(--radius-inner)] border border-[var(--border-card)] bg-chrome-surface px-4 text-base text-text-primary outline-none focus:border-accent-primary"
-        />
+      {!props.inShell && (
+        <>
+        {props.me.role === "ADMIN" && props.onSearch && offline === null && (
+          <input
+            type="search"
+            aria-label={CLIENTS_TEXT.searchLabel}
+            placeholder={CLIENTS_TEXT.searchPlaceholder}
+            value=""
+            onChange={(e) => props.onSearch?.(e.target.value)}
+            className="min-h-12 w-full rounded-[var(--radius-inner)] border border-[var(--border-card)] bg-chrome-surface px-4 text-base text-text-primary outline-none focus:border-accent-primary"
+          />
+        )}
+        {props.me.role === "ADMIN" && (
+          <PrimaryButton type="button" onClick={props.onTeam} disabled={offline !== null}>
+            Mon équipe
+          </PrimaryButton>
+        )}
+        {props.me.role === "ADMIN" && props.onMissions && <SecondaryButton onClick={props.onMissions}>{props.missionsLabel ?? "Mes missions"}</SecondaryButton>}
+        {props.me.role === "ADMIN" && props.onPlanning && <SecondaryButton onClick={props.onPlanning}>Mon planning</SecondaryButton>}
+        {props.me.role === "ADMIN" && props.onRequests && <Net label="Demandes" onClick={props.onRequests} />}
+        {props.me.role === "ADMIN" && props.onQuotes && <SecondaryButton onClick={props.onQuotes}>Mes devis</SecondaryButton>}
+        {props.me.role === "ADMIN" && props.onClients && <Net label={CLIENTS_TEXT.listTitle} onClick={props.onClients} />}
+        {props.me.role === "ADMIN" && props.onInvoices && <Net label="Mes factures" onClick={props.onInvoices} />}
+        {props.me.role === "ADMIN" && props.onAnalytics && <Net label="Analyse d'activité" onClick={props.onAnalytics} />}
+        {props.me.role === "ADMIN" && props.onExpenses && <Net label="Mes frais" onClick={props.onExpenses} />}
+        {props.me.role === "ADMIN" && props.micro && props.onFigures && <Net label="Mes chiffres" onClick={() => props.onFigures?.("recettes")} />}
+        {props.me.role === "ADMIN" && props.onReceived && <Net label="Factures reçues" onClick={props.onReceived} />}
+        {props.me.role === "ADMIN" && props.onBank && <Net label="Ma banque" onClick={() => props.onBank?.("disponible")} />}
+        {props.me.role === "ADMIN" && props.onCatalog && <Net label="Mon catalogue" onClick={props.onCatalog} />}
+        {props.me.role === "ADMIN" && props.onFolders && <Net label="Dossiers administratifs" onClick={props.onFolders} />}
+        {props.me.role === "ADMIN" && props.onDocuments && <Net label="Signer un document" onClick={props.onDocuments} />}
+        {props.me.role === "ADMIN" && props.onAccountant && <Net label={CLIENTS_TEXT.accountant} onClick={props.onAccountant} />}
+        {offline !== null && <p className="text-base text-text-muted">Il faut du réseau pour les autres écrans.</p>}
+        <SecondaryButton onClick={props.onLogout}>Me déconnecter</SecondaryButton>
+        </>
       )}
-      {props.me.role === "ADMIN" && (
-        <PrimaryButton type="button" onClick={props.onTeam} disabled={offline !== null}>
-          Mon équipe
-        </PrimaryButton>
-      )}
-      {props.me.role === "ADMIN" && props.onMissions && <SecondaryButton onClick={props.onMissions}>{props.missionsLabel ?? "Mes missions"}</SecondaryButton>}
-      {props.me.role === "ADMIN" && props.onPlanning && <SecondaryButton onClick={props.onPlanning}>Mon planning</SecondaryButton>}
-      {props.me.role === "ADMIN" && props.onRequests && <Net label="Demandes" onClick={props.onRequests} />}
-      {props.me.role === "ADMIN" && props.onQuotes && <SecondaryButton onClick={props.onQuotes}>Mes devis</SecondaryButton>}
-      {props.me.role === "ADMIN" && props.onClients && <Net label={CLIENTS_TEXT.listTitle} onClick={props.onClients} />}
-      {props.me.role === "ADMIN" && props.onInvoices && <Net label="Mes factures" onClick={props.onInvoices} />}
-      {props.me.role === "ADMIN" && props.onAnalytics && <Net label="Analyse d'activité" onClick={props.onAnalytics} />}
-      {props.me.role === "ADMIN" && props.onExpenses && <Net label="Mes frais" onClick={props.onExpenses} />}
-      {props.me.role === "ADMIN" && props.micro && props.onFigures && <Net label="Mes chiffres" onClick={() => props.onFigures?.("recettes")} />}
-      {props.me.role === "ADMIN" && props.onReceived && <Net label="Factures reçues" onClick={props.onReceived} />}
-      {props.me.role === "ADMIN" && props.onBank && <Net label="Ma banque" onClick={() => props.onBank?.("disponible")} />}
-      {props.me.role === "ADMIN" && props.onCatalog && <Net label="Mon catalogue" onClick={props.onCatalog} />}
-      {props.me.role === "ADMIN" && props.onFolders && <Net label="Dossiers administratifs" onClick={props.onFolders} />}
-      {props.me.role === "ADMIN" && props.onDocuments && <Net label="Signer un document" onClick={props.onDocuments} />}
-      {props.me.role === "ADMIN" && props.onAccountant && <Net label={CLIENTS_TEXT.accountant} onClick={props.onAccountant} />}
-      {offline !== null && <p className="text-base text-text-muted">Il faut du réseau pour les autres écrans.</p>}
-      <SecondaryButton onClick={props.onLogout}>Me déconnecter</SecondaryButton>
     </Screen>
   );
 }
