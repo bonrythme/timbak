@@ -9,7 +9,7 @@ export const STUCK_EXECUTING_MS = 600_000;
 /** Une action validée dont le réveil n'est pas venu depuis plus longtemps est replanifiée. */
 export const LOST_WAKEUP_MS = 60_000;
 
-export const ACTION_KINDS = ["EMAIL", "QUOTE_EMAIL", "INVOICE_EMAIL", "INVOICE_REMINDER", "DOCUMENT_EMAIL", "DEPOT_EMAIL"] as const;
+export const ACTION_KINDS = ["EMAIL", "QUOTE_EMAIL", "INVOICE_EMAIL", "INVOICE_REMINDER", "DOCUMENT_EMAIL", "DEPOT_EMAIL", "REQUEST_REPLY"] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
 export const ACTION_OUTCOMES = ["REFUSE", "ERREUR", "INCERTAIN"] as const;
 export type ActionOutcome = (typeof ACTION_OUTCOMES)[number];
@@ -159,6 +159,35 @@ export const depotEmailPayloadSchema = z
   .strict();
 export type DepotEmailPayload = z.infer<typeof depotEmailPayloadSchema>;
 
+/**
+ * Réponse à une demande entrante (T4.1 étape 2, PR 2b, ADR-045). Texte proposé par le code (créneau calculé, ou question
+ * filtrée), retouchable par le dirigeant **avant** la mise « À valider », figé ensuite (pas dans `ADJUSTABLE_KINDS` :
+ * le texte est lié au créneau). Le créneau (heure locale pour l'écran, instants pour la revérification) est revérifié
+ * à la validation ; pris → `409 CRENEAU_PRIS`. Jamais proposé à l'IA (aucun outil).
+ */
+export const requestReplySlotSchema = z
+  .object({
+    date: z.iso.date(),
+    debut: z.string().regex(/^\d{2}:\d{2}$/),
+    fin: z.string().regex(/^\d{2}:\d{2}$/),
+    jours: z.number().int().min(2).max(60).optional(),
+    startsAt: z.iso.datetime(),
+    endsAt: z.iso.datetime(),
+  })
+  .strict();
+export type RequestReplySlot = z.infer<typeof requestReplySlotSchema>;
+export const requestReplyPayloadSchema = z
+  .object({
+    requestId: z.uuid(),
+    to: z.email().max(254),
+    toName: line(100).optional(),
+    subject: emailSubjectSchema,
+    text: emailTextSchema,
+    slot: requestReplySlotSchema.nullable(),
+  })
+  .strict();
+export type RequestReplyPayload = z.infer<typeof requestReplyPayloadSchema>;
+
 /** Types d'action dont le dirigeant peut ajuster l'objet et le texte. */
 export const ADJUSTABLE_KINDS = ["EMAIL", "INVOICE_REMINDER", "DEPOT_EMAIL"] as const satisfies readonly ActionKind[];
 
@@ -169,6 +198,7 @@ export const actionPayloadSchemas = {
   INVOICE_REMINDER: invoiceReminderPayloadSchema,
   DOCUMENT_EMAIL: documentEmailPayloadSchema,
   DEPOT_EMAIL: depotEmailPayloadSchema,
+  REQUEST_REPLY: requestReplyPayloadSchema,
 } as const satisfies Record<ActionKind, z.ZodType>;
 export type ActionPayloadOf<K extends ActionKind> = z.infer<(typeof actionPayloadSchemas)[K]>;
 export type ActionPayload = ActionPayloadOf<ActionKind>;
@@ -190,6 +220,7 @@ export const pendingActionDtoSchema = z.discriminatedUnion("kind", [
   z.object({ ...actionDtoBase, kind: z.literal("DOCUMENT_EMAIL"), payload: documentEmailPayloadSchema }).strict(),
   /** `linkUrl` : adresse du lien calculée à la lecture ; null = lien plus valable (pas de bouton [Valider]). */
   z.object({ ...actionDtoBase, kind: z.literal("DEPOT_EMAIL"), payload: depotEmailPayloadSchema, linkUrl: z.string().nullable() }).strict(),
+  z.object({ ...actionDtoBase, kind: z.literal("REQUEST_REPLY"), payload: requestReplyPayloadSchema }).strict(),
 ]);
 export type PendingActionDto = z.infer<typeof pendingActionDtoSchema>;
 

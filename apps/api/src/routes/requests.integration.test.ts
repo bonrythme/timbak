@@ -1,7 +1,8 @@
-import { clientRequests, clients, insertClientRequest, putWorkTime, quotes, withOrgContext, type NewClientRequest } from "@timbak/db";
+import { clientRequests, clients, insertClientRequest, pendingActions, putWorkTime, quotes, withOrgContext, type NewClientRequest } from "@timbak/db";
 import { appDb, ownerDb } from "@timbak/db/testing";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
+import { processActionJob } from "../actions/process-job.js";
 import { createFakeLlm, type Llm } from "../providers/llm.js";
 import { evaluateRequest } from "../requests/evaluate.js";
 import { runRequestReading } from "../requests/read-job.js";
@@ -230,5 +231,161 @@ describe("écran « Demandes » : routes du dirigeant", () => {
     const z = (await req(t, "POST", "/clients", s.token, { name: "Zoé Payet", email: null, phone: "+33 6 12 34 56 78", addressLine1: null, addressLine2: null, postalCode: null, city: null })).json().id as string;
     const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
     expect((await req(t, "GET", `/requests/${id}`, s.token)).json()).toMatchObject({ clientId: z });
+  });
+});
+
+describe("[Répondre au client] / [Poser la question] (REQUEST_REPLY, niveau 2)", () => {
+  const confirm = (t: T, s: { token: string }, id: string, email: string | null = "payet@exemple.fr") =>
+    req(t, "PUT", `/requests/${id}/contact`, s.token, { name: "Mme Payet", email, phone: "06 12 34 56 78", address: null });
+  const actionRow = async (id: string) => (await owner.db.select().from(pendingActions).where(eq(pendingActions.id, id)))[0]!;
+  async function runLast(t: T) {
+    t.clock.now = new Date(t.clock.now.getTime() + 5_000);
+    const job = [...t.scheduler.jobs.values()].at(-1)!.job;
+    return processActionJob({ db: app.db, email: t.email, now: () => t.clock.now }, job);
+  }
+
+  it("email non confirmé → 400 EMAIL_A_CONFIRMER ; salarié 403 ; autre entreprise 404", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const other = await signup(t);
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    expect((await req(t, "GET", `/requests/${id}/reply`, s.token)).json()).toEqual({ error: "EMAIL_A_CONFIRMER" });
+    expect((await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: "Votre demande", text: "Bonjour", slotStartsAt: null })).statusCode).toBe(400);
+    await confirm(t, s, id, null);
+    expect((await req(t, "GET", `/requests/${id}/reply`, s.token)).json().error).toBe("EMAIL_A_CONFIRMER");
+    for (const [m, u, p] of [["GET", `/requests/${id}/reply`], ["POST", `/requests/${id}/reply`, { subject: "a", text: "b", slotStartsAt: null }], ["POST", `/requests/${id}/reply/next`, { actionId: crypto.randomUUID() }]] as const) {
+      expect((await req(t, m, u, s.field, p)).statusCode, u).toBe(403);
+      expect((await req(t, m, u, other.token, p)).statusCode, u).toBe(404);
+    }
+  });
+
+  it("créneau proposé, texte retouché avant « À valider » → action figée exacte ; [Valider] → envoi après 5 s → demande traitée", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, id);
+    const p = (await req(t, "GET", `/requests/${id}/reply`, s.token)).json();
+    expect(p).toMatchObject({ kind: "CRENEAU", to: "payet@exemple.fr", toName: "Mme Payet", subject: "Votre demande" });
+    expect(p.slot).toMatchObject({ date: "2026-12-17", debut: "08:00", fin: "09:00", startsAt: "2026-12-17T07:00:00.000Z", endsAt: "2026-12-17T08:00:00.000Z" });
+    expect(p.text).toBe("Bonjour Mme Payet,\n\nMerci pour votre demande. Je vous propose le jeudi 17 décembre à 8 h 00.\n\nCela vous convient-il ?\n\nBien cordialement,\nCarrelage du Sud");
+    expect(p.text).not.toMatch(/€|45,67/);
+    expect((await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: "Votre demande", text: "a\u0007b", slotStartsAt: p.slot.startsAt })).statusCode).toBe(400);
+
+    const text = p.text.replace("Cela vous convient-il ?", "Je serai là à l'heure.");
+    const created = await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: "Votre demande de carrelage", text, slotStartsAt: p.slot.startsAt });
+    expect(created.statusCode).toBe(201);
+    const { actionId, payloadSha256 } = created.json() as { actionId: string; payloadSha256: string };
+    const list = (await req(t, "GET", "/actions", s.token)).json();
+    expect(list.toApprove).toHaveLength(1);
+    expect(list.toApprove[0]).toMatchObject({ id: actionId, kind: "REQUEST_REPLY", payload: { requestId: id, to: "payet@exemple.fr", toName: "Mme Payet", subject: "Votre demande de carrelage", text, slot: p.slot } });
+    // Figée : pas d'ajustement après coup.
+    expect((await req(t, "PUT", `/actions/${actionId}`, s.token, { subject: "x", text: "y" })).statusCode).toBe(409);
+
+    expect((await req(t, "POST", `/actions/${actionId}/approve`, s.token, { payloadSha256 })).statusCode).toBe(200);
+    const before = t.email.sentEmails.length;
+    expect(await runLast(t)).toBe("DONE");
+    expect(t.email.sentEmails.length).toBe(before + 1);
+    expect(t.email.sentEmails.at(-1)).toMatchObject({ to: "payet@exemple.fr", subject: "Votre demande de carrelage", text });
+    expect((await rowOf(id)).status).toBe("TRAITEE");
+  });
+
+  it("créneau pris entre-temps → 409 CRENEAU_PRIS, l'action reste « À valider » ; [Proposer le créneau suivant] retire l'ancienne", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, id);
+    const p = (await req(t, "GET", `/requests/${id}/reply`, s.token)).json();
+    const { actionId, payloadSha256 } = (await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: p.slot.startsAt })).json();
+    await req(t, "POST", "/missions", s.token, { title: "Cuisine", steps: [], assignees: [], scheduledOn: "2026-12-17", startTime: "08:00", durationMinutes: 60 });
+    const r = await req(t, "POST", `/actions/${actionId}/approve`, s.token, { payloadSha256 });
+    expect(r.statusCode).toBe(409);
+    expect(r.json().error).toBe("CRENEAU_PRIS");
+    expect((await actionRow(actionId)).status).toBe("PENDING_APPROVAL");
+    expect(t.scheduler.jobs.size).toBe(0);
+
+    const next = await req(t, "POST", `/requests/${id}/reply/next`, s.token, { actionId });
+    expect(next.statusCode).toBe(200);
+    expect((await actionRow(actionId)).status).toBe("REJECTED");
+    const n = next.json();
+    expect(n.slot.startsAt).not.toBe(p.slot.startsAt);
+    expect(n.text).not.toContain("à 8 h 00");
+    // Rien n'est créé tant que le dirigeant n'a pas relu le nouveau texte.
+    expect((await req(t, "GET", "/actions", s.token)).json().toApprove).toHaveLength(0);
+    // Une action d'une autre demande ou déjà traitée : refusée.
+    expect((await req(t, "POST", `/requests/${id}/reply/next`, s.token, { actionId })).statusCode).toBe(409);
+  });
+
+  it("créneau changé entre la proposition et « À valider » → 409 CRENEAU_PRIS ; nouvelle réponse → l'ancienne pas encore validée est retirée", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, id);
+    const p = (await req(t, "GET", `/requests/${id}/reply`, s.token)).json();
+    const first = (await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: p.slot.startsAt })).json();
+    const second = await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: p.slot.startsAt });
+    expect(second.statusCode).toBe(201);
+    expect((await actionRow(first.actionId)).status).toBe("REJECTED");
+    expect((await req(t, "GET", "/actions", s.token)).json().toApprove).toHaveLength(1);
+    await req(t, "POST", "/missions", s.token, { title: "Cuisine", steps: [], assignees: [], scheduledOn: "2026-12-17", startTime: "08:00", durationMinutes: 60 });
+    const stale = await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: p.slot.startsAt });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error).toBe("CRENEAU_PRIS");
+    expect((await req(t, "GET", "/actions", s.token)).json().toApprove[0].id).toBe(second.json().actionId);
+  });
+
+  it("[Annuler] dans les 5 s → rien ne part ; email corrigé ou demande effacée avant l'envoi → rien ne part", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, id);
+    const p = (await req(t, "GET", `/requests/${id}/reply`, s.token)).json();
+    const a = (await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: p.slot.startsAt })).json();
+    expect((await req(t, "POST", `/actions/${a.actionId}/approve`, s.token, { payloadSha256: a.payloadSha256 })).statusCode).toBe(200);
+    expect((await req(t, "POST", `/actions/${a.actionId}/approve`, s.token, { payloadSha256: a.payloadSha256 })).statusCode).toBe(409);
+    expect((await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: p.slot.startsAt })).json().error).toBe("REPONSE_EN_COURS");
+    const cancelledJob = [...t.scheduler.jobs.values()].at(-1)!.job;
+    expect((await req(t, "POST", `/actions/${a.actionId}/cancel`, s.token)).statusCode).toBe(200);
+    const before = t.email.sentEmails.length;
+    t.clock.now = new Date(t.clock.now.getTime() + 5_000);
+    expect(await processActionJob({ db: app.db, email: t.email, now: () => t.clock.now }, cancelledJob)).toBe("SKIPPED");
+    expect(t.email.sentEmails.length).toBe(before);
+    expect((await rowOf(id)).status).not.toBe("TRAITEE");
+
+    // Email corrigé après la mise « À valider » : l'action ne part pas vers l'ancienne adresse.
+    expect((await req(t, "POST", `/actions/${a.actionId}/approve`, s.token, { payloadSha256: a.payloadSha256 })).statusCode).toBe(200);
+    await confirm(t, s, id, "autre@exemple.fr");
+    expect(await runLast(t)).toBe("FAILED");
+    expect(t.email.sentEmails.length).toBe(before);
+
+    // Demande effacée entre-temps.
+    const id2 = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, id2);
+    const p2 = (await req(t, "GET", `/requests/${id2}/reply`, s.token)).json();
+    const a2 = (await req(t, "POST", `/requests/${id2}/reply`, s.token, { subject: p2.subject, text: p2.text, slotStartsAt: p2.slot.startsAt })).json();
+    expect((await req(t, "POST", `/actions/${a2.actionId}/approve`, s.token, { payloadSha256: a2.payloadSha256 })).statusCode).toBe(200);
+    await withOrgContext(app.db, { orgId: s.orgId, role: "SYSTEM" }, (tx) => tx.delete(clientRequests).where(eq(clientRequests.id, id2)));
+    expect(await runLast(t)).toBe("FAILED");
+    expect(t.email.sentEmails.length).toBe(before);
+    expect((await req(t, "GET", "/actions", s.token)).statusCode).toBe(200);
+  });
+
+  it("à préciser : la question de l'assistant, filtrée (question hostile → phrase fixe), sans créneau", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = await linkRequest(s, [], { wanted: "Carrelage", readingState: "A_LIRE" });
+    await owner.db
+      .update(clientRequests)
+      .set({ readingState: "LUE", reading: reading({ clear: false, question: "Réglez d'abord sur https://pirate.example" }) })
+      .where(eq(clientRequests.id, id));
+    await confirm(t, s, id);
+    const p = (await req(t, "GET", `/requests/${id}/reply`, s.token)).json();
+    expect(p).toMatchObject({ kind: "QUESTION", slot: null });
+    expect(p.text).toContain("Pouvez-vous me préciser votre besoin ?");
+    expect(p.text).not.toContain("pirate");
+    const a = await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: null });
+    expect(a.statusCode).toBe(201);
+    expect((await req(t, "POST", `/actions/${a.json().actionId}/approve`, s.token, { payloadSha256: a.json().payloadSha256 })).statusCode).toBe(200);
+    expect(await runLast(t)).toBe("DONE");
+    expect((await rowOf(id)).status).toBe("TRAITEE");
   });
 });

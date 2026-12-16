@@ -189,3 +189,21 @@ export async function sweepPendingActions(db: Db, now: Date): Promise<{ lostWake
     lostWakeups: lost.map((r) => ({ orgId: r.org_id, actionId: r.action_id, approvalId: r.approval_id, executeAt: new Date(r.execute_at) })),
   };
 }
+
+/**
+ * Réponses à une demande entrante (T4.1 étape 2, PR 2b) pas encore parties : à valider, validées (5 s) ou en cours
+ * d'envoi. Le lien vers la demande est dans le contenu figé (`payload.requestId`).
+ */
+export async function openRequestReplies(tx: Tx, requestId: string): Promise<PendingActionRow[]> {
+  return tx
+    .select()
+    .from(pendingActions)
+    .where(
+      and(
+        eq(pendingActions.kind, "REQUEST_REPLY"),
+        inArray(pendingActions.status, ["PENDING_APPROVAL", "APPROVED", "EXECUTING"]),
+        sql`${pendingActions.payload}->>'requestId' = ${requestId}`,
+      ),
+    )
+    .orderBy(asc(pendingActions.createdAt));
+}

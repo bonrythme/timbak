@@ -184,3 +184,45 @@ export function freeSlots(input: FreeSlotsInput): Slot[] {
   }
   return out;
 }
+
+export interface SlotStillFreeInput {
+  start: Date;
+  end: Date;
+  workDays: readonly WeekDay[];
+  workHours: { start: string; end: string } | null;
+  rules: PlanningRules;
+  busy: readonly Busy[];
+  now: Date;
+  territory: Territory;
+}
+
+/**
+ * Un créneau déjà proposé est-il encore libre (T4.1, PR 2b) ? Revérifié quand le dirigeant valide la réponse au
+ * client : passé ou commencé → non ; sinon chaque morceau travaillé (un seul pour un créneau d'un jour, la plage de
+ * chaque jour travaillé pour plusieurs jours) doit rester libre, avec la même règle que `freeSlots` (marge, N
+ * interventions en même temps, agenda compté pour 1). Ne cherche pas un autre créneau : un créneau libéré plus tôt
+ * ne rend pas celui-ci « pris ».
+ */
+export function slotStillFree(input: SlotStillFreeInput): boolean {
+  const { workDays, workHours, rules, territory } = input;
+  const s = input.start.getTime();
+  const e = input.end.getTime();
+  if (workDays.length === 0 || !workHours || e <= s || s <= input.now.getTime()) return false;
+  const buf = rules.bufferMinutes * MIN;
+  const occupied: Interval[] = [
+    ...input.busy.filter((b) => b.kind === "MISSION").map((b): Interval => [b.start.getTime(), b.end.getTime()]),
+    ...union(input.busy.filter((b) => b.kind === "AGENDA").map((b): Interval => [b.start.getTime(), b.end.getTime()])),
+  ];
+  const taken = ([a, b]: Interval) => peak(occupied, a - buf, b + buf) >= rules.parallelJobs;
+  const first = localDate(input.start, territory);
+  const last = localDate(new Date(e - 1), territory);
+  if (first === last) return !taken([s, e]);
+  const parts: Interval[] = [];
+  for (let d = first, i = 0; d <= last && i < MAX_DAYS; d = addDays(d, 1), i++) {
+    if (!workDays.includes(weekDayOf(d))) continue;
+    const a = Math.max(s, zonedToUtc(d, minutesOf(workHours.start), territory).getTime());
+    const b = Math.min(e, zonedToUtc(d, minutesOf(workHours.end), territory).getTime());
+    if (b > a) parts.push([a, b]);
+  }
+  return parts.length > 0 && parts.every((p) => !taken(p));
+}

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { emailSubjectSchema, emailTextSchema, requestReplySlotSchema } from "../actions/schemas.js";
 import { WISHED_KINDS } from "./wished.js";
 
 /* Échanges des demandes entrantes (T4.1 étape 2, ADR-045). Tout ce qui vient du formulaire public ou d'un email est
@@ -209,3 +210,21 @@ export const requestContactInputSchema = z
   })
   .strict();
 export type RequestContactInput = z.infer<typeof requestContactInputSchema>;
+
+/** Réponse proposée au client (GET /requests/:id/reply) : retouchable par le dirigeant avant la mise « À valider ». */
+export const requestReplyProposalSchema = z
+  .object({
+    kind: z.enum(["CRENEAU", "QUESTION", "MERCI"]),
+    to: z.email(),
+    toName: z.string().nullable(),
+    subject: z.string(),
+    text: z.string(),
+    slot: requestReplySlotSchema.nullable(),
+  })
+  .strict();
+export type RequestReplyProposal = z.infer<typeof requestReplyProposalSchema>;
+
+/** Mise « À valider » : objet et texte (retouchés ou non), et le créneau relu (null sans créneau). */
+export const requestReplyInputSchema = z.object({ subject: emailSubjectSchema, text: emailTextSchema, slotStartsAt: z.iso.datetime().nullable() }).strict();
+export type RequestReplyInput = z.infer<typeof requestReplyInputSchema>;
+export const requestReplyNextSchema = z.object({ actionId: z.uuid() }).strict();

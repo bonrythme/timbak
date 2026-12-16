@@ -9,6 +9,10 @@ import {
   linkRequestQuote,
   listRequests,
   lockRequest,
+  openRequestReplies,
+  createPendingAction,
+  organizations,
+  withdrawPendingAction,
   orgTerritory,
   saveContact,
   saveLight,
@@ -31,6 +35,10 @@ import {
   pasteRequestSchema,
   quoteDraftInputSchema,
   requestContactInputSchema,
+  requestReplyInputSchema,
+  requestReplyNextSchema,
+  requestReplyProposalSchema,
+  requestReplyText,
   slotText,
   storedRequestFormSchema,
   UNIT_LABELS,
@@ -38,12 +46,14 @@ import {
   type ClientRequestDetail,
   type LightDetail,
   type QuoteLineInput,
+  type RequestReplyProposal,
+  type RequestReplySlot,
   type StockUnit,
 } from "@timbak/shared";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
-import { evaluateRequest } from "../requests/evaluate.js";
+import { evaluateRequest, toLocalSlot } from "../requests/evaluate.js";
 import type { RequestEnqueue } from "../requests/jobs.js";
 
 /*
@@ -291,5 +301,84 @@ export function requestRoutes(app: FastifyInstance, deps: RequestsDeps): void {
       return reply.code(503).send({ error: "ASSISTANT_INDISPONIBLE" });
     }
     return reply.code(202).send({ state: "EN_COURS" });
+  });
+
+  /**
+   * Réponse proposée au client (T4.1 PR 2b) : créneau recalculé à l'instant (jamais passé ni pris), ou la question
+   * filtrée de l'assistant. Rien n'est créé : le dirigeant relit et retouche avant [Mettre à valider].
+   */
+  async function replyProposal(tx: Tx, id: string): Promise<RequestReplyProposal | "INTROUVABLE" | "EMAIL_A_CONFIRMER"> {
+    const r = await getRequest(tx, id);
+    if (!r) return "INTROUVABLE";
+    if (!r.contactConfirmed || !r.contact.email) return "EMAIL_A_CONFIRMER";
+    const ev = await evaluateRequest(tx, id, deps.now());
+    const territory = await orgTerritory(tx);
+    const utc = ev && "slot" in ev.result && ev.result.slot ? ev.result.slot : null;
+    const slot: RequestReplySlot | null =
+      utc && ev?.result.light !== "ROUGE"
+        ? { ...toLocalSlot(utc, territory), ...(ev?.detail.slot?.jours ? { jours: ev.detail.slot.jours } : {}), startsAt: utc.start.toISOString(), endsAt: utc.end.toISOString() }
+        : null;
+    const [org] = await tx.select({ name: organizations.name, legalName: organizations.legalName }).from(organizations);
+    const t = requestReplyText({ name: r.contact.name, light: ev?.result.light ?? null, slot, question: ev?.detail.question ?? null, signature: org?.legalName || org?.name || "" });
+    return requestReplyProposalSchema.parse({ kind: t.kind, to: r.contact.email, toName: r.contact.name, subject: t.subject, text: t.text, slot });
+  }
+  const proposalError = (reply: FastifyReply, e: "INTROUVABLE" | "EMAIL_A_CONFIRMER") => reply.code(e === "INTROUVABLE" ? 404 : 400).send({ error: e });
+
+  app.get("/requests/:id/reply", { config: ADMIN_ONLY }, async (request, reply) => {
+    const p = idParams.safeParse(request.params);
+    if (!p.success) return reply.code(404).send({ error: "INTROUVABLE" });
+    const r = await run(authOf(request), (tx) => replyProposal(tx, p.data.id));
+    return typeof r === "string" ? proposalError(reply, r) : r;
+  });
+
+  /**
+   * [Mettre à valider] : crée l'action `REQUEST_REPLY` (niveau 2) avec l'objet et le texte relus par le dirigeant, et
+   * le créneau recalculé : s'il n'est plus celui relu → 409 CRENEAU_PRIS (l'écran recharge la proposition). Une
+   * réponse précédente pas encore validée est retirée ; une réponse validée pas encore partie → 409 REPONSE_EN_COURS.
+   */
+  app.post("/requests/:id/reply", { config: ADMIN_ONLY }, async (request, reply) => {
+    const a = authOf(request);
+    const p = idParams.safeParse(request.params);
+    if (!p.success) return reply.code(404).send({ error: "INTROUVABLE" });
+    const body = requestReplyInputSchema.safeParse(request.body);
+    type Out = { status: 400 | 404 | 409; error: string } | { actionId: string; payloadSha256: string };
+    const r = await run(a, async (tx): Promise<Out> => {
+      if (!(await lockRequest(tx, p.data.id))) return { status: 404, error: "INTROUVABLE" };
+      const proposal = await replyProposal(tx, p.data.id);
+      if (proposal === "INTROUVABLE") return { status: 404, error: proposal };
+      if (proposal === "EMAIL_A_CONFIRMER") return { status: 400, error: proposal };
+      if (!body.success) return { status: 400, error: "DONNEES_INVALIDES" };
+      if ((proposal.slot?.startsAt ?? null) !== body.data.slotStartsAt) return { status: 409, error: "CRENEAU_PRIS" };
+      const open = await openRequestReplies(tx, p.data.id);
+      if (open.some((x) => x.status !== "PENDING_APPROVAL")) return { status: 409, error: "REPONSE_EN_COURS" };
+      for (const x of open) await withdrawPendingAction(tx, x.id);
+      const payload = { requestId: p.data.id, to: proposal.to, ...(proposal.toName ? { toName: proposal.toName.slice(0, 100) } : {}), subject: body.data.subject, text: body.data.text, slot: proposal.slot };
+      const created = await createPendingAction(tx, { orgId: a.orgId, kind: "REQUEST_REPLY", payload, source: "demande" });
+      return { actionId: created.id, payloadSha256: created.payloadSha256 };
+    });
+    if ("status" in r) return reply.code(r.status).send({ error: r.error });
+    return reply.code(201).send(r);
+  });
+
+  /** [Proposer le créneau suivant] après un 409 CRENEAU_PRIS : retire la réponse en attente, rend la nouvelle proposition. */
+  app.post("/requests/:id/reply/next", { config: ADMIN_ONLY }, async (request, reply) => {
+    const a = authOf(request);
+    const p = idParams.safeParse(request.params);
+    if (!p.success) return reply.code(404).send({ error: "INTROUVABLE" });
+    const body = requestReplyNextSchema.safeParse(request.body);
+    type Out = { status: 400 | 404 | 409; error: string } | { proposal: RequestReplyProposal };
+    const r = await run(a, async (tx): Promise<Out> => {
+      if (!(await lockRequest(tx, p.data.id))) return { status: 404, error: "INTROUVABLE" };
+      if (!body.success) return { status: 400, error: "DONNEES_INVALIDES" };
+      const open = await openRequestReplies(tx, p.data.id);
+      const target = open.find((x) => x.id === body.data.actionId);
+      if (!target || target.status !== "PENDING_APPROVAL" || !(await withdrawPendingAction(tx, target.id))) return { status: 409, error: "DEJA_TRAITEE" };
+      const proposal = await replyProposal(tx, p.data.id);
+      if (proposal === "INTROUVABLE") return { status: 404, error: proposal };
+      if (proposal === "EMAIL_A_CONFIRMER") return { status: 400, error: proposal };
+      return { proposal };
+    });
+    if ("status" in r) return reply.code(r.status).send({ error: r.error });
+    return r.proposal;
   });
 }

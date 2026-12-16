@@ -29,6 +29,7 @@ import {
   safeQuestion,
   searchDuration,
   sellable,
+  slotStillFree,
   staleAgenda,
   storedRequestFormSchema,
   type LightDetail,
@@ -212,4 +213,23 @@ export async function evaluateRequest(tx: Tx, requestId: string, now: Date): Pro
   });
   await saveLight(tx, r.id, result.light, detail, r.clientId ?? (await recognizeClient(tx, r)));
   return { result, detail };
+}
+
+/**
+ * Le créneau d'une réponse au client est-il encore libre (revérifié à [Valider], T4.1 PR 2b) ? Même lecture que la
+ * recherche (missions ouvertes, agenda copié, règles, heures de travail du moment) ; ne propose rien d'autre.
+ */
+export async function replySlotStillFree(tx: Tx, slot: { startsAt: string; endsAt: string }, now: Date): Promise<boolean> {
+  const start = new Date(slot.startsAt);
+  const end = new Date(slot.endsAt);
+  if (!(start.getTime() < end.getTime())) return false;
+  const territory = await orgTerritory(tx);
+  const rules = await getPlanningRules(tx);
+  const work = await getWorkTime(tx);
+  const from = localDate(start, territory);
+  const to = localDate(end, territory);
+  const missions = await planningMissions(tx, addDays(from, -1), addDays(to, 1));
+  const agenda = await busyBetween(tx, dayBounds(from, territory).start, dayBounds(to, territory).end);
+  const busy = [...missions.flatMap((m) => missionBusy(m, rules, territory)), ...agenda.map((b) => ({ start: b.start, end: b.end, kind: "AGENDA" as const }))];
+  return slotStillFree({ start, end, workDays: work.workDays, workHours: work.workHours, rules, busy, now, territory });
 }
