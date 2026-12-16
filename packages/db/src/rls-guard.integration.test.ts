@@ -234,6 +234,7 @@ describe("garde-fou RLS", () => {
       "reminders_private.orgs_with_open_invoices",
       "request_private.inbound_resolve",
       "request_private.link_resolve",
+      "request_private.orgs_with_request_reading",
       "request_private.orgs_with_request_work",
     ]);
   });
@@ -327,9 +328,10 @@ describe("garde-fou RLS", () => {
     expect(rows.map((r) => ({ fn: r.fn, owner: r.owner, definer: r.definer, volatile: r.volatile, searchPath: r.config?.some((c) => c.startsWith("search_path=")) }))).toEqual([
       { fn: "inbound_resolve", owner: "timbak_requests", definer: true, volatile: "s", searchPath: true },
       { fn: "link_resolve", owner: "timbak_requests", definer: true, volatile: "s", searchPath: true },
+      { fn: "orgs_with_request_reading", owner: "timbak_jobs", definer: true, volatile: "s", searchPath: true },
       { fn: "orgs_with_request_work", owner: "timbak_jobs", definer: true, volatile: "s", searchPath: true },
     ]);
-    for (const f of ["request_private.inbound_resolve(text)", "request_private.link_resolve(text)", "request_private.orgs_with_request_work()"]) {
+    for (const f of ["request_private.inbound_resolve(text)", "request_private.link_resolve(text)", "request_private.orgs_with_request_reading(timestamptz)", "request_private.orgs_with_request_work()"]) {
       const pub = await owner.db.execute<{ ok: boolean }>(sql`select has_function_privilege('public', ${f}, 'EXECUTE') as ok`);
       expect({ f, ok: pub[0]?.ok }).toEqual({ f, ok: false });
     }
@@ -349,13 +351,19 @@ describe("garde-fou RLS", () => {
     );
     const pol = await owner.db.execute<{ cmd: string }>(sql`select distinct cmd from pg_policies where 'timbak_requests' = any(roles)`);
     expect(pol.map((x) => x.cmd)).toEqual(["SELECT"]);
-    // timbak_jobs ne lit que l'identifiant d'entreprise des demandes, emails reçus et compteurs (ajustement 4 de Nicolas).
+    // timbak_jobs ne lit que l'identifiant d'entreprise des demandes, emails reçus et compteurs (ajustement 4 de Nicolas),
+    // plus l'état de lecture d'une demande et sa prochaine tentative (rattrapage filtré, T4.2, accord du 16/12).
+    const jobsColsOf: Record<string, string[]> = {
+      client_requests: ["next_retry_at:SELECT", "organization_id:SELECT", "reading_state:SELECT"],
+      inbound_emails: ["organization_id:SELECT"],
+      request_daily_counts: ["organization_id:SELECT"],
+    };
     for (const t of ["client_requests", "inbound_emails", "request_daily_counts"]) {
       const jobsTable = await owner.db.execute<{ n: number }>(sql`select count(*)::int as n from information_schema.role_table_grants where grantee = 'timbak_jobs' and table_name = ${t}`);
       expect({ t, n: jobsTable[0]?.n }).toEqual({ t, n: 0 });
       const jobsCols = await owner.db.execute<{ c: string }>(sql`
         select column_name || ':' || privilege_type as c from information_schema.column_privileges where grantee = 'timbak_jobs' and table_name = ${t} order by 1`);
-      expect({ t, c: jobsCols.map((c) => c.c) }).toEqual({ t, c: ["organization_id:SELECT"] });
+      expect({ t, c: jobsCols.map((c) => c.c) }).toEqual({ t, c: jobsColsOf[t] });
       const jobsPol = await owner.db.execute<{ cmd: string; name: string }>(sql`select cmd, policyname as name from pg_policies where tablename = ${t} and 'timbak_jobs' = any(roles)`);
       expect({ t, p: jobsPol.map((x) => `${x.name}:${x.cmd}`) }).toEqual({ t, p: ["jobs_definer:SELECT"] });
     }

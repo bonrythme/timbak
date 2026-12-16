@@ -286,6 +286,18 @@ export async function listOrgsWithRequestWork(db: Db): Promise<string[]> {
   });
 }
 
+/**
+ * Entreprises qui ont une lecture de demande due (à lire, tentative suivante passée, ou prise en cours) : le rattrapage ne
+ * parcourt qu'elles (T4.2, accord de Nicolas du 16/12, modèle ADR-040). Sous SYSTEM seulement (`orgs_with_request_reading`).
+ */
+export async function listOrgsWithRequestReading(db: Db, now: Date): Promise<string[]> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('app.role', 'SYSTEM', true)`);
+    const rows = await tx.execute<{ id: string }>(sql`select o as id from request_private.orgs_with_request_reading(${now.toISOString()}::timestamptz) o`);
+    return [...rows].map((r) => r.id);
+  });
+}
+
 /** Demandes à lire (rattrapage) : à lire depuis plus de `olderMs`, ou prise abandonnée. */
 export async function requestsToRead(tx: Tx, now: Date, o: { olderMs: number; staleMs: number; limit: number }): Promise<string[]> {
   const older = new Date(now.getTime() - o.olderMs);

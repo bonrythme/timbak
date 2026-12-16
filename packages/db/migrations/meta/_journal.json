@@ -218,6 +218,13 @@
       "when": 1797386107078,
       "tag": "0030_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797403515266,
+      "tag": "0031_heartbeat",
+      "breakpoints": true
     }
   ]
 }

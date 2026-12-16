@@ -3,6 +3,7 @@ import {
   companyMemory,
   createCatalogItem,
   insertClientRequest,
+  listOrgsWithRequestReading,
   listOrgsWithRequestWork,
   pendingActions,
   putWorkTime,
@@ -161,6 +162,22 @@ describe("lecture d'une demande", () => {
     expect(await runRequestReading(deps(createFakeLlm([final(reading())]), LATER), { orgId: org.orgId, requestId: id })).toBe("LUE");
     // Parcours réel : la fonction des entreprises à traiter la trouve sous SYSTEM.
     expect(await listOrgsWithRequestWork(app.db)).toContain(org.orgId);
+  });
+
+  it("rattrapage filtré (T4.2) : une entreprise sans lecture due n'est pas parcourue", async () => {
+    const { org: due } = await setup("LireDue");
+    const { org: done } = await setup("LireFaite");
+    const id = await insert(due, pasted("Une fuite sous l'évier"));
+    const other = await insert(done, pasted("Un robinet"));
+    expect(await runRequestReading(deps(createFakeLlm([final(reading())]), LATER), { orgId: done.orgId, requestId: other })).toBe("LUE");
+    const queued: string[] = [];
+    // Sans liste imposée : la liste vient de la base (orgs_with_request_reading).
+    await catchUpRequests({ ...deps(null, LATER), enqueue: async (j) => void queued.push(j.requestId) });
+    expect(queued).toContain(id);
+    expect(queued).not.toContain(other);
+    const orgs = await listOrgsWithRequestReading(app.db, LATER);
+    expect(orgs).toContain(due.orgId);
+    expect(orgs).not.toContain(done.orgId);
   });
 
   it("prise abandonnée (écriture en échec après l'appel) : reprise comptée, 3 essais au plus, plus de quota vidé", async () => {

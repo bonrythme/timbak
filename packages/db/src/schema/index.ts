@@ -23,3 +23,4 @@ export * from "./external-documents.js";
 export * from "./folders.js";
 export * from "./planning.js";
 export * from "./requests.js";
+export * from "./heartbeat.js";
