@@ -1,5 +1,6 @@
-import { createCatalogItem, createClient, createMission, insertClientRequest, organizationTaxSettings, putWorkTime, recordStockMovement, setCatalogItemArchived, withOrgContext, type NewClientRequest, type Tx } from "@timbak/db";
+import { clientRequests, createCatalogItem, createClient, createMission, insertClientRequest, organizationTaxSettings, putWorkTime, recordStockMovement, setCatalogItemArchived, withOrgContext, type NewClientRequest, type Tx } from "@timbak/db";
 import { appDb, ownerDb, seedOrg, type SeededOrg } from "@timbak/db/testing";
+import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { evaluateRequest } from "./evaluate.js";
 
@@ -122,5 +123,18 @@ describe("evaluateRequest", () => {
     const ev = await as(org, (tx) => evaluateRequest(tx, id, NOW));
     expect(ev?.result.light).toBe("VERT");
     expect(ev?.detail.slot).toEqual({ date: "2026-12-17", debut: "08:00", fin: "17:00", jours: 2 });
+  });
+
+  it("lien avec précisions lues : la quantité cochée par le client reste la référence, la lecture ajoute le reste", async () => {
+    const { org, tile, pose } = await setup("EvalForm");
+    const reading = { lines: [{ itemId: tile, label: "Carrelage", qty: null }, { itemId: pose, label: "Pose", qty: "2" }], wished: null, clear: true, question: null, contact: { name: null, email: null, phone: null, address: null } };
+    const { id } = await as(org, (tx) => insertClientRequest(tx, request({ items: [{ itemId: tile, qty: "10" }], other: null }, { wanted: "Et la pose aussi", readingState: "LUE" })));
+    await owner.db.update(clientRequests).set({ reading }).where(eq(clientRequests.id, id));
+    const ev = await as(org, (tx) => evaluateRequest(tx, id, NOW));
+    expect(ev?.detail.lines.map((l) => [l.label, l.qtyMilli])).toEqual([
+      ["Carrelage", 10_000],
+      ["Pose", 2_000],
+    ]);
+    expect(ev?.result.light).toBe("VERT");
   });
 });

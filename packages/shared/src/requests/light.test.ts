@@ -35,6 +35,11 @@ describe("requestLight", () => {
     expect(calls).toEqual(["2026-12-21"]);
   });
 
+  it("même article sur deux lignes : quantités additionnées pour le stock (3 + 4 pour 5 en stock → à commander, nommé une fois)", () => {
+    const r = requestLight(input({ lines: [article({ qtyMilli: 3_000, sellableMilli: 5_000, restockDays: 5 }), article({ qtyMilli: 4_000, sellableMilli: 5_000, restockDays: 5 })] }));
+    expect(r).toMatchObject({ light: "ORANGE", reason: "STOCK", missing: ["Carrelage"] });
+  });
+
   it("article qui manque sans délai → orange « à commander, délai inconnu », aucune date inventée", () => {
     expect(requestLight(input({ lines: [article({ sellableMilli: 0 })] }))).toEqual({ light: "ORANGE", reason: "STOCK", missing: ["Carrelage"], restockKnown: false, slot: null });
   });

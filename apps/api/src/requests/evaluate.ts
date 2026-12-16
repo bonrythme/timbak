@@ -88,15 +88,20 @@ async function linesOf(tx: Tx, r: ClientRequestRow): Promise<{ lines: ResolvedLi
     const reading = requestReadingSchema.safeParse(r.reading);
     if (!reading.success) return null;
     const lines: ResolvedLine[] = [];
-    for (const l of reading.data.lines) lines.push(resolved(await catalogLine(tx, cache, l.itemId), l.label, l.qty));
-    // Les articles cochés sur le lien restent la référence : la lecture ne fait qu'ajouter ce qui est écrit à côté.
+    // Les articles cochés sur le lien restent la référence (quantité comprise) : la lecture n'ajoute que ce qui est
+    // écrit à côté et n'a pas été coché.
     const form = r.form ? storedRequestFormSchema.safeParse(r.form) : null;
+    const checked = new Set<string>();
     if (form?.success) {
       for (const it of form.data.items) {
-        if (lines.some((l) => l.itemId === it.itemId)) continue;
         const row = await catalogLine(tx, cache, it.itemId);
-        lines.unshift(resolved(row?.onRequestLink ? row : null, row?.label ?? "Article", it.qty));
+        lines.push(resolved(row?.onRequestLink ? row : null, row?.label ?? "Article", it.qty));
+        checked.add(it.itemId);
       }
+    }
+    for (const l of reading.data.lines) {
+      if (l.itemId && checked.has(l.itemId)) continue;
+      lines.push(resolved(await catalogLine(tx, cache, l.itemId), l.label, l.qty));
     }
     return { lines, clear: reading.data.clear, question: reading.data.clear ? null : safeQuestion(reading.data.question) };
   }

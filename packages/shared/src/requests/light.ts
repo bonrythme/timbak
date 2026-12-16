@@ -46,7 +46,15 @@ export function requestLight(i: LightInput): LightResult {
   if (i.lines.length === 0) return { light: "ROUGE", reason: "VIDE" };
   if (i.lines.some((l) => l.itemId === null)) return { light: "ROUGE", reason: "NON_RELIE" };
   if (i.lines.some((l) => l.qtyMilli === null || l.qtyMilli <= 0)) return { light: "ROUGE", reason: "QUANTITE" };
-  const short = i.lines.filter((l) => l.kind === "ARTICLE" && l.sellableMilli !== null && l.sellableMilli < (l.qtyMilli ?? 0));
+  // Le même article sur plusieurs lignes : quantités additionnées avant de comparer au stock, nommé une fois.
+  const wanted = new Map<string, number>();
+  for (const l of i.lines) if (l.itemId) wanted.set(l.itemId, (wanted.get(l.itemId) ?? 0) + (l.qtyMilli ?? 0));
+  const seen = new Set<string>();
+  const short = i.lines.filter((l) => {
+    if (l.kind !== "ARTICLE" || l.sellableMilli === null || !l.itemId || seen.has(l.itemId)) return false;
+    seen.add(l.itemId);
+    return l.sellableMilli < (wanted.get(l.itemId) ?? 0);
+  });
   const missing = short.map((l) => l.label);
   const restockKnown = short.every((l) => l.restockDays !== null);
   if (!i.workTimeKnown) return { light: "ORANGE", reason: "HORAIRES", missing, restockKnown, slot: null };
