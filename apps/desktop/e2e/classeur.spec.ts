@@ -49,11 +49,12 @@ test("Classeur : recherche (nom sans accent, numéro, montant), fiche client, ar
   const { numbers } = await classeurViaApi(page, request);
 
   await shot(page, "00-accueil");
-  // Recherche par nom, sans accent ni majuscule.
-  const field = page.getByRole("searchbox", { name: "Chercher" });
-  await expect(field).toHaveAttribute("placeholder", "Client, numéro ou montant");
-  await field.pressSequentially("helene");
+  // Recherche par nom, sans accent ni majuscule : palette Ctrl+K (T4.4), puis « Voir tous les résultats ».
+  await page.getByRole("button", { name: /^Aller à un écran ou chercher/ }).click();
+  await page.getByRole("combobox", { name: "Rechercher ou aller à" }).pressSequentially("helene");
+  await page.getByRole("option", { name: "Voir tous les résultats" }).click();
   await expect(page.getByRole("heading", { name: "Chercher" })).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: "Chercher" })).toHaveAttribute("placeholder", "Client, numéro ou montant");
   const clients = page.getByRole("region", { name: "Clients" });
   await expect(clients.getByRole("button", { name: /Hélène Grondin/ })).toBeVisible();
   await shot(page, "01-accueil-recherche");

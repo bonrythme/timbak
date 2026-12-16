@@ -257,7 +257,10 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
    * fois à « Réglages ».
    */
   const fromSettings = useRef<ReadonlySet<View["name"]> | null>(null);
+  /** Compteur de navigations (T4.4) : un accueil encore en chargement ne recouvre pas un écran ouvert entre-temps. */
+  const navSeq = useRef(0);
   const setView = (v: View | ((prev: View) => View)) => {
+    navSeq.current += 1;
     if (typeof v !== "function") {
       const settings = fromSettings.current;
       if (settings && settings.has(v.name)) {
@@ -913,6 +916,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
   }
 
   async function enter() {
+    // Barre latérale (T4.4) : un clic sur une autre entrée pendant le chargement de l'accueil l'emporte.
+    const seq = navSeq.current;
     try {
       const me = await api.me();
       setPack(me.organization.tradePack);
@@ -950,7 +955,9 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
       // Briefing et radar (T4.2) : facultatifs, l'accueil d'avant reste entier si la route ne répond pas.
       const home = await api.home().catch(() => null);
       homeAt.current = Date.now();
-      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, newRequests, refused, missingEmail, reports, home });
+      const fresh = await api.me();
+      if (navSeq.current !== seq) return;
+      setView({ name: "accueil", me: fresh, onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, newRequests, refused, missingEmail, reports, home });
     } catch (e) {
       // Plus de réseau en cours de route : la personne déjà ouverte continue sur son cache (T3.2).
       const session = offlineRef.current;
@@ -1013,42 +1020,44 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
   const nav = navModel(navCtx);
   return (
     <LayoutContext.Provider value={layoutKind}>
-      {shellOn && me ? (
-        <Shell
-          company={me.organization.name}
-          groups={nav.groups}
-          footer={nav.footer}
-          active={activeNav(view.name)}
-          offline={navOffline}
-          onNav={(id) => navTo(id)}
-          onPalette={openPalette}
-          palette={
-            paletteOpen && (
-              <CommandPalette
-                api={api}
-                pack={pack}
-                actions={quickActions(navCtx)}
-                offline={navOffline}
-                onClose={() => setPaletteOpen(false)}
-                onAction={(id) => runQuickAction(id)}
-                onOpenResult={(q, g, i) => {
-                  clearReturns();
-                  lastQuery.current = q;
-                  openFound(q, g, i);
-                }}
-                onSeeAll={(q) => {
-                  clearReturns();
-                  setView({ name: "recherche", q });
-                }}
-              />
-            )
-          }
-        >
-          {screen()}
-        </Shell>
-      ) : (
-        screen()
-      )}
+      <Shell
+        nav={
+          shellOn && me
+            ? {
+                company: me.organization.name,
+                groups: nav.groups,
+                footer: nav.footer,
+                active: activeNav(view.name),
+                offline: navOffline,
+                onNav: navTo,
+                onPalette: openPalette,
+              }
+            : null
+        }
+        palette={
+          paletteOpen && (
+            <CommandPalette
+              api={api}
+              pack={pack}
+              actions={quickActions(navCtx)}
+              offline={navOffline}
+              onClose={() => setPaletteOpen(false)}
+              onAction={(id) => runQuickAction(id)}
+              onOpenResult={(q, g, i) => {
+                clearReturns();
+                lastQuery.current = q;
+                openFound(q, g, i);
+              }}
+              onSeeAll={(q) => {
+                clearReturns();
+                setView({ name: "recherche", q });
+              }}
+            />
+          )
+        }
+      >
+        {screen()}
+      </Shell>
       <BandeauAnnuler scheduled={scheduled} message={message} onCancel={(id) => void cancelScheduled(id)} onElapsed={elapsed} offsetLeft={shellOn} />
     </LayoutContext.Provider>
   );

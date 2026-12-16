@@ -51,6 +51,7 @@ export function Sidebar(props: {
           type="button"
           onClick={props.onSearch}
           aria-keyshortcuts="Control+K Meta+K"
+          aria-label={`Aller à un écran ou chercher (${shortcutLabel()})`}
           className="flex min-h-12 w-full items-center gap-3 rounded-[var(--radius-md)] border border-line bg-input px-3 text-left text-base text-secondary transition-colors duration-150 hover:border-line-hover"
         >
           <Icon name="recherche" />

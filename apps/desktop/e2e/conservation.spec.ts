@@ -47,7 +47,8 @@ test("anonymiser un client depuis sa fiche : confirmation, bandeau, plus de Modi
 
   await page.getByRole("button", { name: "Retour", exact: true }).click();
   await page.getByRole("button", { name: "Retour à l'accueil" }).click();
-  await page.getByRole("searchbox", { name: "Chercher" }).pressSequentially("grondin");
+  await page.getByRole("button", { name: /^Aller à un écran ou chercher/ }).click();
+  await page.getByRole("combobox", { name: "Rechercher ou aller à" }).pressSequentially("grondin");
   await expect(page.getByText("Rien trouvé pour « grondin ».")).toBeVisible();
   expect(errors).toEqual([]);
 });

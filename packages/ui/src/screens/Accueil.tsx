@@ -60,7 +60,7 @@ export function Accueil(props: { me: Me; offlineSince?: number | null; onboardin
   );
   return (
     <Screen title={`Bonjour ${props.me.user.displayName}`}>
-      <p className="text-base text-text-muted">{props.me.organization.name}</p>
+      {!props.inShell && <p className="text-base text-text-muted">{props.me.organization.name}</p>}
       {offline === null && view.line && <p className="text-base text-text-body">{view.line}</p>}
       {offline === null &&
         view.cards.map((c) => (
