@@ -68,7 +68,7 @@ age-keygen -o cle-test.txt      # affiche « Public key: age1… »
 | `api.timbak.app` | A (et AAAA si IPv6) | adresse publique de `timbak-prod` |
 | `demandes.timbak.app` | MX | les deux serveurs de réception indiqués par Brevo (`inbound1…`, `inbound2…`) |
 | `timbak.app` | TXT / CNAME | enregistrements d'expéditeur donnés par Brevo (SPF, DKIM, DMARC) pour `ne-pas-repondre@timbak.app` |
-| `dl.timbak.app` | — | téléchargements des applications, réglé en PR 1c |
+| `dl.timbak.app` | CNAME | compartiment Scaleway `timbak-telechargements` en mode site web (voir `docs/pilotes-construction.md`) |
 
 ---
 
@@ -86,7 +86,7 @@ age-keygen -o cle-test.txt      # affiche « Public key: age1… »
 | `APP_DATABASE_URL` | `postgres://timbak_app:<mot de passe de l'étape 4.6>@postgres:5432/timbak` |
 | `REDIS_URL` | `redis://redis:6379` |
 | `AUTH_SECRET` | 64 caractères aléatoires |
-| `APP_ORIGINS` | origines des applications (fixées en PR 1c) |
+| `APP_ORIGINS` | `tauri://localhost,http://tauri.localhost,capacitor://localhost,https://localhost` (Desktop Mac, Desktop Windows, iPhone, Android ; ADR-049, à confirmer au premier lancement de chaque application) |
 | `BREVO_API_KEY`, `EMAIL_FROM` | clé Brevo, `ne-pas-repondre@timbak.app` |
 | `SIRENE_API_KEY`, `MISTRAL_API_KEY`, `MISTRAL_MODEL`, `MISTRAL_OCR_MODEL`, `GLADIA_API_KEY` | voir `docs/ops-fournisseurs-ia.md` |
 | `SUPERPDP_MODE` (`off` tant que non activé), `SUPERPDP_CLIENT_ID`, `SUPERPDP_CLIENT_SECRET`, `SUPERPDP_REDIRECT_URI`, `SUPERPDP_TOKEN_KEY`, `SUPERPDP_DAILY_ACTIVATIONS` | voir ADR-032 |
@@ -101,7 +101,7 @@ age-keygen -o cle-test.txt      # affiche « Public key: age1… »
 
 Chaque clé « 64 caractères » est différente des autres (`openssl rand -hex 32`), y compris le mot de passe de `timbak_app` (`openssl rand -hex 20`). Ne mettez **jamais** `EMAIL_MODE`, `SIRENE_MODE`, `MISTRAL_MODE`, `GLADIA_MODE` ni `CALENDAR_MODE` : vides, ce sont les vrais fournisseurs ; l'API refuse de démarrer avec un mode de test en production.
 
-5. Premier déploiement : le service `migrate` crée tables, rôles et règles de séparation, puis s'arrête (normal) ; `api` et `worker` attendent qu'il ait réussi.
+5. Premier déploiement : le service `migrate` crée tables, rôles et règles de séparation, puis s'arrête (normal) ; `api` et `worker` attendent qu'il ait réussi. Cet ordre compte à chaque mise à jour : par exemple, l'API de la PR 1c lit le fuseau du salarié par la migration `0033` (ADR-049).
 6. Mot de passe de l'application (une fois, terminal du service `postgres` dans Coolify, `psql -U postgres -d timbak`) :
    ```
    ALTER ROLE timbak_app LOGIN;
