@@ -97,6 +97,7 @@ async function stop(): Promise<void> {
   await calendarWorker.close();
   await scheduler.close();
   await closeDb();
+  console.log(JSON.stringify({ worker: "arret_propre" }));
   process.exit(0);
 }
 process.on("SIGINT", () => void stop());
