@@ -128,6 +128,8 @@ export function homeRoutes(app: FastifyInstance, deps: HomeDeps): void {
       const existing = await todaysDelayNotice(tx, source, start, end);
       if (existing) return { code: 200, dto: { actionId: existing.id, payloadSha256: existing.payloadSha256, status: existing.status as DelayNoticeDto["status"] } };
       if (m.status !== "A_FAIRE" && m.status !== "COMMENCEE") return { code: 409, error: "MISSION_CLOSE" };
+      // Comme le radar (R5) : seulement le dernier jour prévu (revue Fable n° 6).
+      if (m.lastDay !== today) return { code: 409, error: "PAS_AUJOURD_HUI" };
       const to = emailPayloadSchema.shape.to.safeParse((m.clientEmail ?? "").trim());
       if (!to.success) return { code: 400, error: "EMAIL_MANQUANT" };
       const who = await senderIdentity(tx, a.userId);

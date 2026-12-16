@@ -174,7 +174,7 @@ describe("POST /missions/:id/delay-notice ([Prévenir le client])", () => {
       to: "payet@exemple.fr",
       toName: "Mme Payet",
       subject: "Votre chantier du mercredi 16 décembre",
-      text: "Bonjour Mme Payet,\n\nNous n'avons pas pu terminer votre chantier aujourd'hui comme prévu. Nous revenons vers vous très vite pour convenir de la suite.\n\nBien cordialement,\nPaul — Carrelage du Sud",
+      text: "Bonjour Mme Payet,\n\nNous n'avons pas pu terminer votre chantier du mercredi 16 décembre comme prévu. Nous revenons vers vous très vite pour convenir de la suite.\n\nBien cordialement,\nPaul — Carrelage du Sud",
     });
     expect((await req(t, "POST", `/actions/${first.actionId}/approve`, s.token, { payloadSha256: first.payloadSha256 })).statusCode).toBe(200);
     expect((await req(t, "POST", `/missions/${m}/delay-notice`, s.token)).json()).toEqual({ ...first, status: "APPROVED" });
@@ -183,8 +183,9 @@ describe("POST /missions/:id/delay-notice ([Prévenir le client])", () => {
     expect(t.email.sentEmails.slice(before).filter((x) => x.to === "payet@exemple.fr")).toHaveLength(1);
     const again = await req(t, "POST", `/missions/${m}/delay-notice`, s.token);
     expect([again.statusCode, again.json()]).toEqual([200, { ...first, status: "DONE" }]);
-    // Le lendemain : un nouveau message est possible.
+    // Le lendemain, chantier reporté à ce jour : un nouveau message est possible.
     t.clock.now = at("2026-12-17T15:31:00Z");
+    await owner.db.execute(sql`update missions set scheduled_on = '2026-12-17' where id = ${m}`);
     expect((await req(t, "POST", `/missions/${m}/delay-notice`, s.token)).statusCode).toBe(201);
   });
 
@@ -196,6 +197,27 @@ describe("POST /missions/:id/delay-notice ([Prévenir le client])", () => {
     expect((await req(t, "POST", `/missions/${m}/status`, s.token, { to: "TERMINEE" })).statusCode).toBe(200);
     expect((await owner.db.select().from(pendingActions).where(eq(pendingActions.id, a.actionId)))[0]!.status).toBe("REJECTED");
     expect((await req(t, "POST", `/missions/${m}/delay-notice`, s.token)).json()).toEqual({ error: "MISSION_CLOSE" });
+  });
+
+  it("pas le dernier jour du chantier → 409 PAS_AUJOURD_HUI (revue Fable n° 6)", async () => {
+    const t = server(at("2026-12-16T15:31:00Z"));
+    const s = await signup(t);
+    const m = await missionToday(s, "payet@exemple.fr");
+    await owner.db.execute(sql`update missions set ends_on = '2026-12-18' where id = ${m}`);
+    const r = await req(t, "POST", `/missions/${m}/delay-notice`, s.token);
+    expect([r.statusCode, r.json()]).toEqual([409, { error: "PAS_AUJOURD_HUI" }]);
+  });
+
+  it("chantier replanifié → le message encore à valider est retiré (revue Fable n° 8)", async () => {
+    const t = server(at("2026-12-16T15:31:00Z"));
+    const s = await signup(t);
+    const m = await missionToday(s, "payet@exemple.fr");
+    const a = (await req(t, "POST", `/missions/${m}/delay-notice`, s.token)).json();
+    // Même jour gardé (titre changé) : le message reste.
+    expect((await req(t, "PUT", `/missions/${m}`, s.token, { title: "Payet bis", steps: [], scheduledOn: "2026-12-16" })).statusCode).toBe(200);
+    expect((await owner.db.select().from(pendingActions).where(eq(pendingActions.id, a.actionId)))[0]!.status).toBe("PENDING_APPROVAL");
+    expect((await req(t, "PUT", `/missions/${m}`, s.token, { title: "Payet bis", steps: [], scheduledOn: "2026-12-18" })).statusCode).toBe(200);
+    expect((await owner.db.select().from(pendingActions).where(eq(pendingActions.id, a.actionId)))[0]!.status).toBe("REJECTED");
   });
 });
 

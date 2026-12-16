@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { homeTextPlain, type HomeCandidate, type HomeDto, type OnboardingState } from "@timbak/shared";
-import { existingCandidates, homeRefreshDelay, homeView, type ExistingFacts } from "./home-cards.js";
+import { existingCandidates, homeRefreshDelay, homeView, refreshedView, type ExistingFacts } from "./home-cards.js";
 
 const none: ExistingFacts = { onboarding: null, actionsToApprove: 0, micro: null, refused: null, missingEmail: null, reports: null, toReview: 0, toMatch: 0, newRequests: 0, budget: null };
 const onboarding = (o: Partial<OnboardingState>) => ({ taxes: {}, taxesStale: false, taxesIncomplete: false, signature: {}, ...o }) as unknown as OnboardingState;
@@ -108,7 +108,7 @@ describe("fusion avec le radar", () => {
     );
     expect(v.cards).toHaveLength(3);
     expect(v.more.length).toBe(3);
-    expect(v.line).toBe("Aujourd'hui : 1 action à valider, 1 demande à traiter.");
+    expect(v.line).toBe("Aujourd'hui : 1 action à valider, 1 demande à traiter, 4 autres points à regarder.");
   });
 
   it("hors briefing : pas de ligne", () => {
@@ -123,11 +123,58 @@ describe("fusion avec le radar", () => {
   });
 });
 
+describe("blocages qui reviennent quand ils changent (revue Fable n° 4)", () => {
+  it("facture refusée masquée : une 2e facture refusée fait revenir la carte, qui ouvre cette facture", () => {
+    const one = { ...none, refused: { labels: ["REJETEE" as const], firstId: "f1", ids: ["f1"] } };
+    const hidden = [{ family: "FACTURES_REFUSEES" as const, subject: "invoice:f1" }];
+    expect(homeView(one, home({ hidden }), null).cards).toEqual([]);
+    const two = { ...none, refused: { labels: ["REJETEE" as const, "REFUSEE" as const], firstId: "f1", ids: ["f1", "f2"] } };
+    const v = homeView(two, home({ hidden }), null);
+    expect(titles(v.cards)).toEqual(["1 facture refusée par un client"]);
+    expect(v.cards[0]?.action).toEqual({ label: "Voir", to: { screen: "facture", id: "f2" } });
+    // Rien de masqué : le titre d'avant, mot pour mot.
+    expect(titles(homeView(two, home(), null).cards)).toEqual(["2 factures refusées ou rejetées"]);
+  });
+
+  it("déclaration masquée : elle revient si elle se bloque", () => {
+    const reports = (r: object) => ({ ...none, reports: r as never });
+    const tva = reports({ state: "RYTHME_TVA", blockedBy: null });
+    const sub = homeView(tva, home(), null).cards[0]!.subjects;
+    const hidden = sub.map((subject) => ({ family: "DECLARATION" as const, subject }));
+    expect(homeView(tva, home({ hidden }), null).cards).toEqual([]);
+    const v = homeView(reports({ state: "BLOQUE", blockedBy: "EN_RETARD" }), home({ hidden }), null);
+    expect(titles(v.cards)).toEqual(["Une déclaration est en retard"]);
+  });
+});
+
 describe("rechargement", () => {
   it("à la prochaine bascule, jamais avant 60 s, 5 min sans bascule", () => {
     expect(homeRefreshDelay(home())).toBe(6.5 * 3600_000);
     expect(homeRefreshDelay(home({ nextBoundary: "2026-12-16T09:00:10.000Z" }))).toBe(60_000);
     expect(homeRefreshDelay(home({ nextBoundary: null }))).toBe(300_000);
     expect(homeRefreshDelay(null)).toBe(300_000);
+  });
+
+  it("temps déjà passé retranché (retour de « Mes points du jour », relecture ratée) — revue Fable n° 12", () => {
+    expect(homeRefreshDelay(home(), 6 * 3600_000)).toBe(0.5 * 3600_000);
+    expect(homeRefreshDelay(home(), 7 * 3600_000)).toBe(60_000);
+  });
+
+  it("relecture : lecture ratée gardée, écran quitté ou hors ligne jamais touché (revue Fable n° 5)", () => {
+    const acc = { name: "accueil" as const, actionsToApprove: 2, newRequests: 1, home: home() };
+    const fresh = home({ serverNow: "2026-12-16T10:00:00.000Z" });
+    // Tout relu.
+    expect(refreshedView(acc, { home: fresh, actionsToApprove: 0, newRequests: 3 })).toEqual({ ...acc, home: fresh, actionsToApprove: 0, newRequests: 3 });
+    // /home en panne (500) : on reste sur l'accueil, avec l'ancien home ; le reste est mis à jour.
+    expect(refreshedView(acc, { home: null, actionsToApprove: 1, newRequests: null })).toEqual({ ...acc, actionsToApprove: 1 });
+    // La personne est partie sur un autre écran pendant la lecture : pas de retour forcé.
+    const other = { name: "devis" as const };
+    expect(refreshedView(other, { home: fresh, actionsToApprove: 0, newRequests: 0 })).toBe(other);
+    // Accueil hors ligne : jamais rempli.
+    const off = { ...acc, offlineSince: 1 };
+    expect(refreshedView(off, { home: fresh, actionsToApprove: 0, newRequests: 0 })).toBe(off);
+    // « Mes points du jour » : l'accueil derrière est mis à jour, l'écran reste.
+    const mp = { name: "mes-points" as const, from: acc };
+    expect(refreshedView(mp, { home: fresh, actionsToApprove: 5, newRequests: null })).toEqual({ name: "mes-points", from: { ...acc, home: fresh, actionsToApprove: 5 } });
   });
 });

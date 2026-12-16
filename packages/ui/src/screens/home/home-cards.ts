@@ -73,17 +73,19 @@ export function existingCandidates(x: ExistingFacts, home: HomeDto | null): Home
       text: "Rien ne part sans votre accord.",
       action: { label: "Voir", to: { screen: "actions" } },
     });
-  if (x.refused && x.refused.labels.length > 0)
-    out.push({
-      family: "FACTURES_REFUSEES",
-      subjects: [],
-      tone: "warning",
-      hideable: true,
-      count: x.refused.labels.length,
-      title: [refusedCardTitle(x.refused.labels)],
-      text: "Corrigez-la par un avoir et une nouvelle facture.",
-      action: { label: "Voir", to: { screen: "factures-refusees" } },
-    });
+  const r = x.refused;
+  if (r && r.labels.length > 0) {
+    const text = "Corrigez-la par un avoir et une nouvelle facture.";
+    if (r.ids && r.ids.length === r.labels.length) {
+      // Une facture par sujet ; plusieurs restent → le titre d'avant (« N factures refusées… »), recompté après masquage.
+      const byClient = r.labels.every((l) => l === "REFUSEE");
+      const many = { title: [{ n: byClient ? (["facture refusée par un client", "factures refusées par des clients"] as const) : (["facture refusée ou rejetée", "factures refusées ou rejetées"] as const) }], text, action: { label: "Voir", to: { screen: "factures-refusees" as const } } };
+      r.ids.forEach((id, i) =>
+        out.push({ family: "FACTURES_REFUSEES", subjects: [`invoice:${id}`], tone: "warning", hideable: true, title: [refusedCardTitle([r.labels[i]!])], text, action: { label: "Voir", to: { screen: "facture", id } }, many }),
+      );
+    } else
+      out.push({ family: "FACTURES_REFUSEES", subjects: [], tone: "warning", hideable: true, count: r.labels.length, title: [refusedCardTitle(r.labels)], text, action: { label: "Voir", to: { screen: "factures-refusees" } } });
+  }
   if (home && home.newRequestIds.length > 0)
     out.push({ ...base, family: "DEMANDES", subjects: home.newRequestIds.map((id) => `request:${id}`), title: [{ n: ["nouvelle demande", "nouvelles demandes"] }], action: { label: "Voir", to: { screen: "demandes" } } });
   else if (!home && x.newRequests > 0)
@@ -102,7 +104,8 @@ export function existingCandidates(x: ExistingFacts, home: HomeDto | null): Home
   if (rep)
     out.push({
       family: "DECLARATION",
-      subjects: [],
+      // L'état dans le sujet : une déclaration masquée qui se bloque revient (revue Fable n° 4).
+      subjects: [`declaration:${x.reports?.state ?? ""}:${x.reports?.state === "BLOQUE" ? (x.reports.blockedBy ?? "") : ""}`],
       tone: x.reports?.state === "BLOQUE" ? "warning" : "pending",
       hideable: true,
       title: [rep.title],
@@ -178,8 +181,44 @@ export function homeView(x: ExistingFacts, home: HomeDto | null, pack: TradePack
   return { ...picked, line: home?.briefing ? briefingLine(all, home.missionsToday, pack) : null };
 }
 
-/** Prochain rechargement léger de l'accueil : à la prochaine bascule (07 h 30 / 16 h 30), jamais avant 60 s. */
-export function homeRefreshDelay(home: Pick<HomeDto, "nextBoundary" | "serverNow"> | null): number {
+/**
+ * Prochain rechargement léger de l'accueil : à la prochaine bascule (07 h 30 / 16 h 30), jamais avant 60 s.
+ * `elapsedMs` : temps passé depuis la réception de `home` (retour de « Mes points du jour », relecture ratée).
+ */
+export function homeRefreshDelay(home: Pick<HomeDto, "nextBoundary" | "serverNow"> | null, elapsedMs = 0): number {
   if (!home?.nextBoundary) return 5 * 60_000;
-  return Math.max(60_000, Date.parse(home.nextBoundary) - Date.parse(home.serverNow));
+  return Math.max(60_000, Date.parse(home.nextBoundary) - Date.parse(home.serverNow) - elapsedMs);
+}
+
+/** Résultat d'une relecture légère ; `null` = lecture ratée, la valeur affichée est gardée. */
+export interface HomeFresh {
+  home: HomeDto | null;
+  actionsToApprove: number | null;
+  newRequests: number | null;
+}
+interface HomeLike {
+  name: "accueil";
+  offlineSince?: number | null;
+  home?: HomeDto | null;
+  actionsToApprove: number;
+  newRequests?: number;
+}
+
+/**
+ * Vue après relecture : l'accueil en ligne (ou celui derrière « Mes points du jour ») reçoit ce qui a été relu ;
+ * tout autre écran (la personne est partie entre-temps) et l'accueil hors ligne restent tels quels.
+ */
+export function refreshedView<V extends { name: string }>(cur: V, f: HomeFresh): V {
+  const patch = (v: HomeLike): HomeLike => ({
+    ...v,
+    ...(f.home ? { home: f.home } : {}),
+    ...(f.actionsToApprove !== null ? { actionsToApprove: f.actionsToApprove } : {}),
+    ...(f.newRequests !== null ? { newRequests: f.newRequests } : {}),
+  });
+  if (cur.name === "accueil") {
+    const a = cur as unknown as HomeLike;
+    return (a.offlineSince == null ? patch(a) : a) as unknown as V;
+  }
+  if (cur.name === "mes-points") return { ...cur, from: patch((cur as unknown as { from: HomeLike }).from) };
+  return cur;
 }

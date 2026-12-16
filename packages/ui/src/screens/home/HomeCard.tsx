@@ -12,7 +12,8 @@ export const HOME_TEXT = {
   noticeScheduled: "Message déjà programmé.",
   noticeSent: "Message déjà envoyé aujourd'hui.",
   noticeNoEmail: "Ajoutez l'adresse email du client pour le prévenir.",
-  noticeClosed: "Plus rien à prévenir : c'est terminé ou annulé.",
+  noticeClosed: "C'est déjà terminé ou annulé.",
+  noticeNotToday: "Ce n'est plus le jour prévu.",
 } as const;
 
 const TONE = {
@@ -37,9 +38,9 @@ export function HomeCard(props: { card: HomeCandidate; budget: AiBudgetDto | nul
             <span key={i} className="amount">
               {p.amount}
             </span>
-          ) : (
-            `${p.n[1]}`
-          ),
+          ) : "n" in p ? (
+            p.n[1]
+          ) : null,
         )}
       </p>
       {c.text && <p className="text-base text-text-body">{c.text}</p>}

@@ -37,9 +37,10 @@ export const UNHIDEABLE_FAMILIES: readonly HomeFamily[] = ["TVA_MAJOREE", "BUDGE
 
 /**
  * Texte d'une carte : morceaux de texte, montants ou dates (`amount`, chiffres alignés) et nombre accordé (`n` :
- * singulier, pluriel), calculé sur les sujets qui restent après masquage.
+ * singulier, pluriel), calculé sur les sujets qui restent après masquage ; `since` (actions anciennes, R9) devient
+ * « , depuis N jours » ou « , dont K depuis N jours » sur les sujets restants seulement.
  */
-export type HomeText = (string | { amount: string } | { n: readonly [string, string] })[];
+export type HomeText = (string | { amount: string } | { n: readonly [string, string] } | { since: readonly { subject: string; days: number }[] })[];
 
 /** Écrans qu'une carte peut ouvrir (liste fermée). */
 export type HomeTarget =
@@ -49,6 +50,7 @@ export type HomeTarget =
   | { screen: "demandes" }
   | { screen: "demande"; id: string }
   | { screen: "factures-refusees" }
+  | { screen: "facture"; id: string }
   | { screen: "relance-email" }
   | { screen: "declarations" }
   | { screen: "recues" }
@@ -94,12 +96,21 @@ export function subjectsOf(c: Pick<HomeCandidate, "family" | "subjects">): strin
 
 /** Texte brut (tests, lecteurs d'écran). */
 export function homeTextPlain(t: HomeText, n = 1): string {
-  return t.map((p) => (typeof p === "string" ? p : "amount" in p ? p.amount : `${n} ${n === 1 ? p.n[0] : p.n[1]}`)).join("");
+  return resolve(t, n, null)
+    .map((p) => (typeof p === "string" ? p : "amount" in p ? p.amount : ""))
+    .join("");
 }
 
-/** Remplace les nombres accordés par leur valeur. */
-function resolve(t: HomeText, n: number): HomeText {
-  return t.map((p) => (typeof p === "object" && "n" in p ? `${n} ${n === 1 ? p.n[0] : p.n[1]}` : p));
+function sinceText(old: readonly { subject: string; days: number }[], n: number, remaining: ReadonlySet<string> | null): string {
+  const kept = remaining ? old.filter((o) => remaining.has(o.subject)) : old;
+  if (kept.length === 0) return "";
+  const d = Math.max(...kept.map((o) => o.days));
+  return n === 1 ? `, depuis ${d} jour${d > 1 ? "s" : ""}` : `, dont ${kept.length} depuis ${d} jour${d > 1 ? "s" : ""}`;
+}
+
+/** Remplace les nombres accordés et les « depuis » par leur valeur, sur les sujets restants (`null` : tous). */
+function resolve(t: HomeText, n: number, remaining: ReadonlySet<string> | null): HomeText {
+  return t.map((p) => (typeof p === "object" && "n" in p ? `${n} ${n === 1 ? p.n[0] : p.n[1]}` : typeof p === "object" && "since" in p ? sinceText(p.since, n, remaining) : p));
 }
 
 const rank = (f: HomeFamily) => HOME_FAMILY_ORDER.indexOf(f);
@@ -139,12 +150,13 @@ function cardOf(g: Group): HomeCandidate {
   const first = g.parts[0]!.c;
   const n = countOf(g);
   const subjects = g.parts.flatMap((p) => (p.c.subjects.length > 0 ? p.subjects : []));
-  if (g.parts.length === 1) return { ...first, subjects, title: resolve(first.title, n), count: n };
+  const remaining = new Set(subjects);
+  if (g.parts.length === 1) return { ...first, subjects, title: resolve(first.title, n, remaining), count: n };
   const manys = g.parts.map((p) => p.c.many);
   const same = manys.every((m) => m !== undefined && JSON.stringify(m) === JSON.stringify(manys[0]));
   const many = same ? manys[0] : (FAMILY_MANY[g.family] ?? manys.find((m) => m !== undefined));
-  if (!many) return { ...first, subjects, title: resolve(first.title, n), count: n };
-  const card: HomeCandidate = { ...first, subjects, title: resolve(many.title, n), action: many.action, count: n };
+  if (!many) return { ...first, subjects, title: resolve(first.title, n, remaining), count: n };
+  const card: HomeCandidate = { ...first, subjects, title: resolve(many.title, n, remaining), action: many.action, count: n };
   delete card.many;
   if (many.text !== undefined) card.text = many.text;
   else delete card.text;
@@ -200,12 +212,19 @@ export function briefingLine(cs: readonly HomeCandidate[], missionsToday: number
   const items: string[] = [];
   const label = missionLabel(pack);
   if (missionsToday > 0) items.push(`${missionsToday} ${(missionsToday === 1 ? label.singular : label.plural).toLowerCase()}`);
-  for (const g of groups(cs, null)) {
+  const all = groups(cs, null);
+  let others = 0;
+  for (const g of all) {
     const l = lineLabel(g.family, pack);
-    if (!l) continue;
+    if (!l) {
+      others += 1;
+      continue;
+    }
     const n = countOf(g);
     items.push(`${n} ${n === 1 ? l[0] : l[1]}`);
   }
+  // Jamais « Rien à signaler » au-dessus d'une carte (revue Fable n° 1) : les familles sans libellé comptent en « points ».
+  if (others > 0 && items.length < 3) items.push(`${others} ${items.length > 0 ? (others === 1 ? "autre point" : "autres points") : others === 1 ? "point" : "points"} à regarder`);
   if (items.length === 0) return "Rien à signaler aujourd'hui.";
   return `Aujourd'hui : ${items.slice(0, 3).join(", ")}.`;
 }

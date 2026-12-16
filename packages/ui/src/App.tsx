@@ -8,7 +8,7 @@ import { ActionsListe } from "./screens/actions/ActionsListe.js";
 import { AjusterEmail } from "./screens/actions/AjusterEmail.js";
 import { VerifierAvantEnvoi } from "./screens/actions/VerifierAvantEnvoi.js";
 import { Accueil, type MissingEmailHome, type RefusedHome } from "./screens/Accueil.js";
-import { homeRefreshDelay, homeView } from "./screens/home/home-cards.js";
+import { homeRefreshDelay, homeView, refreshedView } from "./screens/home/home-cards.js";
 import { HOME_TEXT } from "./screens/home/HomeCard.js";
 import { MesPoints } from "./screens/home/MesPoints.js";
 import { subjectsOf } from "@timbak/shared";
@@ -731,6 +731,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   }, [online]);
   // Accueil en ligne : relu au retour au premier plan et à la prochaine bascule (07 h 30 / 16 h 30), jamais hors ligne.
   const [homeTick, setHomeTick] = useState(0);
+  /** Heure (appareil) de réception du dernier `home` : la minuterie retranche le temps déjà passé. */
+  const homeAt = useRef(Date.now());
   const onlineHome = view.name === "accueil" && view.offlineSince == null && online;
   const homeData = view.name === "accueil" ? (view.home ?? null) : null;
   useEffect(() => {
@@ -739,7 +741,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       if (document.visibilityState === "visible") void refreshHome();
     };
     document.addEventListener("visibilitychange", onVisible);
-    const timer = window.setTimeout(() => void refreshHome(), homeRefreshDelay(homeData));
+    const timer = window.setTimeout(() => void refreshHome(), homeRefreshDelay(homeData, Date.now() - homeAt.current));
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
       window.clearTimeout(timer);
@@ -788,6 +790,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           return setView({ name: "demandes" });
         case "demande":
           return setView({ name: "demande", id: t.id });
+        case "facture":
+          return void openInvoice(t.id);
         case "factures-refusees":
           return v.refused && v.refused.labels.length === 1 ? void openInvoice(v.refused.firstId) : setView({ name: "factures" });
         case "relance-email":
@@ -828,8 +832,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       }
     } catch (e) {
       if (e instanceof ApiError && e.code === "EMAIL_MANQUANT") return flash(HOME_TEXT.noticeNoEmail, "info");
-      if (e instanceof ApiError && e.code === "MISSION_CLOSE") {
-        flash(HOME_TEXT.noticeClosed, "info");
+      if (e instanceof ApiError && (e.code === "MISSION_CLOSE" || e.code === "PAS_AUJOURD_HUI")) {
+        flash(e.code === "MISSION_CLOSE" ? HOME_TEXT.noticeClosed : HOME_TEXT.noticeNotToday, "info");
         return void refreshHome();
       }
       flash(errorMessage(e), "info");
@@ -848,13 +852,9 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   /** Relecture légère de l'accueil (bascule 07 h 30 / 16 h 30, retour au premier plan, masquage) ; erreurs ignorées. */
   async function refreshHome() {
     const [home, actions, requests] = await Promise.all([api.home().catch(() => null), api.actions().catch(() => null), api.requestsCount().catch(() => null)]);
-    const patch = (v: AccueilView): AccueilView => ({
-      ...v,
-      ...(home ? { home } : {}),
-      ...(actions ? { actionsToApprove: actions.toApprove.filter((a) => a.status === "PENDING_APPROVAL").length } : {}),
-      ...(requests ? { newRequests: requests.nouvelles } : {}),
-    });
-    setView((cur) => (cur.name === "accueil" && cur.offlineSince == null ? patch(cur) : cur.name === "mes-points" ? { ...cur, from: patch(cur.from) } : cur));
+    if (home) homeAt.current = Date.now();
+    const fresh = { home, actionsToApprove: actions ? actions.toApprove.filter((a) => a.status === "PENDING_APPROVAL").length : null, newRequests: requests ? requests.nouvelles : null };
+    setView((cur) => refreshedView(cur, fresh));
     setHomeTick((n) => n + 1);
   }
 
@@ -884,13 +884,14 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       const newRequests = (await api.requestsCount().catch(() => null))?.nouvelles ?? 0;
       // Factures rejetées ou refusées par le client, pas encore annulées par un avoir : une carte (T2.4 étape 3b).
       const bad = ((await api.invoices().catch(() => null)) ?? []).filter((i) => needsCorrection(i.einvoice) && i.state !== "ANNULEE_PAR_AVOIR");
-      const refused: RefusedHome | null = bad.length > 0 ? { labels: bad.map((i) => (i.einvoice!.label === "REJETEE" ? "REJETEE" : "REFUSEE")), firstId: bad[0]!.id } : null;
+      const refused: RefusedHome | null = bad.length > 0 ? { labels: bad.map((i) => (i.einvoice!.label === "REJETEE" ? "REJETEE" : "REFUSEE")), firstId: bad[0]!.id, ids: bad.map((i) => i.id) } : null;
       const reports = await api.einvoiceReports().catch(() => null);
       // Relances d'impayés (T2.5) : relances dues dont le client n'a pas d'adresse email.
       const missing = (await api.remindersMissingEmail().catch(() => null))?.items ?? [];
       const missingEmail: MissingEmailHome | null = missing.length > 0 ? { count: missing.length, firstClientId: missing[0]!.clientId } : null;
       // Briefing et radar (T4.2) : facultatifs, l'accueil d'avant reste entier si la route ne répond pas.
       const home = await api.home().catch(() => null);
+      homeAt.current = Date.now();
       setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, newRequests, refused, missingEmail, reports, home });
     } catch (e) {
       // Plus de réseau en cours de route : la personne déjà ouverte continue sur son cache (T3.2).
@@ -1028,6 +1029,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       return (
         <MesPoints
           cards={all}
+          canHide={(view.from.home ?? null) !== null}
           budget={view.from.budget ?? null}
           onTarget={(t) => void homeTarget(t, view.from)}
           onHide={(c) => void hideCard(c)}

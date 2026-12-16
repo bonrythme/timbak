@@ -31,13 +31,14 @@ export async function radarFacts(tx: Tx, now: Date, today: string): Promise<Rada
   );
 
   // R2 — réponse avec créneau partie il y a 24 à 48 h, demande toujours sans devis ni ignorée.
-  const slots = await rowsOf<{ request_id: string; name: string | null; starts_at: string; sent_at: Date }>(
+  const slots = await rowsOf<{ request_id: string; name: string | null; starts_at: string; ends_at: string; sent_at: Date }>(
     tx,
-    sql`SELECT r.id AS request_id, r.contact_name AS name, p.payload->'slot'->>'startsAt' AS starts_at, p.updated_at AS sent_at
+    sql`SELECT r.id AS request_id, r.contact_name AS name, p.payload->'slot'->>'startsAt' AS starts_at, p.payload->'slot'->>'endsAt' AS ends_at, p.updated_at AS sent_at
         FROM pending_actions p JOIN client_requests r ON r.id::text = p.payload->>'requestId'
         WHERE p.kind = 'REQUEST_REPLY' AND p.status = 'DONE' AND jsonb_typeof(p.payload->'slot') = 'object'
           AND p.updated_at <= ${at(T.slotFromMs)}::timestamptz AND p.updated_at > ${at(T.slotToMs)}::timestamptz
           AND r.quote_id IS NULL AND r.status <> 'IGNOREE'
+          AND (p.payload->'slot'->>'endsAt')::timestamptz > ${now.toISOString()}::timestamptz
         ORDER BY p.updated_at LIMIT ${LIMIT}`,
   );
 
@@ -90,18 +91,19 @@ export async function radarFacts(tx: Tx, now: Date, today: string): Promise<Rada
         ORDER BY x.received_at LIMIT ${LIMIT}`,
   );
 
-  // R8 — propositions du terrain en attente depuis 24 h, par mission.
+  // R8 — missions dont une proposition du terrain attend depuis 24 h ; toutes celles en attente sont comptées (comme la fiche).
   const suggestions = await rowsOf<{ mission_id: string; title: string; n: number; oldest: Date }>(
     tx,
     sql`SELECT s.mission_id, m.title, count(*)::int AS n, min(s.created_at) AS oldest FROM mission_suggestions s
         JOIN missions m ON m.id = s.mission_id
-        WHERE s.state = 'PROPOSEE' AND s.created_at <= ${at(T.suggestionMs)}::timestamptz
-        GROUP BY s.mission_id, m.title ORDER BY min(s.created_at) LIMIT ${LIMIT}`,
+        WHERE s.state = 'PROPOSEE' AND m.status <> 'ANNULEE'
+        GROUP BY s.mission_id, m.title HAVING min(s.created_at) <= ${at(T.suggestionMs)}::timestamptz
+        ORDER BY min(s.created_at) LIMIT ${LIMIT}`,
   );
 
   return {
     requests: requests.map((r) => ({ id: r.id, name: r.name, receivedAt: isoOf(r.received_at) })),
-    slots: slots.map((r) => ({ requestId: r.request_id, name: r.name, slotStartsAt: r.starts_at, sentAt: isoOf(r.sent_at) })),
+    slots: slots.map((r) => ({ requestId: r.request_id, name: r.name, slotStartsAt: r.starts_at, slotEndsAt: r.ends_at, sentAt: isoOf(r.sent_at) })),
     unsentQuotes: unsent.map((r) => ({ id: r.id, number: r.number, signedAt: isoOf(r.signed_at), clientHasEmail: true })),
     expiringQuotes: expiring.map((r) => ({ id: r.id, number: r.number, validUntil: r.valid_until })),
     missionsDue: due.map((r) => ({ id: r.id, title: r.title, hasEmail: r.has_email, scheduledOn: r.scheduled_on, endsOn: r.ends_on, status: r.status })),
@@ -163,13 +165,13 @@ export async function hideSubjects(tx: Tx, userId: string, family: HomeFamily, s
 }
 
 /** Mission verrouillée pour [Prévenir le client] : statut et client (nom, email tel qu'enregistré). */
-export async function lockMissionForNotice(tx: Tx, missionId: string): Promise<{ status: string; clientName: string | null; clientEmail: string | null } | null> {
-  const [m] = await rowsOf<{ status: string; client_name: string | null; client_email: string | null }>(
+export async function lockMissionForNotice(tx: Tx, missionId: string): Promise<{ status: string; lastDay: string | null; clientName: string | null; clientEmail: string | null } | null> {
+  const [m] = await rowsOf<{ status: string; last_day: string | null; client_name: string | null; client_email: string | null }>(
     tx,
-    sql`SELECT m.status::text AS status, c.name AS client_name, c.email AS client_email
+    sql`SELECT m.status::text AS status, coalesce(m.ends_on, m.scheduled_on)::text AS last_day, c.name AS client_name, c.email AS client_email
         FROM missions m LEFT JOIN clients c ON c.id = m.client_id WHERE m.id = ${missionId}::uuid FOR UPDATE OF m`,
   );
-  return m ? { status: m.status, clientName: m.client_name, clientEmail: m.client_email } : null;
+  return m ? { status: m.status, lastDay: m.last_day, clientName: m.client_name, clientEmail: m.client_email } : null;
 }
 
 /** Message de report de cette mission créé ce jour local, s'il n'a été ni refusé ni en échec. */

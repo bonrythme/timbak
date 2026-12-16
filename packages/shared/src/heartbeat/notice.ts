@@ -22,6 +22,6 @@ export function delayNoticeEmail(i: { clientName: string | null; pack: TradePack
   const hello = i.clientName ? `Bonjour ${i.clientName},` : "Bonjour,";
   return {
     subject: `Votre ${label} du ${frLongDay(i.day)}`,
-    text: `${hello}\n\nNous n'avons pas pu terminer votre ${label} aujourd'hui comme prévu. Nous revenons vers vous très vite pour convenir de la suite.\n\nBien cordialement,\n${signature}`,
+    text: `${hello}\n\nNous n'avons pas pu terminer votre ${label} du ${frLongDay(i.day)} comme prévu. Nous revenons vers vous très vite pour convenir de la suite.\n\nBien cordialement,\n${signature}`,
   };
 }

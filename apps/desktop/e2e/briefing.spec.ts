@@ -33,7 +33,7 @@ test("accueil : 3 cartes sans doublon, « Et 1 autre point », mes points du jou
   await expect(page.getByText("Enregistrer votre signature")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Et 1 autre point" })).toBeVisible();
   const { briefing } = await homeFlags(page, request);
-  const line = page.getByText("Aujourd'hui : 1 action à valider, 1 demande à traiter.", { exact: true });
+  const line = page.getByText("Aujourd'hui : 1 action à valider, 1 demande à traiter, 2 autres points à regarder.", { exact: true });
   if (briefing) await expect(line).toBeVisible();
   else await expect(page.getByText(/^Aujourd'hui :|^Rien à signaler/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Masquer jusqu'à demain" })).toHaveCount(3);

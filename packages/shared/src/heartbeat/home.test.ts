@@ -98,8 +98,12 @@ describe("choix des cartes de l'accueil", () => {
 describe("ligne du briefing", () => {
   it("rien → « Rien à signaler aujourd'hui. »", () => {
     expect(briefingLine([], 0, "CHANTIER")).toBe("Rien à signaler aujourd'hui.");
-    // Les familles sans libellé court (taux, signature…) n'entrent pas dans la ligne.
-    expect(briefingLine([card("TAUX"), card("SIGNATURE")], 0, "CHANTIER")).toBe("Rien à signaler aujourd'hui.");
+  });
+
+  it("jamais « Rien à signaler » au-dessus d'une carte : familles sans libellé comptées en points (revue Fable n° 1)", () => {
+    expect(briefingLine([card("TAUX"), card("SIGNATURE")], 0, "CHANTIER")).toBe("Aujourd'hui : 2 points à regarder.");
+    expect(briefingLine([card("TVA_MAJOREE")], 0, "CHANTIER")).toBe("Aujourd'hui : 1 point à regarder.");
+    expect(briefingLine([card("MISSION_DU_JOUR", ["mission:p"])], 1, "CHANTIER")).toBe("Aujourd'hui : 1 chantier, 1 autre point à regarder.");
   });
 
   it("chantiers du jour d'abord, puis l'ordre unifié, 3 éléments au plus", () => {
@@ -122,6 +126,6 @@ describe("ligne du briefing", () => {
 
   it("calculée avant le masquage, sans doublon entre familles", () => {
     const cs = [card("TERRAIN", ["mission:p"]), card("MISSION_DU_JOUR", ["mission:p"]), card("ACTIONS", ["action:1"])];
-    expect(briefingLine(cs, 0, "CHANTIER")).toBe("Aujourd'hui : 1 action à valider.");
+    expect(briefingLine(cs, 0, "CHANTIER")).toBe("Aujourd'hui : 1 action à valider, 1 autre point à regarder.");
   });
 });

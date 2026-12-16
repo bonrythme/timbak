@@ -11,6 +11,8 @@ import type { HomeAction, HomeCandidate, HomeText } from "./home.js";
  */
 
 const H = 3_600_000;
+/** « de Mme Payet », « d'Emma » (élision devant une voyelle). */
+const deName = (name: string) => (/^[aeiouyàâäéèêëîïôöùûü]/i.test(name) ? `d'${name}` : `de ${name}`);
 /** Seuils validés par Nicolas le 16/12 (heures réelles, pas jours ouvrés). */
 export const RADAR_THRESHOLDS = Object.freeze({
   requestMs: 24 * H,
@@ -31,7 +33,7 @@ export interface RadarFacts {
   /** R1 : demandes sans réponse ni devis. */
   requests: { id: string; name: string | null; receivedAt: string }[];
   /** R2 : réponses parties avec un créneau. */
-  slots: { requestId: string; name: string | null; slotStartsAt: string; sentAt: string }[];
+  slots: { requestId: string; name: string | null; slotStartsAt: string; slotEndsAt: string; sentAt: string }[];
   /** R3 : devis signés jamais envoyés. */
   unsentQuotes: { id: string; number: string | null; signedAt: string; clientHasEmail: boolean }[];
   /** R4 : devis signés, pas acceptés, avec une date de fin de validité. */
@@ -103,7 +105,7 @@ export function radarCandidates(f: RadarFacts, m: RadarMoment): HomeCandidate[] 
         ...base,
         family: "MISSION_DU_JOUR",
         subjects: [`mission:${x.id}`],
-        title: [`${p.one} ${x.title} pas terminé${p.e} aujourd'hui`],
+        title: [`${p.one} « ${x.title} » pas terminé${p.e} aujourd'hui`],
         action: x.hasEmail ? { label: "Prévenir le client", to: { screen: "prevenir", missionId: x.id } } : { label: `Voir ${p.the}${p.oneLower}`, to: { screen: "mission", id: x.id } },
         many: many([{ n: [`${p.oneLower} pas terminé${p.e} aujourd'hui`, `${p.many} pas terminé${p.e}s aujourd'hui`] }], list("Voir", "missions")),
       });
@@ -118,7 +120,7 @@ export function radarCandidates(f: RadarFacts, m: RadarMoment): HomeCandidate[] 
       ...base,
       family: "DEMANDES",
       subjects: [`request:${x.id}`],
-      title: [`Demande${x.name ? ` de ${x.name}` : ""} sans réponse depuis ${d} jour${d > 1 ? "s" : ""}`],
+      title: [`Demande${x.name ? ` ${deName(x.name)}` : ""} sans réponse depuis ${d} jour${d > 1 ? "s" : ""}`],
       action: { label: "Répondre", to: { screen: "demande", id: x.id } },
       many: many([{ n: ["demande sans réponse", "demandes sans réponse"] }], list("Voir", "demandes")),
     });
@@ -127,8 +129,10 @@ export function radarCandidates(f: RadarFacts, m: RadarMoment): HomeCandidate[] 
   // R2 — créneau proposé il y a 24 à 48 h, toujours sans suite.
   for (const x of f.slots) {
     const age = ago(m.now, x.sentAt);
-    if (age < T.slotFromMs || age >= T.slotToMs) continue;
-    const release = new Date(new Date(x.sentAt).getTime() + T.slotHoldMs);
+    const ends = new Date(x.slotEndsAt).getTime();
+    // Créneau déjà passé : plus rien à libérer (revue Fable n° 3) ; sinon libéré à 48 h ou à sa fin si plus tôt.
+    if (age < T.slotFromMs || age >= T.slotToMs || !(ends > m.now.getTime())) continue;
+    const release = new Date(Math.min(new Date(x.sentAt).getTime() + T.slotHoldMs, ends));
     out.push({
       ...base,
       family: "CRENEAU",
@@ -146,7 +150,7 @@ export function radarCandidates(f: RadarFacts, m: RadarMoment): HomeCandidate[] 
       ...base,
       family: "A_FACTURER",
       subjects: [`mission:${x.id}`],
-      title: [`${p.one} ${x.title} terminé${p.e}, pas encore facturé${p.e}`],
+      title: [`${p.one} « ${x.title} » terminé${p.e}, pas encore facturé${p.e}`],
       action: { label: "Préparer la facture", to: { screen: "facturer", missionId: x.id, quoteId: x.quoteId } },
       many: many([{ n: [`${p.oneLower} terminé${p.e}, pas encore facturé${p.e}`, `${p.many} terminé${p.e}s, pas encore facturé${p.e}s`] }], list("Voir", "missions")),
     });
@@ -201,7 +205,7 @@ export function radarCandidates(f: RadarFacts, m: RadarMoment): HomeCandidate[] 
       family: "TERRAIN",
       subjects: [`mission:${x.missionId}`],
       count: x.count,
-      title: [`${p.one} ${x.title} : ${x.count} remontée${x.count > 1 ? "s" : ""} du terrain à regarder`],
+      title: [`${p.one} « ${x.title} » : ${x.count} remontée${x.count > 1 ? "s" : ""} du terrain à regarder`],
       action: { label: `Voir ${p.the}${p.oneLower}`, to: { screen: "mission", id: x.missionId } },
       many: many([{ n: ["remontée du terrain à regarder", "remontées du terrain à regarder"] }], list("Voir", "missions")),
     });
@@ -213,10 +217,10 @@ export function radarCandidates(f: RadarFacts, m: RadarMoment): HomeCandidate[] 
  * Carte « actions à valider » (existante) avec R9 : les actions qui attendent depuis 48 h sont signalées dans le titre.
  */
 export function actionsCandidate(actions: readonly { id: string; createdAt: string }[], now: Date): HomeCandidate {
-  const old = actions.filter((a) => ago(now, a.createdAt) >= RADAR_THRESHOLDS.actionMs);
-  const oldest = old.reduce((d, a) => Math.max(d, days(ago(now, a.createdAt))), 0);
+  // « depuis » calculé sur les actions qui restent après masquage (revue Fable n° 2).
+  const old = actions.filter((a) => ago(now, a.createdAt) >= RADAR_THRESHOLDS.actionMs).map((a) => ({ subject: `action:${a.id}`, days: days(ago(now, a.createdAt)) }));
   const title: HomeText = [{ n: ["action à valider", "actions à valider"] }];
-  if (old.length > 0) title.push(actions.length === 1 ? `, depuis ${oldest} jours` : `, dont ${old.length} depuis ${oldest} jours`);
+  if (old.length > 0) title.push({ since: old });
   return {
     family: "ACTIONS",
     subjects: actions.map((a) => `action:${a.id}`),

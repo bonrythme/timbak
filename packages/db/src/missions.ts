@@ -186,10 +186,14 @@ export async function updateMission(tx: Tx, id: string, input: MissionInput, by:
   if (!isOpen(m.status)) return { error: "FERMEE" };
   if (!(await linksOk(tx, input, m.quoteId))) return { error: "LIEN_INVALIDE" };
   if (input.assignees && !(await fieldUsersOk(tx, input.assignees))) return { error: "SALARIE_INVALIDE" };
+  const lastDay = async () => [...(await tx.execute<{ d: string | null }>(sql`SELECT coalesce(ends_on, scheduled_on)::text AS d FROM missions WHERE id = ${id}::uuid`))][0]?.d ?? null;
+  const before = await lastDay();
   await tx
     .update(missions)
     .set({ ...fields(input), ...timing(input, await orgTerritory(tx), m), updatedAt: sql`now()` })
     .where(eq(missions.id, id));
+  // Replanifiée : le message de report encore à valider ne correspond plus (revue Fable n° 8).
+  if ((await lastDay()) !== before) await withdrawDelayNotices(tx, delayNoticeSource(id));
   if (input.assignees) {
     const r = await writeAssignees(tx, id, input.assignees, by);
     if (r) return { error: r };

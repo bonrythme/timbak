@@ -40,8 +40,8 @@ const newRequest = (o: SeededOrg, over: Partial<NewClientRequest> = {}) => as(o,
 const slot = { date: "2026-12-21", debut: "09:00", fin: "10:00", startsAt: "2026-12-21T08:00:00.000Z", endsAt: "2026-12-21T09:00:00.000Z" };
 
 /** Réponse au client créée (et, si demandé, validée puis partie maintenant). */
-async function reply(o: SeededOrg, requestId: string, withSlot: boolean, state: "PENDING_APPROVAL" | "DONE" | "REJECTED" = "DONE"): Promise<string> {
-  const payload = { requestId, to: "payet@exemple.fr", subject: "Votre demande", text: "Bonjour", slot: withSlot ? slot : null };
+async function reply(o: SeededOrg, requestId: string, withSlot: boolean, state: "PENDING_APPROVAL" | "DONE" | "REJECTED" = "DONE", slotOf: typeof slot = slot): Promise<string> {
+  const payload = { requestId, to: "payet@exemple.fr", subject: "Votre demande", text: "Bonjour", slot: withSlot ? slotOf : null };
   const a = await as(o, "SYSTEM", (tx) => createPendingAction(tx, { orgId: o.orgId, kind: "REQUEST_REPLY", payload, source: "demande" }));
   if (state === "REJECTED") await as(o, "ADMIN", (tx) => tx.execute(sql`update pending_actions set status = 'REJECTED', updated_at = now() where id = ${a.id}`));
   if (state !== "DONE") return a.id;
@@ -110,6 +110,18 @@ describe("R2 créneau proposé sans suite", () => {
     expect(f.slots[0]).toMatchObject({ name: "Mme Payet", slotStartsAt: slot.startsAt });
     expect(f.requests.map((x) => x.id)).not.toContain(q.id);
     expect((await facts(o, later(49 * H))).slots).toEqual([]);
+  });
+
+  it("créneau déjà passé : plus signalé, fin du créneau lue (revue Fable n° 3)", async () => {
+    const o = await seedQuoteReadyOrg(owner, "R2 passé");
+    const r = await newRequest(o, { receivedAt: new Date(NOW.getTime() - 2 * H) });
+    const start = new Date(Date.now() + 24 * H);
+    const end = new Date(Date.now() + 26 * H);
+    await reply(o, r.id, true, "DONE", { ...slot, startsAt: start.toISOString(), endsAt: end.toISOString() });
+    const f = await facts(o, later(25 * H));
+    expect(f.slots).toHaveLength(1);
+    expect(f.slots[0]?.slotEndsAt).toBe(end.toISOString());
+    expect((await facts(o, later(27 * H))).slots).toEqual([]);
   });
 });
 
@@ -221,6 +233,17 @@ describe("R7 et R8", () => {
     }
     expect((await facts(o, later(23 * H))).suggestions).toEqual([]);
     expect((await facts(o, later(25 * H))).suggestions).toEqual([{ missionId: m, title: "Cuisine", count: 2, oldestAt: expect.any(String) }]);
+    // Une 3e plus récente : comptée aussi, comme sur la fiche (revue Fable n° 10).
+    const report = crypto.randomUUID();
+    await owner.db.execute(sql`insert into field_reports (id, organization_id, mission_id, author_id, kind, mime, byte_size, duration_ms, sha256, captured_at, received_at)
+      values (${report}, ${o.orgId}, ${m}, ${o.adminId}, 'VOCAL', 'audio/webm', 10, 3000, ${Buffer.alloc(32, 9)}, now(), now())`);
+    await owner.db.execute(sql`insert into field_report_transcripts (report_id, organization_id, status, text, transcribed_at, route_status)
+      values (${report}, ${o.orgId}, 'FAITE', 'Fini', now(), 'FAITE')`);
+    await owner.db.execute(sql`insert into mission_suggestions (organization_id, mission_id, report_id, intent, summary, created_at) values (${o.orgId}, ${m}, ${report}, 'STATUT', 'Fini', ${later(20 * H).toISOString()}::timestamptz)`);
+    expect((await facts(o, later(25 * H))).suggestions[0]?.count).toBe(3);
+    // Mission annulée : plus rien.
+    await owner.db.execute(sql`update missions set status = 'ANNULEE', closed_at = now() where id = ${m}`);
+    expect((await facts(o, later(25 * H))).suggestions).toEqual([]);
   });
 });
 

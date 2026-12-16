@@ -18,6 +18,8 @@ export interface MicroHome {
 export interface RefusedHome {
   labels: ("REFUSEE" | "REJETEE")[];
   firstId: string;
+  /** Une facture = un sujet : une nouvelle facture refusée fait revenir une carte masquée (revue Fable n° 4). */
+  ids?: string[];
 }
 
 /** Relances qui attendent l'adresse email du client (T2.5) : la carte ouvre la fiche du premier client. */
