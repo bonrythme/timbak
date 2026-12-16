@@ -222,19 +222,21 @@ export function requestRoutes(app: FastifyInstance, deps: RequestsDeps): void {
       if (!cur) return { status: 404, error: "INTROUVABLE" };
       if (cur.quoteId) return { quoteId: cur.quoteId, created: false };
       const ev = await evaluateRequest(tx, cur.id, deps.now());
-      if (!ev) return { status: 409, error: "A_LIRE" };
-      if (ev.result.light === "ROUGE") return { status: 409, error: "A_PRECISER" };
+      // Jamais bloqué (demande de Nicolas, 16/12) : « à préciser » ou « à lire vous-même » donnent un brouillon avec les
+      // seules lignes reconnues (ou vide), à compléter par le dirigeant. Seule une lecture en cours fait attendre.
+      if (!ev && (cur.readingState === "A_LIRE" || cur.readingState === "EN_COURS")) return { status: 409, error: "A_LIRE" };
       const lines: QuoteLineInput[] = [];
-      for (const l of ev.detail.lines) {
+      for (const l of ev?.detail.lines ?? []) {
         const row = l.itemId ? await getCatalogItem(tx, l.itemId) : null;
-        if (!row || l.qtyMilli === null || !isWholeForUnit(l.qtyMilli, row.unit)) return { status: 409, error: "A_PRECISER" };
+        // Ligne inconnue ou quantité à préciser : laissée de côté, jamais de prix ni de quantité inventés.
+        if (!row || l.qtyMilli === null || !isWholeForUnit(l.qtyMilli, row.unit)) continue;
         lines.push({ catalogItemId: row.id, label: row.label, unit: row.unit, qtyMilli: l.qtyMilli, unitPriceCents: row.unitPriceCents, vatCategory: row.vatCategory });
       }
       const client = await clientFrom(tx, cur, a.userId);
       const clientId = typeof client === "string" && client !== "A_CONFIRMER" && client !== "INCOMPLET" ? client : null;
       const notes = [
-        ev.detail.slot ? `Créneau possible : ${slotText(ev.detail.slot)}.` : null,
-        ev.result.light === "ORANGE" && ev.detail.reason === "STOCK" && !ev.detail.restockKnown ? "Délai de livraison à confirmer." : null,
+        ev && ev.result.light !== "ROUGE" && ev.detail.slot ? `Créneau possible : ${slotText(ev.detail.slot)}.` : null,
+        ev?.result.light === "ORANGE" && ev.detail.reason === "STOCK" && !ev.detail.restockKnown ? "Délai de livraison à confirmer." : null,
       ].filter((n): n is string => n !== null);
       const settings = await getQuoteSettings(tx);
       const draft = quoteDraftInputSchema.safeParse({ clientId, site: cur.contactConfirmed ? cur.contact.address : null, note: notes.join("\n") || null, validityDays: settings.validityDays, depositBp: settings.depositBp, lines });

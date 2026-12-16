@@ -1240,6 +1240,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       if (!offline) return <main className="min-h-screen" aria-busy="true" />;
       return (
         <DevisBrouillon
+          backLabel={returnTo.current?.name === "demande" ? "Retour à la demande" : undefined}
           key={view.local?.localDraftId ?? view.quote?.localDraftId ?? view.quote?.id ?? "nouveau"}
           api={api}
           offline={offline}
@@ -1257,6 +1258,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     case "devis-apercu":
       return (
         <DevisApercu
+          backLabel={returnTo.current?.name === "demande" ? "Retour à la demande" : undefined}
           key={view.id}
           api={api}
           id={view.id}
@@ -1273,6 +1275,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     case "devis-signe":
       return (
         <DevisSigne
+          backLabel={returnTo.current?.name === "demande" ? "Retour à la demande" : undefined}
           key={view.quote.id}
           api={api}
           quote={view.quote}

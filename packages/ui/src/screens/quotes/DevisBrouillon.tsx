@@ -90,6 +90,8 @@ export function DevisBrouillon(props: {
   fromDictation?: FromDictation | null;
   onPreview: (id: string) => void;
   onBack: () => void;
+  /** Texte du retour quand le devis a été ouvert depuis un autre écran (« Retour à la demande »). */
+  backLabel?: string | undefined;
   onDiscarded: () => void;
 }) {
   const q0 = props.quote;
@@ -522,7 +524,7 @@ export function DevisBrouillon(props: {
         </Button>
         {!online && <p className="text-base text-text-muted">Il faut du réseau pour signer.</p>}
         <Button variant="secondary" onClick={() => void back()} disabled={busy}>
-          Retour à mes devis
+          {props.backLabel ?? "Retour à mes devis"}
         </Button>
         {confirmDiscard ? (
           <div className="flex flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-4">

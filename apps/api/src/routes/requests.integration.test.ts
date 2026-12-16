@@ -189,14 +189,25 @@ describe("écran « Demandes » : routes du dirigeant", () => {
     expect(await clientsOf(s.orgId)).toHaveLength(1);
   });
 
-  it("à préciser → 409 A_PRECISER ; encore à lire → 409 A_LIRE ; aucun devis créé", async () => {
+  it("à préciser ou à lire vous-même → devis quand même (lignes reconnues seulement, jamais de prix inventé) ; lecture en cours → 409 A_LIRE", async () => {
     const t = server(null);
     const s = await signup(t);
-    const vague = await linkRequest(s, [{ itemId: crypto.randomUUID(), qty: "1" }]);
-    expect((await req(t, "POST", `/requests/${vague}/quote`, s.token)).json().error).toBe("A_PRECISER");
+    // Une ligne reliée (3 m²) et une ligne inconnue : le devis reprend la ligne reliée seulement.
+    const vague = await linkRequest(s, [{ itemId: s.pose, qty: "3" }, { itemId: crypto.randomUUID(), qty: "1" }]);
+    const r1 = await req(t, "POST", `/requests/${vague}/quote`, s.token);
+    expect(r1.statusCode).toBe(201);
+    const q1 = (await req(t, "GET", `/quotes/${r1.json().quoteId}`, s.token)).json();
+    expect(q1.lines.map((l: { label: string; qtyMilli: number; unitPriceCents: number }) => [l.label, l.qtyMilli, l.unitPriceCents])).toEqual([["Pose de carrelage", 3_000, 4_567]]);
+    expect(q1.note).toBeNull();
+    // « À lire vous-même » : devis vide, à remplir par le dirigeant.
+    const self = await linkRequest(s, [], { wanted: "Une fuite sous l'évier", readingState: "A_LIRE_VOUS_MEME" });
+    const r2 = await req(t, "POST", `/requests/${self}/quote`, s.token);
+    expect(r2.statusCode).toBe(201);
+    expect((await req(t, "GET", `/quotes/${r2.json().quoteId}`, s.token)).json().lines).toEqual([]);
+    // Lecture pas encore faite : on attend l'assistant (quelques secondes), aucun devis.
     const toRead = await linkRequest(s, [], { wanted: "Une fuite", readingState: "A_LIRE" });
     expect((await req(t, "POST", `/requests/${toRead}/quote`, s.token)).json().error).toBe("A_LIRE");
-    expect(await owner.db.select().from(quotes).where(eq(quotes.organizationId, s.orgId))).toHaveLength(0);
+    expect(await owner.db.select().from(quotes).where(eq(quotes.organizationId, s.orgId))).toHaveLength(2);
   });
 
   it("client reconnu sur des coordonnées saisies par un inconnu : corrigées par le dirigeant → plus relié au mauvais client", async () => {

@@ -130,7 +130,7 @@ test("lien activé, demande du client par la page publique → « Prête », coo
   // 12 m² à 15 min le m² : 3 h proposées, pas toute la journée.
   await expect(page.getByLabel("Note pour le client (facultatif)")).toHaveValue(/^Créneau possible : .+, de (\d+) h 00 à \d+ h 00\.$/);
   await shot(page, "desktop-04-devis");
-  await page.getByRole("button", { name: "Retour à mes devis" }).click();
+  await page.getByRole("button", { name: "Retour à la demande" }).click();
   await expect(page.getByRole("heading", { name: "Claire Martin" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Ouvrir le devis" })).toBeVisible();
 
@@ -143,7 +143,14 @@ test("lien activé, demande du client par la page publique → « Prête », coo
   await expect(page.getByText("Email collé")).toBeVisible();
   await expect(page.getByText("Timbak lit la demande…")).toHaveCount(0, { timeout: 60_000 });
   await expect(page.getByRole("region", { name: "Ce que Timbak a compris" })).toBeVisible();
+  // « À préciser » : le devis reste possible (bouton secondaire), jamais bloqué.
+  await expect(page.getByText("À préciser").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Préparer le devis" })).toBeVisible();
   await shot(page, "desktop-06-colle-lu");
+  await page.getByRole("button", { name: "Préparer le devis" }).click();
+  await expect(page.getByRole("heading", { name: "Nouveau devis" })).toBeVisible();
+  await page.getByRole("button", { name: "Retour à la demande" }).click();
+  await expect(page.getByRole("button", { name: "Ouvrir le devis" })).toBeVisible();
   expect(await page.locator("main").innerText()).not.toMatch(FORBIDDEN_WORDS);
   // Seule erreur attendue : le 412 du premier essai d'activation sans SIRET.
   expect(errors.filter((e) => !e.includes("status of 412"))).toEqual([]);

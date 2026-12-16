@@ -112,6 +112,8 @@ export function FicheDemande(props: { api: ApiClient; id: string; onQuote: (quot
   const badge = requestBadge(d);
   const sentence = lightSentence(d.light, d.detail);
   const canQuote = !d.quoteId && (d.light === "VERT" || d.light === "ORANGE") && d.readingState === "LUE";
+  // Jamais bloqué : « à préciser » ou « à lire vous-même » → devis quand même, en bouton secondaire (lignes reconnues ou vide).
+  const quoteAnyway = !d.quoteId && !canQuote && d.readingState !== "A_LIRE" && d.readingState !== "EN_COURS";
   const title = d.contact.name ?? REQUEST_TEXT.noName;
 
   return (
@@ -223,6 +225,11 @@ export function FicheDemande(props: { api: ApiClient; id: string; onQuote: (quot
                 {REQUEST_TEXT.prepareQuote}
               </Button>
             ) : null}
+            {quoteAnyway && (
+              <Button variant="secondary" disabled={busy} onClick={prepareQuote}>
+                {REQUEST_TEXT.prepareQuote}
+              </Button>
+            )}
             <Button variant="secondary" disabled={busy} onClick={startEdit}>
               {REQUEST_TEXT.checkContact}
             </Button>

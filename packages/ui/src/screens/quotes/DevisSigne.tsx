@@ -41,6 +41,7 @@ export function DevisSigne(props: {
   /** Dossier administratif ouvert à l'accord (T3.3) : l'ouvrir. */
   onOpenFolder?: (folderId: string) => void;
   onBack: () => void;
+  backLabel?: string | undefined;
 }) {
   const q = props.quote;
   const [confirm, setConfirm] = useState<Confirm>(null);
@@ -240,7 +241,7 @@ export function DevisSigne(props: {
           </Button>
         )}
         <Button variant="secondary" onClick={props.onBack}>
-          Retour à mes devis
+          {props.backLabel ?? "Retour à mes devis"}
         </Button>
       </BottomActions>
     </StepScreen>
