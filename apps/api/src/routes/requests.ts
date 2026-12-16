@@ -42,6 +42,7 @@ import {
   requestReplyText,
   slotText,
   storedRequestFormSchema,
+  TERRITORY_TIMEZONE,
   UNIT_LABELS,
   wishedWindow,
   type ClientRequestDetail,
@@ -117,6 +118,7 @@ export function requestRoutes(app: FastifyInstance, deps: RequestsDeps): void {
       id: r.id,
       source: r.source,
       receivedAt: r.receivedAt.toISOString(),
+      timeZone: TERRITORY_TIMEZONE[await orgTerritory(tx)],
       status: r.status,
       readingState: r.readingState,
       contact: r.contact,
@@ -136,12 +138,16 @@ export function requestRoutes(app: FastifyInstance, deps: RequestsDeps): void {
   app.get("/requests", { config: ADMIN_ONLY }, async (request, reply) => {
     const q = listQuery.safeParse(request.query);
     if (!q.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
-    const rows = await run(authOf(request), (tx) => listRequests(tx, { ignored: q.data.etat === "ignorees" }));
+    const { rows, timeZone } = await run(authOf(request), async (tx) => ({
+      rows: await listRequests(tx, { ignored: q.data.etat === "ignorees" }),
+      timeZone: TERRITORY_TIMEZONE[await orgTerritory(tx)],
+    }));
     return rows.map((r) =>
       clientRequestListItemSchema.parse({
         id: r.id,
         source: r.source,
         receivedAt: r.receivedAt.toISOString(),
+        timeZone,
         name: r.contact.name,
         summary: summaryOf(r, parsedDetail(r.lightDetail)),
         status: r.status,

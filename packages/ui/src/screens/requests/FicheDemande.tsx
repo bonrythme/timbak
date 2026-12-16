@@ -7,7 +7,7 @@ import { Label } from "../../components/shadcn/label.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { agendaStaleLabel } from "../planning/planning-text.js";
-import { frDateParis, frTimeParis } from "../quotes/quote-label.js";
+import { frDateIn, frTimeIn } from "../quotes/quote-label.js";
 import { lightSentence, REQUEST_TEXT, replyMode, requestBadge, requestErrorText, SOURCE_TEXT, wishedText } from "./requests-text.js";
 
 const errText = (e: unknown) => {
@@ -122,7 +122,7 @@ export function FicheDemande(props: { api: ApiClient; id: string; onQuote: (quot
   return (
     <StepScreen step={null} title={title}>
       <p className="text-base text-text-muted">
-        {SOURCE_TEXT[d.source]} · <span className="amount">{frDateParis(d.receivedAt)}</span> à <span className="amount">{frTimeParis(d.receivedAt)}</span>
+        {SOURCE_TEXT[d.source]} · <span className="amount">{frDateIn(d.receivedAt, d.timeZone)}</span> à <span className="amount">{frTimeIn(d.receivedAt, d.timeZone)}</span>
       </p>
       {error && <Message tone="warning">{error}</Message>}
 

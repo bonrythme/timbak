@@ -17,6 +17,24 @@ export function frTimeParis(iso: string): string {
   return new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
 }
 
+/** Jour « 16/12/2026 » au fuseau de l'entreprise (T4.2) ; fuseau inconnu → Paris. */
+export function frDateIn(iso: string, timeZone: string): string {
+  return safeFormat(iso, timeZone, { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+/** Heure « 09:30 » au fuseau de l'entreprise (T4.2) ; fuseau inconnu → Paris. */
+export function frTimeIn(iso: string, timeZone: string): string {
+  return safeFormat(iso, timeZone, { hour: "2-digit", minute: "2-digit" });
+}
+
+function safeFormat(iso: string, timeZone: string, o: Intl.DateTimeFormatOptions): string {
+  try {
+    return new Intl.DateTimeFormat("fr-FR", { timeZone, ...o }).format(new Date(iso));
+  } catch {
+    return new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", ...o }).format(new Date(iso));
+  }
+}
+
 /** État d'un devis en mots simples ; la couleur double le texte. Aucun rouge : rien ne bloque. */
 export function quoteStateLabel(state: QuoteDisplayState, validUntil: string | null): { text: string; tone: Tone } {
   switch (state) {

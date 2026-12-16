@@ -1,6 +1,6 @@
 import { clientRequests, clients, insertClientRequest, pendingActions, putWorkTime, quotes, withOrgContext, type NewClientRequest } from "@timbak/db";
 import { appDb, ownerDb } from "@timbak/db/testing";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { processActionJob } from "../actions/process-job.js";
 import { createFakeLlm, type Llm } from "../providers/llm.js";
@@ -144,13 +144,17 @@ describe("écran « Demandes » : routes du dirigeant", () => {
     expect(list[1]).toMatchObject({ summary: "Salle de bain", light: null });
 
     const d = (await req(t, "GET", `/requests/${a}`, s.token)).json();
-    expect(d).toMatchObject({ light: "VERT", formItems: [{ label: "Pose de carrelage", qty: "3", unit: "m²" }], contactConfirmed: false, clientId: null });
+    expect(d).toMatchObject({ light: "VERT", formItems: [{ label: "Pose de carrelage", qty: "3", unit: "m²" }], contactConfirmed: false, clientId: null, timeZone: "Europe/Paris" });
     expect(d.detail.slot).toEqual({ date: "2026-12-17", debut: "08:00", fin: "09:00" });
 
     expect((await req(t, "POST", `/requests/${a}/ignore`, s.token)).json().status).toBe("IGNOREE");
     expect((await req(t, "POST", `/requests/${a}/ignore`, s.token)).statusCode).toBe(409);
     expect(((await req(t, "GET", "/requests?etat=ignorees", s.token)).json() as { id: string }[]).map((x) => x.id)).toEqual([a]);
     expect(((await req(t, "GET", "/requests", s.token)).json() as { id: string }[]).map((x) => x.id)).toEqual([b]);
+    // Heure de réception au fuseau du territoire (T4.2) : La Réunion une fois confirmée.
+    await owner.db.execute(sql`insert into organization_tax_settings (organization_id, territory, is_micro, charges_vat, confirmed_rates, confirmed_by) values (${s.orgId}, 'REUNION', false, 'YES', '[]'::jsonb, ${s.userId})`);
+    expect(((await req(t, "GET", "/requests", s.token)).json() as { timeZone: string }[])[0]!.timeZone).toBe("Indian/Reunion");
+    expect((await req(t, "GET", `/requests/${b}`, s.token)).json().timeZone).toBe("Indian/Reunion");
     expect((await req(t, "POST", `/requests/${a}/reopen`, s.token)).json().status).toBe("A_TRAITER");
     expect((await req(t, "GET", "/requests?etat=autre", s.token)).statusCode).toBe(400);
   });

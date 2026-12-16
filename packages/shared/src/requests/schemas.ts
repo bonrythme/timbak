@@ -158,6 +158,8 @@ export const clientRequestListItemSchema = z
     id: z.uuid(),
     source: z.enum(REQUEST_SOURCES),
     receivedAt: z.string(),
+    /** Fuseau du territoire de l'entreprise : l'heure de réception s'affiche à l'heure locale (T4.2). */
+    timeZone: z.string(),
     name: z.string().nullable(),
     summary: z.string(),
     status: z.enum(REQUEST_STATUSES),
@@ -174,6 +176,8 @@ export const clientRequestDetailSchema = z
     id: z.uuid(),
     source: z.enum(REQUEST_SOURCES),
     receivedAt: z.string(),
+    /** Fuseau du territoire de l'entreprise (T4.2). */
+    timeZone: z.string(),
     status: z.enum(REQUEST_STATUSES),
     readingState: z.enum(REQUEST_READING_STATES),
     contact: contactDto,
