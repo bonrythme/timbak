@@ -6,7 +6,8 @@ import base from "./playwright.config.js";
  * `pnpm test:e2e:csp` (aussi lancé par `pnpm test:e2e`). Chromium ici ; WebKit (Mac) sur une vraie machine
  * (docs/pilotes-checklist.md).
  */
-const [api] = base.webServer as NonNullable<typeof base.webServer> & object[];
+type WebServer = Exclude<NonNullable<typeof base.webServer>, unknown[]>;
+const api = (base.webServer as WebServer[])[0]!;
 export default defineConfig({
   ...base,
   // Parcours qui touchent à ce que la règle pourrait bloquer : PDF et son lecteur, lecteur vocal et photos (`blob:`),
@@ -15,7 +16,7 @@ export default defineConfig({
   testIgnore: [],
   use: { ...base.use, baseURL: "http://localhost:1421" },
   webServer: [
-    api!,
+    api,
     {
       command: "vite build && vite preview",
       url: "http://localhost:1421",
