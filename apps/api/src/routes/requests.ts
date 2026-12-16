@@ -1,8 +1,49 @@
-import { getRequest, insertClientRequest, orgTerritory, withOrgContext, type Db, type OrgContext, type Role, type Tx } from "@timbak/db";
-import { localDate, pasteRequestSchema, wishedWindow } from "@timbak/shared";
+import {
+  createClient,
+  createDraft,
+  getCatalogItem,
+  getClient,
+  getQuoteSettings,
+  getRequest,
+  insertClientRequest,
+  linkRequestQuote,
+  listRequests,
+  lockRequest,
+  orgTerritory,
+  saveContact,
+  saveLight,
+  setRequestStatus,
+  withOrgContext,
+  type ClientRequestRow,
+  type Db,
+  type OrgContext,
+  type RequestStatus,
+  type Role,
+  type Tx,
+} from "@timbak/db";
+import {
+  clientInputSchema,
+  clientRequestDetailSchema,
+  clientRequestListItemSchema,
+  isWholeForUnit,
+  lightDetailSchema,
+  localDate,
+  pasteRequestSchema,
+  quoteDraftInputSchema,
+  requestContactInputSchema,
+  slotText,
+  storedRequestFormSchema,
+  UNIT_LABELS,
+  wishedWindow,
+  type ClientRequestDetail,
+  type LightDetail,
+  type QuoteLineInput,
+  type StockUnit,
+} from "@timbak/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
+import { evaluateRequest } from "../requests/evaluate.js";
 import type { RequestEnqueue } from "../requests/jobs.js";
 
 /*
@@ -12,6 +53,29 @@ import type { RequestEnqueue } from "../requests/jobs.js";
 const ADMIN_ONLY: { access: "auth"; roles: Role[] } = { access: "auth", roles: ["ADMIN"] };
 const ctxOf = (a: AuthContext): OrgContext => ({ orgId: a.orgId, userId: a.userId, role: a.role });
 const idParams = z.object({ id: z.uuid() });
+const listQuery = z.object({ etat: z.enum(["actives", "ignorees"]).default("actives") });
+const unitLabel = (u: string | null) => (u && Object.hasOwn(UNIT_LABELS, u) ? UNIT_LABELS[u as StockUnit].plural : u);
+
+/** Résumé d'une ligne de liste : début du texte du client, sinon les articles cochés. */
+function summaryOf(r: ClientRequestRow, detail: LightDetail | null): string {
+  const text = r.wanted.replace(/\s+/g, " ").trim();
+  if (text) return Array.from(text).length > 120 ? `${Array.from(text).slice(0, 119).join("")}…` : text;
+  const labels = detail?.lines.map((l) => l.label) ?? [];
+  return labels.length ? labels.join(", ") : "Demande sans précision";
+}
+
+const parsedDetail = (v: unknown): LightDetail | null => {
+  const d = lightDetailSchema.safeParse(v);
+  return d.success ? d.data : null;
+};
+
+/** Adresse sur une ligne → champs de la fiche client, si elle finit par « code postal + ville ». */
+function splitAddress(a: string | null): { addressLine1: string | null; postalCode: string | null; city: string | null } {
+  if (!a) return { addressLine1: null, postalCode: null, city: null };
+  const m = /^(.*?)[,\s]+(\d{5})\s+([^\d,]{1,80})$/.exec(a.trim());
+  const line1 = (m ? m[1]! : a).trim().slice(0, 120) || null;
+  return m ? { addressLine1: line1, postalCode: m[2]!, city: m[3]!.trim() } : { addressLine1: line1, postalCode: null, city: null };
+}
 
 export interface RequestsDeps {
   db: Db;
@@ -22,6 +86,167 @@ export interface RequestsDeps {
 
 export function requestRoutes(app: FastifyInstance, deps: RequestsDeps): void {
   const run = <T>(a: AuthContext, fn: (tx: Tx) => Promise<T>) => withOrgContext(deps.db, ctxOf(a), fn);
+
+  /** Fiche complète ; la couleur et le créneau sont recalculés (jamais un créneau passé ou pris). */
+  async function detailOf(tx: Tx, id: string): Promise<ClientRequestDetail | null> {
+    if (!(await getRequest(tx, id))) return null;
+    await evaluateRequest(tx, id, deps.now());
+    const r = await getRequest(tx, id);
+    if (!r) return null;
+    const form = r.form ? storedRequestFormSchema.safeParse(r.form) : null;
+    const formItems: ClientRequestDetail["formItems"] = [];
+    if (form?.success) {
+      for (const it of form.data.items) {
+        const row = await getCatalogItem(tx, it.itemId);
+        formItems.push({ label: row?.label ?? "Article retiré du catalogue", qty: it.qty, unit: unitLabel(row?.unit ?? null) });
+      }
+    }
+    const client = r.clientId ? await getClient(tx, r.clientId) : null;
+    return clientRequestDetailSchema.parse({
+      id: r.id,
+      source: r.source,
+      receivedAt: r.receivedAt.toISOString(),
+      status: r.status,
+      readingState: r.readingState,
+      contact: r.contact,
+      contactConfirmed: r.contactConfirmed,
+      wanted: r.wanted,
+      formItems,
+      wished: { kind: r.wishedKind, date: r.wishedDate, from: r.wishedFrom, to: r.wishedTo },
+      light: r.light,
+      detail: parsedDetail(r.lightDetail),
+      quoteId: r.quoteId,
+      clientId: r.clientId,
+      clientName: client?.name ?? null,
+      attachmentsCount: r.attachmentsCount,
+    });
+  }
+
+  app.get("/requests", { config: ADMIN_ONLY }, async (request, reply) => {
+    const q = listQuery.safeParse(request.query);
+    if (!q.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
+    const rows = await run(authOf(request), (tx) => listRequests(tx, { ignored: q.data.etat === "ignorees" }));
+    return rows.map((r) =>
+      clientRequestListItemSchema.parse({
+        id: r.id,
+        source: r.source,
+        receivedAt: r.receivedAt.toISOString(),
+        name: r.contact.name,
+        summary: summaryOf(r, parsedDetail(r.lightDetail)),
+        status: r.status,
+        readingState: r.readingState,
+        light: r.light,
+        attachmentsCount: r.attachmentsCount,
+      }),
+    );
+  });
+
+  app.get("/requests/:id", { config: ADMIN_ONLY }, async (request, reply) => {
+    const p = idParams.safeParse(request.params);
+    if (!p.success) return reply.code(404).send({ error: "INTROUVABLE" });
+    const d = await run(authOf(request), (tx) => detailOf(tx, p.data.id));
+    return d ?? reply.code(404).send({ error: "INTROUVABLE" });
+  });
+
+  const transitions: [string, RequestStatus, RequestStatus[]][] = [
+    ["open", "A_TRAITER", ["NOUVELLE"]],
+    ["ignore", "IGNOREE", ["NOUVELLE", "A_TRAITER"]],
+    ["reopen", "A_TRAITER", ["IGNOREE"]],
+  ];
+  for (const [path, to, from] of transitions) {
+    app.post(`/requests/:id/${path}`, { config: ADMIN_ONLY }, async (request, reply) => {
+      const p = idParams.safeParse(request.params);
+      if (!p.success) return reply.code(404).send({ error: "INTROUVABLE" });
+      const r = await run(authOf(request), async (tx) => {
+        const cur = await lockRequest(tx, p.data.id);
+        if (!cur) return null;
+        // Ouvrir une demande déjà ouverte ou traitée ne change rien (l'écran l'appelle à chaque ouverture).
+        if (!(await setRequestStatus(tx, cur.id, to, from)) && path !== "open") return "ETAT";
+        return detailOf(tx, cur.id);
+      });
+      if (r === null) return reply.code(404).send({ error: "INTROUVABLE" });
+      if (r === "ETAT") return reply.code(409).send({ error: "ETAT_CHANGE" });
+      return r;
+    });
+  }
+
+  /** Le dirigeant vérifie ou corrige les coordonnées : elles deviennent confirmées (lui seul le fait). */
+  app.put("/requests/:id/contact", { config: ADMIN_ONLY }, async (request, reply) => {
+    const p = idParams.safeParse(request.params);
+    const body = requestContactInputSchema.safeParse(request.body);
+    if (!p.success) return reply.code(404).send({ error: "INTROUVABLE" });
+    if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
+    const r = await run(authOf(request), async (tx) => ((await saveContact(tx, p.data.id, body.data, true)) ? detailOf(tx, p.data.id) : null));
+    return r ?? reply.code(404).send({ error: "INTROUVABLE" });
+  });
+
+  /** Fiche client créée depuis des coordonnées confirmées seulement. */
+  async function clientFrom(tx: Tx, r: ClientRequestRow, userId: string): Promise<string | null | "A_CONFIRMER" | "INCOMPLET"> {
+    if (r.clientId) return r.clientId;
+    if (!r.contactConfirmed || !r.contact.name) return "A_CONFIRMER";
+    const input = clientInputSchema.safeParse({ name: r.contact.name, email: r.contact.email, phone: r.contact.phone, addressLine2: null, ...splitAddress(r.contact.address) });
+    if (!input.success) return "INCOMPLET";
+    const c = await createClient(tx, input.data, userId);
+    return c.id;
+  }
+
+  app.post("/requests/:id/client", { config: ADMIN_ONLY }, async (request, reply) => {
+    const a = authOf(request);
+    const p = idParams.safeParse(request.params);
+    if (!p.success) return reply.code(404).send({ error: "INTROUVABLE" });
+    const r = await run(a, async (tx) => {
+      const cur = await lockRequest(tx, p.data.id);
+      if (!cur) return null;
+      const id = await clientFrom(tx, cur, a.userId);
+      if (id === "A_CONFIRMER" || id === "INCOMPLET" || id === null) return id ?? "A_CONFIRMER";
+      await saveLight(tx, cur.id, cur.light ?? "ROUGE", cur.lightDetail, id);
+      return detailOf(tx, cur.id);
+    });
+    if (r === null) return reply.code(404).send({ error: "INTROUVABLE" });
+    if (r === "A_CONFIRMER") return reply.code(409).send({ error: "COORDONNEES_A_CONFIRMER" });
+    if (r === "INCOMPLET") return reply.code(409).send({ error: "COORDONNEES_INCOMPLETES" });
+    return reply.code(201).send(r);
+  });
+
+  /**
+   * [Préparer le devis] : brouillon aux prix du catalogue (jamais venus de la lecture), créneau recalculé dans la note.
+   * Une seule fois (demande verrouillée) : un deuxième appel rend le même devis.
+   */
+  app.post("/requests/:id/quote", { config: ADMIN_ONLY }, async (request, reply) => {
+    const a = authOf(request);
+    const p = idParams.safeParse(request.params);
+    if (!p.success) return reply.code(404).send({ error: "INTROUVABLE" });
+    type Out = { status: 404 | 409; error: string } | { quoteId: string; created: boolean };
+    const r = await run(a, async (tx): Promise<Out> => {
+      const cur = await lockRequest(tx, p.data.id);
+      if (!cur) return { status: 404, error: "INTROUVABLE" };
+      if (cur.quoteId) return { quoteId: cur.quoteId, created: false };
+      const ev = await evaluateRequest(tx, cur.id, deps.now());
+      if (!ev) return { status: 409, error: "A_LIRE" };
+      if (ev.result.light === "ROUGE") return { status: 409, error: "A_PRECISER" };
+      const lines: QuoteLineInput[] = [];
+      for (const l of ev.detail.lines) {
+        const row = l.itemId ? await getCatalogItem(tx, l.itemId) : null;
+        if (!row || l.qtyMilli === null || !isWholeForUnit(l.qtyMilli, row.unit)) return { status: 409, error: "A_PRECISER" };
+        lines.push({ catalogItemId: row.id, label: row.label, unit: row.unit, qtyMilli: l.qtyMilli, unitPriceCents: row.unitPriceCents, vatCategory: row.vatCategory });
+      }
+      const client = await clientFrom(tx, cur, a.userId);
+      const clientId = typeof client === "string" && client !== "A_CONFIRMER" && client !== "INCOMPLET" ? client : null;
+      const notes = [
+        ev.detail.slot ? `Créneau possible : ${slotText(ev.detail.slot)}.` : null,
+        ev.result.light === "ORANGE" && ev.detail.reason === "STOCK" && !ev.detail.restockKnown ? "Délai de livraison à confirmer." : null,
+      ].filter((n): n is string => n !== null);
+      const settings = await getQuoteSettings(tx);
+      const draft = quoteDraftInputSchema.safeParse({ clientId, site: cur.contactConfirmed ? cur.contact.address : null, note: notes.join("\n") || null, validityDays: settings.validityDays, depositBp: settings.depositBp, lines });
+      if (!draft.success) return { status: 409, error: "A_PRECISER" };
+      const created = await createDraft(tx, draft.data, a.userId);
+      if ("error" in created) return { status: 409, error: "A_PRECISER" };
+      await linkRequestQuote(tx, cur.id, created.id, clientId);
+      return { quoteId: created.id, created: true };
+    });
+    if ("status" in r) return reply.code(r.status).send({ error: r.error });
+    return reply.code(r.created ? 201 : 200).send({ quoteId: r.quoteId });
+  });
 
   /** « Coller un email » : le texte devient une demande à lire ; rien n'est envoyé. */
   app.post("/requests/paste", { config: ADMIN_ONLY }, async (request, reply) => {

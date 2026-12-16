@@ -142,3 +142,69 @@ export const lightDetailSchema = z
   })
   .strict();
 export type LightDetail = z.infer<typeof lightDetailSchema>;
+
+export const REQUEST_SOURCES = ["LIEN", "EMAIL", "COLLE"] as const;
+export const REQUEST_STATUSES = ["NOUVELLE", "A_TRAITER", "TRAITEE", "IGNOREE"] as const;
+export const REQUEST_READING_STATES = ["A_LIRE", "EN_COURS", "LUE", "A_LIRE_VOUS_MEME", "INDESIRABLE"] as const;
+export const REQUEST_LIGHTS = ["VERT", "ORANGE", "ROUGE"] as const;
+
+const contactDto = z.object({ name: z.string().nullable(), email: z.string().nullable(), phone: z.string().nullable(), address: z.string().nullable() }).strict();
+
+/** Ligne de la liste « Demandes » (dirigeant seulement). */
+export const clientRequestListItemSchema = z
+  .object({
+    id: z.uuid(),
+    source: z.enum(REQUEST_SOURCES),
+    receivedAt: z.string(),
+    name: z.string().nullable(),
+    summary: z.string(),
+    status: z.enum(REQUEST_STATUSES),
+    readingState: z.enum(REQUEST_READING_STATES),
+    light: z.enum(REQUEST_LIGHTS).nullable(),
+    attachmentsCount: z.number().int(),
+  })
+  .strict();
+export type ClientRequestListItem = z.infer<typeof clientRequestListItemSchema>;
+
+/** Fiche d'une demande : ce que le client a écrit, ce que Timbak a compris (calculé par le code), la suite. */
+export const clientRequestDetailSchema = z
+  .object({
+    id: z.uuid(),
+    source: z.enum(REQUEST_SOURCES),
+    receivedAt: z.string(),
+    status: z.enum(REQUEST_STATUSES),
+    readingState: z.enum(REQUEST_READING_STATES),
+    contact: contactDto,
+    contactConfirmed: z.boolean(),
+    /** Texte libre tel qu'écrit par le client (affiché comme du texte, jamais interprété). */
+    wanted: z.string(),
+    /** Articles cochés sur le lien, avec la quantité telle que tapée. */
+    formItems: z.array(z.object({ label: z.string(), qty: z.string(), unit: z.string().nullable() }).strict()),
+    wished: z.object({ kind: z.enum(WISHED_KINDS), date: z.string().nullable(), from: z.string(), to: z.string() }).strict(),
+    light: z.enum(REQUEST_LIGHTS).nullable(),
+    detail: lightDetailSchema.nullable(),
+    quoteId: z.uuid().nullable(),
+    clientId: z.uuid().nullable(),
+    clientName: z.string().nullable(),
+    attachmentsCount: z.number().int(),
+  })
+  .strict();
+export type ClientRequestDetail = z.infer<typeof clientRequestDetailSchema>;
+
+/** Coordonnées vérifiées par le dirigeant (seul lui les confirme). */
+export const requestContactInputSchema = z
+  .object({
+    name: line(1, REQUEST_LIMITS.nameChars),
+    email: z
+      .union([z.literal(""), z.email().max(REQUEST_LIMITS.emailChars)])
+      .nullable()
+      .transform((v) => (v ? v.toLowerCase() : null)),
+    phone: line(0, REQUEST_LIMITS.phoneChars)
+      .nullable()
+      .transform((v) => v || null),
+    address: line(0, REQUEST_LIMITS.addressChars)
+      .nullable()
+      .transform((v) => v || null),
+  })
+  .strict();
+export type RequestContactInput = z.infer<typeof requestContactInputSchema>;

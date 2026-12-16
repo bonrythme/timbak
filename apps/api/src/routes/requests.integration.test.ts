@@ -1,8 +1,9 @@
-import { clientRequests, putWorkTime, withOrgContext } from "@timbak/db";
+import { clientRequests, clients, insertClientRequest, putWorkTime, quotes, withOrgContext, type NewClientRequest } from "@timbak/db";
 import { appDb, ownerDb } from "@timbak/db/testing";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { createFakeLlm, type Llm } from "../providers/llm.js";
+import { evaluateRequest } from "../requests/evaluate.js";
 import { runRequestReading } from "../requests/read-job.js";
 import { testServer } from "../test-support.js";
 
@@ -42,7 +43,7 @@ export async function signup(t: T) {
   const orgId = me.organization.id as string;
   const userId = me.user.id as string;
   await withOrgContext(app.db, { orgId, userId, role: "ADMIN" }, (tx) => putWorkTime(tx, { workDays: ["MON", "TUE", "WED", "THU", "FRI"], workHours: { start: "08:00", end: "17:00" } }, { userId, now: START }));
-  const pose = (await req(t, "POST", "/catalog", token, { kind: "PRESTATION", label: "Pose de carrelage", reference: null, unit: "M2", unitPriceCents: 4_567, vatCategory: "NORMAL", purchasePriceCents: null })).json().id as string;
+  const pose = (await req(t, "POST", "/catalog", token, { kind: "PRESTATION", label: "Pose de carrelage", reference: null, unit: "M2", unitPriceCents: 4_567, vatCategory: "NORMAL", purchasePriceCents: null, onRequestLink: true })).json().id as string;
   const r = (await req(t, "POST", "/team/field-users", token, { displayName: "Léa" })).json() as { code: string };
   const field = (await t.server.inject({ method: "POST", url: "/auth/pair", payload: { code: r.code } })).json().token as string;
   return { token, orgId, userId, pose, field };
@@ -93,5 +94,108 @@ describe("« Coller un email » et lecture au clic", () => {
     const id = (await req(t, "POST", "/requests/paste", s.token, { text: "Une fuite" })).json().id as string;
     expect((await rowOf(id)).readingState).toBe("A_LIRE_VOUS_MEME");
     expect((await req(t, "POST", `/requests/${id}/read`, s.token)).json().error).toBe("ASSISTANT_INDISPONIBLE");
+  });
+});
+
+const linkRequest = (s: { orgId: string; userId: string }, items: { itemId: string; qty: string }[], over: Partial<NewClientRequest> = {}) =>
+  withOrgContext(app.db, { orgId: s.orgId, userId: s.userId, role: "ADMIN" }, (tx) =>
+    insertClientRequest(tx, {
+      source: "LIEN",
+      receivedAt: START,
+      contact: { name: "Mme Payet", email: "payet@exemple.fr", phone: "06 12 34 56 78", address: "1 chemin des Goyaviers 97410 Saint-Pierre" },
+      wanted: "",
+      form: { items, other: null },
+      wishedKind: "ASAP",
+      wishedDate: null,
+      wishedFrom: "2026-12-16",
+      wishedTo: "2026-12-30",
+      readingState: "LUE",
+      ...over,
+    }).then(async (r) => {
+      // Comme à l'arrivée par le lien : couleur posée tout de suite quand il n'y a rien à lire.
+      await evaluateRequest(tx, r.id, START);
+      return r.id;
+    }),
+  );
+const clientsOf = (orgId: string) => owner.db.select().from(clients).where(eq(clients.organizationId, orgId));
+
+describe("écran « Demandes » : routes du dirigeant", () => {
+  it("salarié refusé partout (403) ; demande d'une autre entreprise → 404", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const other = await signup(t);
+    const id = await linkRequest(other, [{ itemId: other.pose, qty: "3" }]);
+    const routes = [["GET", "/requests"], ["GET", `/requests/${id}`], ["POST", `/requests/${id}/open`], ["POST", `/requests/${id}/ignore`], ["POST", `/requests/${id}/reopen`], ["PUT", `/requests/${id}/contact`, { name: "X", email: null, phone: null, address: null }], ["POST", `/requests/${id}/client`], ["POST", `/requests/${id}/quote`]] as const;
+    for (const [m, u, p] of routes) expect((await req(t, m, u, s.field, p)).statusCode, `${m} ${u}`).toBe(403);
+    for (const [m, u, p] of routes.slice(1)) expect((await req(t, m, u, s.token, p)).statusCode, `${m} ${u}`).toBe(404);
+    expect((await req(t, "GET", "/requests", s.token)).json()).toEqual([]);
+  });
+
+  it("liste (nouvelles d'abord), fiche recalculée, cycle ouvrir → ignorer → rouvrir", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const a = await linkRequest(s, [{ itemId: s.pose, qty: "3" }], { receivedAt: new Date(START.getTime() - 3_600_000) });
+    const b = await linkRequest(s, [{ itemId: s.pose, qty: "5" }], { wanted: "Salle de bain", readingState: "A_LIRE" });
+    expect((await req(t, "POST", `/requests/${b}/open`, s.token)).json().status).toBe("A_TRAITER");
+    const list = (await req(t, "GET", "/requests", s.token)).json() as { id: string; status: string; summary: string; light: string | null }[];
+    expect(list.map((x) => x.id)).toEqual([a, b]);
+    expect(list[0]).toMatchObject({ status: "NOUVELLE", summary: "Pose de carrelage" });
+    expect(list[1]).toMatchObject({ summary: "Salle de bain", light: null });
+
+    const d = (await req(t, "GET", `/requests/${a}`, s.token)).json();
+    expect(d).toMatchObject({ light: "VERT", formItems: [{ label: "Pose de carrelage", qty: "3", unit: "m²" }], contactConfirmed: false, clientId: null });
+    expect(d.detail.slot).toEqual({ date: "2026-12-17", debut: "08:00", fin: "09:00" });
+
+    expect((await req(t, "POST", `/requests/${a}/ignore`, s.token)).json().status).toBe("IGNOREE");
+    expect((await req(t, "POST", `/requests/${a}/ignore`, s.token)).statusCode).toBe(409);
+    expect(((await req(t, "GET", "/requests?etat=ignorees", s.token)).json() as { id: string }[]).map((x) => x.id)).toEqual([a]);
+    expect(((await req(t, "GET", "/requests", s.token)).json() as { id: string }[]).map((x) => x.id)).toEqual([b]);
+    expect((await req(t, "POST", `/requests/${a}/reopen`, s.token)).json().status).toBe("A_TRAITER");
+    expect((await req(t, "GET", "/requests?etat=autre", s.token)).statusCode).toBe(400);
+  });
+
+  it("[Préparer le devis] : prix du catalogue, créneau en heure locale dans la note ; deux clics → un seul devis ; sans coordonnées confirmées → sans client", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    const both = await Promise.all([1, 2].map(() => req(t, "POST", `/requests/${id}/quote`, s.token)));
+    expect(both.map((r) => r.statusCode).sort()).toEqual([200, 201]);
+    const quoteId = both[0]!.json().quoteId as string;
+    expect(both[1]!.json().quoteId).toBe(quoteId);
+    const q = (await req(t, "GET", `/quotes/${quoteId}`, s.token)).json();
+    expect(q.client).toBeNull();
+    expect(q.note).toBe("Créneau possible : jeudi 17 décembre, de 8 h 00 à 9 h 00.");
+    expect(q.lines.map((l: { label: string; qtyMilli: number; unitPriceCents: number }) => [l.label, l.qtyMilli, l.unitPriceCents])).toEqual([["Pose de carrelage", 3_000, 4_567]]);
+    expect(await clientsOf(s.orgId)).toHaveLength(0);
+    expect((await req(t, "GET", `/requests/${id}`, s.token)).json()).toMatchObject({ status: "TRAITEE", quoteId });
+  });
+
+  it("coordonnées confirmées par le dirigeant → client créé au devis ; client existant reconnu ; « Créer le client » refusé sans confirmation", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "2" }]);
+    expect((await req(t, "POST", `/requests/${id}/client`, s.token)).json().error).toBe("COORDONNEES_A_CONFIRMER");
+    const put = await req(t, "PUT", `/requests/${id}/contact`, s.token, { name: "Mme Payet", email: "Payet@Exemple.fr", phone: "06 12 34 56 78", address: "1 chemin des Goyaviers 97410 Saint-Pierre" });
+    expect(put.json()).toMatchObject({ contactConfirmed: true, contact: { email: "payet@exemple.fr" } });
+    const c = await req(t, "POST", `/requests/${id}/client`, s.token);
+    expect(c.statusCode).toBe(201);
+    const [client] = await clientsOf(s.orgId);
+    expect(client).toMatchObject({ name: "Mme Payet", email: "payet@exemple.fr", addressLine1: "1 chemin des Goyaviers", postalCode: "97410", city: "Saint-Pierre" });
+    expect(c.json()).toMatchObject({ clientId: client!.id, clientName: "Mme Payet" });
+    // Une nouvelle demande du même téléphone : client reconnu, aucun doublon.
+    const id2 = await linkRequest(s, [{ itemId: s.pose, qty: "1" }], { contact: { name: "M. Autre", email: null, phone: "+33 6 12 34 56 78", address: null } });
+    const q = (await req(t, "POST", `/requests/${id2}/quote`, s.token)).json();
+    expect((await req(t, "GET", `/quotes/${q.quoteId}`, s.token)).json().client.id).toBe(client!.id);
+    expect(await clientsOf(s.orgId)).toHaveLength(1);
+  });
+
+  it("à préciser → 409 A_PRECISER ; encore à lire → 409 A_LIRE ; aucun devis créé", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const vague = await linkRequest(s, [{ itemId: crypto.randomUUID(), qty: "1" }]);
+    expect((await req(t, "POST", `/requests/${vague}/quote`, s.token)).json().error).toBe("A_PRECISER");
+    const toRead = await linkRequest(s, [], { wanted: "Une fuite", readingState: "A_LIRE" });
+    expect((await req(t, "POST", `/requests/${toRead}/quote`, s.token)).json().error).toBe("A_LIRE");
+    expect(await owner.db.select().from(quotes).where(eq(quotes.organizationId, s.orgId))).toHaveLength(0);
   });
 });
