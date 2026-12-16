@@ -48,7 +48,7 @@ describe("saisies de stock", () => {
 
 describe("catalogItemAdminDtoSchema", () => {
   it("une prestation n'a pas de stock ; un article en a un", () => {
-    const base = { ...ok, id: "00000000-0000-4000-8000-000000000001", archived: false, hasMovements: false };
+    const base = { ...ok, id: "00000000-0000-4000-8000-000000000001", archived: false, hasMovements: false, onRequestLink: false, restockDays: null, durationMinutes: null };
     expect(catalogItemAdminDtoSchema.safeParse({ ...base, kind: "PRESTATION", stock: null }).success).toBe(true);
     expect(catalogItemAdminDtoSchema.safeParse({ ...base, stock: { physicalMilli: 15_000, reservedMilli: 3_000, sellableMilli: 12_000, state: "DISPONIBLE" } }).success).toBe(true);
     expect(catalogItemAdminDtoSchema.safeParse({ ...base, stock: { physicalMilli: 1, reservedMilli: 3, sellableMilli: -2, state: "A_COMMANDER", missingMilli: 2 } }).success).toBe(true);

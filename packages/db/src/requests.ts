@@ -1,0 +1,310 @@
+import { and, desc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import type { Tx } from "./org-context.js";
+import { clientRequests, inboundEmails, requestDailyCounts, requestLinks } from "./schema/requests.js";
+
+/*
+ * Demandes entrantes (T4.1 étape 2, ADR-045). Ce module écrit et lit sous le contexte déjà posé (ADMIN ou SYSTEM) :
+ * la RLS de la migration 0030 garde l'entreprise. Les contenus JSON (formulaire, lecture, détail de la couleur) sont
+ * validés par Zod dans l'API avant d'arriver ici.
+ */
+const orgId = sql<string>`nullif(current_setting('app.org_id', true), '')::uuid`;
+
+export type RequestSource = "LIEN" | "EMAIL" | "COLLE";
+export type RequestStatus = "NOUVELLE" | "A_TRAITER" | "TRAITEE" | "IGNOREE";
+export type RequestReadingState = "A_LIRE" | "EN_COURS" | "LUE" | "A_LIRE_VOUS_MEME" | "INDESIRABLE";
+export type RequestLight = "VERT" | "ORANGE" | "ROUGE";
+export type WishedKind = "ASAP" | "SEMAINE" | "MOIS" | "DATE";
+
+export interface RequestContact {
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  address: string | null;
+}
+
+export interface NewClientRequest {
+  source: RequestSource;
+  receivedAt: Date;
+  contact: RequestContact;
+  wanted: string;
+  form: unknown | null;
+  wishedKind: WishedKind;
+  wishedDate: string | null;
+  wishedFrom: string;
+  wishedTo: string;
+  readingState: "A_LIRE" | "LUE" | "A_LIRE_VOUS_MEME" | "INDESIRABLE";
+  attachmentsCount?: number;
+  spamScore?: number | null;
+}
+
+export interface ClientRequestRow {
+  id: string;
+  source: RequestSource;
+  receivedAt: Date;
+  contact: RequestContact;
+  contactConfirmed: boolean;
+  wanted: string;
+  form: unknown | null;
+  wishedKind: WishedKind;
+  wishedDate: string | null;
+  wishedFrom: string;
+  wishedTo: string;
+  status: RequestStatus;
+  readingState: RequestReadingState;
+  readAttempts: number;
+  reading: unknown | null;
+  light: RequestLight | null;
+  lightDetail: unknown | null;
+  quoteId: string | null;
+  clientId: string | null;
+  attachmentsCount: number;
+}
+
+type Raw = typeof clientRequests.$inferSelect;
+const toRow = (r: Raw): ClientRequestRow => ({
+  id: r.id,
+  source: r.source as RequestSource,
+  receivedAt: r.receivedAt,
+  contact: { name: r.contactName, email: r.contactEmail, phone: r.contactPhone, address: r.contactAddress },
+  contactConfirmed: r.contactConfirmed,
+  wanted: r.wanted,
+  form: r.form ?? null,
+  wishedKind: r.wishedKind as WishedKind,
+  wishedDate: r.wishedDate,
+  wishedFrom: r.wishedFrom,
+  wishedTo: r.wishedTo,
+  status: r.status as RequestStatus,
+  readingState: r.readingState as RequestReadingState,
+  readAttempts: r.readAttempts,
+  reading: r.reading ?? null,
+  light: (r.light as RequestLight | null) ?? null,
+  lightDetail: r.lightDetail ?? null,
+  quoteId: r.quoteId,
+  clientId: r.clientId,
+  attachmentsCount: r.attachmentsCount,
+});
+
+export async function insertClientRequest(tx: Tx, input: NewClientRequest): Promise<{ id: string }> {
+  const [row] = await tx
+    .insert(clientRequests)
+    .values({
+      organizationId: orgId,
+      source: input.source,
+      receivedAt: input.receivedAt,
+      contactName: input.contact.name,
+      contactEmail: input.contact.email,
+      contactPhone: input.contact.phone,
+      contactAddress: input.contact.address,
+      wanted: input.wanted,
+      form: input.form,
+      wishedKind: input.wishedKind,
+      wishedDate: input.wishedDate,
+      wishedFrom: input.wishedFrom,
+      wishedTo: input.wishedTo,
+      readingState: input.readingState,
+      attachmentsCount: input.attachmentsCount ?? 0,
+      spamScore: input.spamScore ?? null,
+    })
+    .returning({ id: clientRequests.id });
+  if (!row) throw new Error("insertClientRequest : demande non créée");
+  return { id: row.id };
+}
+
+export type DailyField = "link" | "email" | "reading";
+
+/**
+ * Compte un envoi, un email ou une lecture du jour `day` (date locale du territoire) ; vrai tant que le plafond n'est
+ * pas atteint. Une seule requête : deux appels simultanés ne peuvent pas dépasser le plafond.
+ */
+export async function bumpDailyCount(tx: Tx, day: string, field: DailyField, max: number): Promise<boolean> {
+  const col = field === "link" ? sql.raw("link_count") : field === "email" ? sql.raw("email_count") : sql.raw("reading_count");
+  const rows = await tx.execute<{ ok: number }>(sql`
+    insert into request_daily_counts (organization_id, day, ${col}) values (${orgId}, ${day}, 1)
+    on conflict (organization_id, day) do update set ${col} = request_daily_counts.${col} + 1
+    where request_daily_counts.${col} < ${max}
+    returning 1 as ok`);
+  return [...rows].length > 0 && max >= 1;
+}
+
+export async function listRequests(tx: Tx, o: { ignored: boolean; limit?: number }): Promise<ClientRequestRow[]> {
+  const rows = await tx
+    .select()
+    .from(clientRequests)
+    .where(o.ignored ? eq(clientRequests.status, "IGNOREE") : sql`${clientRequests.status} <> 'IGNOREE'`)
+    .orderBy(sql`(${clientRequests.status} = 'NOUVELLE') desc`, desc(clientRequests.receivedAt))
+    .limit(o.limit ?? 200);
+  return rows.map(toRow);
+}
+
+export async function getRequest(tx: Tx, id: string): Promise<ClientRequestRow | null> {
+  const [r] = await tx.select().from(clientRequests).where(eq(clientRequests.id, id)).limit(1);
+  return r ? toRow(r) : null;
+}
+
+/** Même demande, verrouillée le temps de la transaction (deux clics « Préparer le devis » : un seul devis). */
+export async function lockRequest(tx: Tx, id: string): Promise<ClientRequestRow | null> {
+  const [r] = await tx.select().from(clientRequests).where(eq(clientRequests.id, id)).for("update").limit(1);
+  return r ? toRow(r) : null;
+}
+
+export async function countNewRequests(tx: Tx): Promise<number> {
+  const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(clientRequests).where(eq(clientRequests.status, "NOUVELLE"));
+  return r?.n ?? 0;
+}
+
+const touch = { updatedAt: sql`now()` };
+
+/** Cycle de vie : ouvrir (`NOUVELLE` → `A_TRAITER`), ignorer, rouvrir, traiter. Faux si la transition n'a pas lieu. */
+export async function setRequestStatus(tx: Tx, id: string, to: RequestStatus, from: readonly RequestStatus[]): Promise<boolean> {
+  const rows = await tx
+    .update(clientRequests)
+    .set({ status: to, ...touch })
+    .where(and(eq(clientRequests.id, id), inArray(clientRequests.status, [...from])))
+    .returning({ id: clientRequests.id });
+  return rows.length > 0;
+}
+
+export async function saveContact(tx: Tx, id: string, contact: RequestContact, confirmed: boolean): Promise<boolean> {
+  const rows = await tx
+    .update(clientRequests)
+    .set({ contactName: contact.name, contactEmail: contact.email, contactPhone: contact.phone, contactAddress: contact.address, contactConfirmed: confirmed, ...touch })
+    .where(eq(clientRequests.id, id))
+    .returning({ id: clientRequests.id });
+  return rows.length > 0;
+}
+
+export async function saveLight(tx: Tx, id: string, light: RequestLight, detail: unknown, clientId: string | null): Promise<void> {
+  await tx.update(clientRequests).set({ light, lightDetail: detail, clientId, ...touch }).where(eq(clientRequests.id, id));
+}
+
+export async function linkRequestQuote(tx: Tx, id: string, quoteId: string, clientId: string | null): Promise<void> {
+  await tx.update(clientRequests).set({ quoteId, clientId, status: "TRAITEE", ...touch }).where(eq(clientRequests.id, id));
+}
+
+/**
+ * Prend la lecture d'une demande (ajustement 2 de Nicolas) : une seule prise réussit, même sous appels simultanés
+ * (lecture à l'arrivée, rattrapage, double clic). Une prise `EN_COURS` plus vieille que `staleMs` est reprenable.
+ * `manual` : clic « Lire avec l'assistant » sur une demande « À lire vous-même ».
+ */
+export async function claimReading(tx: Tx, id: string, now: Date, o: { staleMs: number; manual: boolean }): Promise<ClientRequestRow | null> {
+  const stale = new Date(now.getTime() - o.staleMs);
+  const states = o.manual ? ["A_LIRE", "A_LIRE_VOUS_MEME"] : ["A_LIRE"];
+  const rows = await tx
+    .update(clientRequests)
+    .set({ readingState: "EN_COURS", readClaimedAt: now, ...touch })
+    .where(
+      and(
+        eq(clientRequests.id, id),
+        or(
+          and(inArray(clientRequests.readingState, states), or(isNull(clientRequests.nextRetryAt), lte(clientRequests.nextRetryAt, now))),
+          and(eq(clientRequests.readingState, "EN_COURS"), lt(clientRequests.readClaimedAt, stale)),
+        ),
+      ),
+    )
+    .returning();
+  return rows[0] ? toRow(rows[0]) : null;
+}
+
+/** Fin d'une lecture prise : lue, à lire soi-même, ou échec (nouvel essai plus tard). */
+export async function finishReading(
+  tx: Tx,
+  id: string,
+  out: { kind: "LUE"; reading: unknown; contact: RequestContact } | { kind: "A_LIRE_VOUS_MEME" } | { kind: "ECHEC"; nextRetryAt: Date; maxAttempts: number },
+): Promise<void> {
+  if (out.kind === "LUE") {
+    await tx
+      .update(clientRequests)
+      .set({
+        readingState: "LUE",
+        readClaimedAt: null,
+        nextRetryAt: null,
+        reading: out.reading,
+        // Coordonnées lues : proposées seulement, jamais confirmées par l'assistant ; celles déjà connues restent.
+        contactName: sql`coalesce(${clientRequests.contactName}, ${out.contact.name})`,
+        contactEmail: sql`coalesce(${clientRequests.contactEmail}, ${out.contact.email})`,
+        contactPhone: sql`coalesce(${clientRequests.contactPhone}, ${out.contact.phone})`,
+        contactAddress: sql`coalesce(${clientRequests.contactAddress}, ${out.contact.address})`,
+        ...touch,
+      })
+      .where(and(eq(clientRequests.id, id), eq(clientRequests.readingState, "EN_COURS")));
+    return;
+  }
+  if (out.kind === "A_LIRE_VOUS_MEME") {
+    await tx
+      .update(clientRequests)
+      .set({ readingState: "A_LIRE_VOUS_MEME", readClaimedAt: null, nextRetryAt: null, ...touch })
+      .where(and(eq(clientRequests.id, id), eq(clientRequests.readingState, "EN_COURS")));
+    return;
+  }
+  await tx
+    .update(clientRequests)
+    .set({
+      readAttempts: sql`least(${clientRequests.readAttempts} + 1, 10)`,
+      readingState: sql`case when ${clientRequests.readAttempts} + 1 >= ${out.maxAttempts} then 'A_LIRE_VOUS_MEME' else 'A_LIRE' end`,
+      readClaimedAt: null,
+      nextRetryAt: out.nextRetryAt,
+      ...touch,
+    })
+    .where(and(eq(clientRequests.id, id), eq(clientRequests.readingState, "EN_COURS")));
+}
+
+/** Demandes à lire (rattrapage) : à lire depuis plus de `olderMs`, ou prise abandonnée. */
+export async function requestsToRead(tx: Tx, now: Date, o: { olderMs: number; staleMs: number; limit: number }): Promise<string[]> {
+  const older = new Date(now.getTime() - o.olderMs);
+  const stale = new Date(now.getTime() - o.staleMs);
+  const rows = await tx
+    .select({ id: clientRequests.id })
+    .from(clientRequests)
+    .where(
+      or(
+        and(eq(clientRequests.readingState, "A_LIRE"), lt(clientRequests.receivedAt, older), or(isNull(clientRequests.nextRetryAt), lte(clientRequests.nextRetryAt, now))),
+        and(eq(clientRequests.readingState, "EN_COURS"), lt(clientRequests.readClaimedAt, stale)),
+      ),
+    )
+    .limit(o.limit);
+  return rows.map((r) => r.id);
+}
+
+/* Lien de demande public : une ligne par entreprise, jamais supprimée (couper = `revoked_at`). */
+
+export async function getRequestLink(tx: Tx): Promise<{ keyVersion: number; tokenSha256: string; revokedAt: Date | null } | null> {
+  const [r] = await tx.select().from(requestLinks).limit(1);
+  return r ? { keyVersion: r.keyVersion, tokenSha256: r.tokenSha256, revokedAt: r.revokedAt } : null;
+}
+
+/** Active le lien (première fois) ou le renouvelle (version suivante) : l'ancien jeton ne marche plus. */
+export async function renewRequestLink(tx: Tx, hashFor: (version: number) => string): Promise<number> {
+  const cur = await getRequestLink(tx);
+  const version = cur ? cur.keyVersion + 1 : 1;
+  if (cur) await tx.update(requestLinks).set({ keyVersion: version, tokenSha256: hashFor(version), revokedAt: null });
+  else await tx.insert(requestLinks).values({ organizationId: orgId, keyVersion: version, tokenSha256: hashFor(version) });
+  return version;
+}
+
+export async function revokeRequestLink(tx: Tx, now: Date): Promise<boolean> {
+  const rows = await tx.update(requestLinks).set({ revokedAt: now }).where(isNull(requestLinks.revokedAt)).returning({ v: requestLinks.keyVersion });
+  return rows.length > 0;
+}
+
+/**
+ * Effacements (SYSTEM seulement, déclencheur de 0030) : brut des emails à 30 jours ; demandes indésirables à 30 jours ;
+ * demandes sans suite (ignorées, nouvelles ou à traiter, sans devis) à 12 mois ; compteurs de plus de 7 jours.
+ */
+export async function purgeRequests(tx: Tx, now: Date): Promise<{ raw: number; requests: number; counts: number }> {
+  const d30 = new Date(now.getTime() - 30 * 86_400_000);
+  const m12 = new Date(now);
+  m12.setUTCFullYear(m12.getUTCFullYear() - 1);
+  const d7 = new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
+  const raw = await tx.update(inboundEmails).set({ raw: null }).where(and(lt(inboundEmails.receivedAt, d30), sql`${inboundEmails.raw} IS NOT NULL`)).returning({ id: inboundEmails.id });
+  const reqs = await tx
+    .delete(clientRequests)
+    .where(
+      or(
+        and(eq(clientRequests.readingState, "INDESIRABLE"), lt(clientRequests.receivedAt, d30), isNull(clientRequests.quoteId)),
+        and(inArray(clientRequests.status, ["IGNOREE", "NOUVELLE", "A_TRAITER"]), isNull(clientRequests.quoteId), lt(clientRequests.receivedAt, m12)),
+      ),
+    )
+    .returning({ id: clientRequests.id });
+  const counts = await tx.delete(requestDailyCounts).where(lt(requestDailyCounts.day, d7)).returning({ d: requestDailyCounts.day });
+  return { raw: raw.length, requests: reqs.length, counts: counts.length };
+}

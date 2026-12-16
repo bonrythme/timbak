@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, foreignKey, index, integer, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, foreignKey, index, integer, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { organizations } from "./organizations.js";
 import { taxActivityType } from "./tax-rates.js";
 import { users } from "./users.js";
@@ -28,6 +28,12 @@ export const catalogItems = pgTable(
     vatCategory: taxActivityType("vat_category").notNull(),
     purchasePriceCents: integer("purchase_price_cents"),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
+    /** T4.1 étape 2 (ADR-045) : libellé et unité visibles sur le lien de demande public (jamais le prix). */
+    onRequestLink: boolean("on_request_link").notNull().default(false),
+    /** Délai habituel pour en recevoir, en jours (facultatif). */
+    restockDays: integer("restock_days"),
+    /** Durée habituelle d'une unité, en minutes (facultatif) : sert à chercher un créneau. */
+    durationMinutes: integer("duration_minutes"),
     createdBy: uuid("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -39,6 +45,8 @@ export const catalogItems = pgTable(
     check("catalog_items_label", sql`char_length(${t.label}) BETWEEN 1 AND 120 AND ${t.label} !~ '[[:cntrl:]]'`),
     check("catalog_items_reference", sql`${t.reference} IS NULL OR (char_length(${t.reference}) BETWEEN 1 AND 40 AND ${t.reference} !~ '[[:cntrl:]]')`),
     check("catalog_items_prices", sql`${t.unitPriceCents} BETWEEN 0 AND 100000000 AND (${t.purchasePriceCents} IS NULL OR ${t.purchasePriceCents} BETWEEN 0 AND 100000000)`),
+    check("catalog_items_restock", sql`${t.restockDays} IS NULL OR ${t.restockDays} BETWEEN 0 AND 120`),
+    check("catalog_items_duration", sql`${t.durationMinutes} IS NULL OR ${t.durationMinutes} BETWEEN 15 AND 1440`),
     check("catalog_items_vat", sql`${t.vatCategory} IN ('NORMAL', 'INTERMEDIAIRE', 'REDUIT', 'PARTICULIER', 'DOM_1_75', 'DOM_1_05')`),
   ],
 );
