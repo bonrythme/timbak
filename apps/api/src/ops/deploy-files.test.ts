@@ -101,6 +101,10 @@ describe("deploy/compose.controle.yml (seconde machine)", () => {
   it("la clé de test est montée en lecture seule", () => {
     expect(ctrl).toMatch(/:\/run\/timbak\/cle-test\.txt:ro/);
   });
+  it("le dossier de restauration est un volume qui appartient à postgres dans l'image (sinon initdb ne peut pas écrire)", () => {
+    expect(ctrl).toMatch(/restore-tmp:\/var\/tmp\/timbak-restore/);
+    expect(dockerfile).toMatch(/mkdir -p \/var\/tmp\/timbak-restore[^\n]*\n?[^\n]*chown postgres:postgres \/var\/tmp\/timbak-restore/);
+  });
 });
 
 describe("Dockerfile et .dockerignore", () => {

@@ -18,6 +18,8 @@ export interface BackupConfig extends CommonOpsConfig {
 }
 export interface ControlConfig extends CommonOpsConfig {
   identityFile: string;
+  /** Dossier réservé à la restauration de contrôle (volume `restore-tmp`), vidé à chaque passage. */
+  restoreTmpDir: string;
 }
 
 const need = (env: Env, name: string) => {
@@ -48,5 +50,5 @@ export function loadBackupConfig(env: Env): BackupConfig {
 
 export function loadControlConfig(env: Env): ControlConfig {
   if (env["ADMIN_DATABASE_URL"]?.trim()) throw new Error("La machine de contrôle ne doit pas avoir ADMIN_DATABASE_URL.");
-  return { ...loadCommon(env), identityFile: env["RESTORE_IDENTITY_FILE"]?.trim() || "/run/timbak/cle-test.txt" };
+  return { ...loadCommon(env), identityFile: env["RESTORE_IDENTITY_FILE"]?.trim() || "/run/timbak/cle-test.txt", restoreTmpDir: env["RESTORE_TMP_DIR"]?.trim() || "/var/tmp/timbak-restore" };
 }

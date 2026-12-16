@@ -60,4 +60,15 @@ describe("timbak-ops backup / watch / restore-check", () => {
     expect(await runCli(["backup"], {}, d)).toBe(1);
     expect(out.join("\n")).toMatch(/backup : \w+ est obligatoire/);
   });
+  it("watch et restore-check réels : machine de contrôle seulement (jamais l'accès administrateur à la base)", async () => {
+    const control = { S3_ENDPOINT: "https://s3.fr-par.scw.cloud", S3_REGION: "fr-par", S3_BUCKET: "b", S3_ACCESS_KEY: "k", S3_SECRET_KEY: "tres-secret", BREVO_API_KEY: "x", EMAIL_FROM: "a@b.fr", OPS_EMAIL: "c@d.fr" };
+    for (const cmd of ["watch", "restore-check"]) {
+      const { d, out } = deps();
+      expect(await runCli([cmd], { ...control, ADMIN_DATABASE_URL: ADMIN }, d)).toBe(1);
+      expect(out.join("\n")).toBe(`${cmd} : La machine de contrôle ne doit pas avoir ADMIN_DATABASE_URL.`);
+      const empty = deps();
+      expect(await runCli([cmd], {}, empty.d)).toBe(1);
+      expect(empty.out.join("\n")).toMatch(new RegExp(`^${cmd} : \\w+ est obligatoire`));
+    }
+  });
 });

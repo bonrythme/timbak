@@ -32,7 +32,8 @@ RUN apt-get update \
 COPY --from=base /usr/local/bin/node /usr/local/bin/node
 COPY --from=base --chown=postgres:postgres /src /srv/timbak
 RUN printf '#!/bin/sh\nexec /srv/timbak/apps/api/node_modules/.bin/tsx /srv/timbak/apps/api/src/ops/cli.ts "$@"\n' > /usr/local/bin/timbak-ops \
-  && chmod 755 /usr/local/bin/timbak-ops
+  && chmod 755 /usr/local/bin/timbak-ops \
+  && mkdir -p /var/tmp/timbak-restore && chown postgres:postgres /var/tmp/timbak-restore
 WORKDIR /srv/timbak
 USER postgres
 CMD ["sleep", "infinity"]

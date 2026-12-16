@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ownerDb, seedOrg } from "@timbak/db/testing";
@@ -92,6 +92,20 @@ describe("runBackup", () => {
     expect(email.sentEmails[0]!.text).not.toMatch(/postgres:\/\/|timbak:timbak/);
     expect(readdirSync(tmp)).toEqual([]);
   }, 60_000);
+
+  it("chiffrement arrêté avant la fin : pg_dump n'attend pas indéfiniment, KO « chiffrement »", async () => {
+    // age qui sort tout de suite sans lire : avant, pg_dump restait bloqué sur un tuyau plein.
+    const dir = mkdtempSync(join(tmpdir(), "timbak-age-ko-"));
+    const ageKo = join(dir, "age");
+    writeFileSync(ageKo, "#!/bin/sh\nexit 1\n");
+    chmodSync(ageKo, 0o755);
+    const { deps, email, tmp, fake: f } = await setup({ bin: { age: ageKo } });
+    expect(await runBackup(deps)).toBe("KO");
+    await deps.source.close();
+    expect(f.objects.size).toBe(0);
+    expect(email.sentEmails[0]!.text).toContain("chiffrement");
+    expect(readdirSync(tmp)).toEqual([]);
+  }, 30_000);
 
   it("production et aucune entreprise dans la copie : KO et email", async () => {
     const empty: BackupSource = {

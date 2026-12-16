@@ -53,12 +53,14 @@ export interface BackupDeps {
   log?: (event: string, fields?: Record<string, unknown>) => void;
 }
 
-const COUNTS_SQL = sql`SELECT
+/** Texte brut partagé avec la restauration (`psql -At`) : la même requête des deux côtés. */
+export const COUNTS_TEXT = `SELECT
   (SELECT count(*) FROM organizations)::int AS organizations,
   (SELECT count(*) FROM invoices)::int AS invoices,
   (SELECT count(*) FROM audit_logs)::int AS audit_logs,
   (SELECT count(*) FROM pg_policies)::int AS policies,
   (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname LIKE '%\\_private')::int AS "privateFunctions"`;
+const COUNTS_SQL = sql.raw(COUNTS_TEXT);
 
 /** Comptes lus par la sauvegarde et par la restauration : même requête des deux côtés. */
 export async function readCounts(exec: (q: typeof COUNTS_SQL) => Promise<unknown>): Promise<BackupCounts> {
@@ -124,16 +126,27 @@ function dumpEncrypted(o: { pgDump: string; age: string; snapshot: string; pgEnv
     const age = spawn(o.age, [...recipientArgs(o.recipients), "-o", o.out], { env: { PATH: env.PATH }, stdio: ["pipe", "ignore", "ignore"] });
     dump.stdout.pipe(age.stdin);
     const codes: { dump?: number; age?: number } = {};
+    let dumpStopped = false;
     const done = () => {
       if (codes.dump === undefined || codes.age === undefined) return;
-      if (codes.dump !== 0) reject(new Error("copie de la base"));
+      if (dumpStopped && codes.age !== 0) reject(new Error("chiffrement"));
+      else if (codes.dump !== 0) reject(new Error("copie de la base"));
       else if (codes.age !== 0) reject(new Error("chiffrement"));
       else resolve();
     };
     dump.on("error", () => ((codes.dump = 127), done()));
     age.on("error", () => ((codes.age = 127), done()));
     dump.on("exit", (c) => ((codes.dump = c ?? 1), done()));
-    age.on("exit", (c) => ((codes.age = c ?? 1), done()));
+    age.on("exit", (c) => {
+      codes.age = c ?? 1;
+      // age arrêté avant la fin : pg_dump resterait bloqué sur un tuyau plein.
+      if (codes.dump === undefined && codes.age !== 0) {
+        dumpStopped = true;
+        dump.kill("SIGTERM");
+      }
+      done();
+    });
+    age.stdin.on("error", () => {});
   });
 }
 
@@ -184,6 +197,8 @@ export async function runBackup(deps: BackupDeps): Promise<"OK" | "KO"> {
     return "OK";
   } catch (e) {
     const cause = e instanceof Error ? e.message : "inconnue";
+    // Le tuyau pg_dump → age dit lequel des deux a échoué.
+    if (step === "copie de la base" && cause === "chiffrement") step = "chiffrement";
     log("sauvegarde_ko", { step });
     // Message court et sans contenu : ni adresse, ni sortie brute de pg_dump.
     await notify(

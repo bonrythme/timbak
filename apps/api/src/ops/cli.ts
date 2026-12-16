@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { createBrevoSender } from "../providers/brevo.js";
 import { pgEnvFromUrl, pgSource, runBackup } from "./backup.js";
-import { loadBackupConfig, type CommonOpsConfig } from "./ops-config.js";
+import { loadBackupConfig, loadControlConfig, type CommonOpsConfig } from "./ops-config.js";
+import { runRestoreCheck } from "./restore-check.js";
+import { watchBackups } from "./watch.js";
 import { createS3 } from "./s3.js";
 
 /**
@@ -71,11 +73,15 @@ const REAL_TASKS: Record<"backup" | "watch" | "restore-check", (env: Record<stri
       await source.close();
     }
   },
-  watch: async () => {
-    throw new Error("pas encore disponible");
+  async watch(env) {
+    const c = loadControlConfig(env);
+    const r = await watchBackups({ ...opsTools(c), operatorEmail: c.operatorEmail, now: () => new Date() });
+    return r === "OK" ? 0 : 1;
   },
-  "restore-check": async () => {
-    throw new Error("pas encore disponible");
+  async "restore-check"(env) {
+    const c = loadControlConfig(env);
+    const r = await runRestoreCheck({ ...opsTools(c), identityFile: c.identityFile, operatorEmail: c.operatorEmail, tmpDir: c.restoreTmpDir, now: () => new Date(), log: jsonLog });
+    return r === "OK" ? 0 : 1;
   },
 };
 
