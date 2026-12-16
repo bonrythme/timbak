@@ -10,7 +10,7 @@
 
 * **Bloqueurs :** Aucun. Avant la mise en ligne : Nicolas crée son compte sur portail-api.insee.fr et place la clé dans `SIRENE_API_KEY` (`.env`, jamais lu par Claude) ; il coupe l'entraînement chez Mistral et Gladia et crée le compte Gladia en région Europe (`docs/ops-fournisseurs-ia.md`).
 
-* **À faire avant chaque 1er janvier :** revérifier les taux fiscaux sur les sources officielles et ajouter les lignes de l'année (ADR-020). Prochaine échéance : 1er janvier 2027.
+* **À faire avant chaque 1er janvier :** revérifier les taux fiscaux sur les sources officielles et ajouter les lignes de l'année (ADR-020). **2027 revérifié le 16/12/2026** : aucun taux ni seuil ne change, seule la fin du 1,75 % à La Réunion (déjà en base) ; test `packages/shared/src/tax-rates/rates-2027.test.ts`. Reste : revérifier une fois les lois de finances et de financement de la sécurité sociale 2027 publiées au Journal officiel. Prochaine échéance : 1er janvier 2028.
 
 ## Phase 0 — Fondations, Sécurité & Socle Fiscal
 
