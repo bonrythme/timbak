@@ -207,10 +207,23 @@ describe("durcissement des 7 anciennes tables pour le salarié (0024, § 5.1 bis
   it("org_profile() donne au salarié le nom et le métier, et rien à un autre rôle", async () => {
     await owner.db.execute(sql`update organizations set trade_pack = 'CHANTIER' where id = ${A.orgId}`);
     const p = await rows(A, "FIELD", sql`select * from field_private.org_profile()`);
-    expect(p).toEqual([{ name: "Entreprise TerrainA", trade_pack: "CHANTIER" }]);
+    expect(p).toEqual([{ name: "Entreprise TerrainA", trade_pack: "CHANTIER", territory: null }]);
     expect(await rows(A, "ADMIN", sql`select * from field_private.org_profile()`)).toEqual([]);
     expect(await withOrgContext(app.db, { orgId: A.orgId, role: "" as never }, async (tx) => (await tx.execute(sql`select * from field_private.org_profile()`)).length)).toBe(0);
     const pub = await owner.db.execute<{ ok: boolean }>(sql`select has_function_privilege('public', 'field_private.org_profile()', 'EXECUTE') as ok`);
     expect(pub[0]!.ok).toBe(false);
+  });
+
+  it("org_profile() donne au salarié le territoire de la DERNIÈRE confirmation de SON entreprise, rien d'autre (T4.3 1c, ADR-049)", async () => {
+    const settle = (o: SeededOrg, territory: string, at: string) =>
+      owner.db.execute(sql`insert into organization_tax_settings (organization_id, territory, is_micro, charges_vat, confirmed_rates, confirmed_by, confirmed_at)
+        values (${o.orgId}, ${territory}::territory, false, 'YES', '[]'::jsonb, ${o.adminId}, ${at}::timestamptz)`);
+    await settle(A, "REUNION", "2026-12-01T08:00:00Z");
+    await settle(A, "FR_METRO", "2026-11-01T08:00:00Z"); // plus ancienne, insérée après : ignorée
+    await settle(B, "GUYANE", "2026-12-10T08:00:00Z");
+    expect(await rows(A, "FIELD", sql`select territory from field_private.org_profile()`)).toEqual([{ territory: "REUNION" }]);
+    expect(await rows(B, "FIELD", sql`select territory from field_private.org_profile()`)).toEqual([{ territory: "GUYANE" }]);
+    // Le salarié lui-même ne lit toujours pas la table des réglages (ni taux, ni réponses).
+    expect(await count(A, "FIELD", "organization_tax_settings")).toBe(0);
   });
 });

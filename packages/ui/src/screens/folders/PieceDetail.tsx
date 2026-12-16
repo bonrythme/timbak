@@ -8,8 +8,9 @@ import { TONE_CLASS } from "../catalog/stock-label.js";
 import { PdfPage, usePdf } from "../documents/PdfPage.js";
 import { importRefusalText } from "../documents/documents-text.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
-import { frDateParis, frTimeParis } from "../quotes/quote-label.js";
+import { frDateIn, frTimeIn } from "../quotes/quote-label.js";
 import { ACCEPT_LABEL, FOLDER_TEXT, aiLabel, fileSourceLabel, folderErrorText, pieceStatusLabel } from "./folders-text.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 const codeOf = (e: unknown) => (typeof e === "object" && e !== null && "code" in e ? String((e as { code: unknown }).code) : "");
 const errText = (e: unknown) => folderErrorText(codeOf(e)) ?? errorMessage(e);
@@ -67,6 +68,7 @@ function Apercu(props: { api: ApiClient; folderId: string; file: FolderFileDto; 
  * [Faire refaire] + explication, versions. « Effacer ce fichier » : dirigeant seul, après confirmation.
  */
 export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId: string; onChanged: (notice: string) => void; onSign: (documentId: string) => void; onBack: () => void; canDownload?: boolean }) {
+  const tz = useOrgTimeZone();
   const [f, setF] = useState<FolderDto>(props.folder);
   const piece = f.pieces.find((p) => p.id === props.pieceId);
   const files = piece?.files ?? [];
@@ -197,7 +199,7 @@ export function PieceDetail(props: { api: ApiClient; folder: FolderDto; pieceId:
       {file && (
         <section className="flex flex-col gap-3" aria-label={`Fichier ${file.seq}`}>
           <p className="text-base text-text-body">
-            <span className="amount">Fichier {file.seq}</span> · {fileSourceLabel(file.source)} · {frDateParis(file.receivedAt)} à {frTimeParis(file.receivedAt)}
+            <span className="amount">Fichier {file.seq}</span> · {fileSourceLabel(file.source)} · {frDateIn(file.receivedAt, tz)} à {frTimeIn(file.receivedAt, tz)}
             {file.setAside ? ` · ${FOLDER_TEXT.setAside}` : ""}
           </p>
           <Apercu api={props.api} folderId={f.id} file={file} label={`${piece.label}, fichier ${file.seq}`} />

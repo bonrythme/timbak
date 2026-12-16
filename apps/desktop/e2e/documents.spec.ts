@@ -154,9 +154,11 @@ test("signer un PDF importé : pose, annuler, signer, télécharger, envoyer, re
   await expect(page.getByText("Aucun document pour l'instant.")).toBeVisible();
 
   // Rien n'est allé ailleurs que vers l'application et l'API ; le worker est servi par l'application.
-  expect([...hosts].sort()).toEqual(["localhost:1420", "localhost:3000"]);
+  // L'application est servie sur 1420 (développement) ou 1421 (construction sous la règle CSP, T4.3 1c).
+  const appOrigin = new URL(page.url()).origin;
+  expect([...hosts].sort()).toEqual([new URL(appOrigin).host, "localhost:3000"]);
   expect(workerUrls.length).toBeGreaterThan(0);
-  for (const u of workerUrls) expect(u.startsWith("http://localhost:1420/")).toBe(true);
+  for (const u of workerUrls) expect(u.startsWith(`${appOrigin}/`)).toBe(true);
   expect(errors).toEqual([]);
 });
 

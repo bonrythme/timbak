@@ -9,8 +9,9 @@ import { Label } from "../../components/shadcn/label.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { Page } from "../../components/Page.js";
-import { frDateParis } from "../quotes/quote-label.js";
+import { frDateIn } from "../quotes/quote-label.js";
 import { FOLDER_TEXT, folderErrorText, folderStateLabel } from "./folders-text.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 const selectClass = "min-h-12 w-full rounded-[16px] border border-[var(--border-card)] bg-chrome-surface px-4 text-base text-text-primary";
 const errText = (e: unknown) => {
@@ -20,6 +21,7 @@ const errText = (e: unknown) => {
 
 /** « Dossiers administratifs » (T3.3 étape 2) : plus récent en haut, état en mots, [Ouvrir un dossier] principal. */
 export function MesDossiers(props: { api: ApiClient; refreshKey: number; onOpen: (id: string) => void; onNew: () => void; onLists: () => void; onBack: () => void }) {
+  const tz = useOrgTimeZone();
   const [archived, setArchived] = useState(false);
   const [list, setList] = useState<FolderListItemDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,7 +72,7 @@ export function MesDossiers(props: { api: ApiClient; refreshKey: number; onOpen:
                   <span className="amount">
                     {f.piecesAccepted} sur {f.piecesAsked}
                   </span>{" "}
-                  {f.piecesAsked > 1 ? "acceptées" : "acceptée"} · {frDateParis(f.openedAt)}
+                  {f.piecesAsked > 1 ? "acceptées" : "acceptée"} · {frDateIn(f.openedAt, tz)}
                 </span>
               </button>
             </li>

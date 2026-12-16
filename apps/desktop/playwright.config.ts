@@ -9,6 +9,8 @@ export const OUTBOX = join(tmpdir(), "timbak-e2e-outbox.jsonl");
 // Prérequis : PostgreSQL lancé, `pnpm db:dev-roles` et `pnpm db:migrate` faits.
 export default defineConfig({
   testDir: "./e2e",
+  // Lancé à part, sur l'application construite (playwright.csp.config.ts).
+  testIgnore: "csp.spec.ts",
   use: {
     baseURL: "http://localhost:1420",
     ...devices["Desktop Chrome"],
@@ -28,7 +30,7 @@ export default defineConfig({
       env: {
         APP_DATABASE_URL: process.env["APP_DATABASE_URL"] ?? "postgres://timbak_app:timbak_app@localhost:5432/timbak",
         AUTH_SECRET: "dev-uniquement-changer-en-production-32c",
-        APP_ORIGINS: "http://localhost:1420,http://localhost:5174",
+        APP_ORIGINS: "http://localhost:1420,http://localhost:1421,http://localhost:5174",
         EMAIL_MODE: "console",
         SIRENE_MODE: "fake",
         // Assistant simulé (développement) : lecteur de documents de l'import de factures (ADR-024).

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 const KIND_LABEL: Record<StockMovementKind, string> = {
   RECEPTION: "Réception",
@@ -14,10 +15,11 @@ const KIND_LABEL: Record<StockMovementKind, string> = {
   RETOUR_CLIENT: "Revenu (avoir)",
 };
 const signed = (n: number, unit: CatalogItemAdminDto["unit"]) => `${n > 0 ? "+" : ""}${formatQuantity(n, unit)}`;
-const day = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit" }).format(new Date(iso));
+const day = (iso: string, timeZone: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", timeZone }).format(new Date(iso));
 
 /** 20 derniers mouvements, en phrases simples (T2.1). */
 export function Historique(props: { api: ApiClient; item: CatalogItemAdminDto; onBack: () => void }) {
+  const tz = useOrgTimeZone();
   const [rows, setRows] = useState<StockMovementDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -33,7 +35,7 @@ export function Historique(props: { api: ApiClient; item: CatalogItemAdminDto; o
           const delta = m.kind === "RESERVATION" || m.kind === "LIBERATION" ? m.reservedDeltaMilli : m.physicalDeltaMilli;
           return (
             <li key={m.id} className="amount text-base text-text-body">
-              {day(m.at)} — {KIND_LABEL[m.kind]} : {signed(delta, props.item.unit)}
+              {day(m.at, tz)} — {KIND_LABEL[m.kind]} : {signed(delta, props.item.unit)}
               {m.userName ? ` — ${m.userName}` : ""}
               {m.note ? <span className="block text-text-muted">{m.note}</span> : null}
             </li>

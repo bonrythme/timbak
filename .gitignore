@@ -15,3 +15,10 @@ src-tauri/gen/
 playwright-report/
 test-results/
 dump.rdb
+
+# Clés de signature des applications (T4.3 1c) : jamais dans git
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision

@@ -7,6 +7,7 @@ import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { DOC_TEXT, docStateLabel, signErrorText, versionLabel } from "./documents-text.js";
 import { PdfPage, usePdf } from "./PdfPage.js";
 import type { SignBase } from "./SignerDocument.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 /**
  * Un document (T3.3 étape 1) : aperçu de la dernière version, [Envoyer par email] en principal, nouvelle pose,
@@ -22,6 +23,7 @@ export function DocumentSigne(props: {
   onSign: (base: SignBase) => void;
   onBack: () => void;
 }) {
+  const tz = useOrgTimeZone();
   const [doc, setDoc] = useState<ExternalDocumentDto | null>(null);
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [page, setPage] = useState(1);
@@ -103,9 +105,9 @@ export function DocumentSigne(props: {
             <ul className="flex flex-col gap-2">
               {[...doc.versions].reverse().map((v) => (
                 <li key={v.seq} className="flex min-h-12 items-center justify-between gap-3 rounded-[16px] border border-[var(--border-card)] px-4 py-2">
-                  <span className="text-base text-text-body">{versionLabel(v)}</span>
+                  <span className="text-base text-text-body">{versionLabel(v, tz)}</span>
                   {props.canDownload && !v.purged && (
-                    <Button variant="link" className="w-auto px-2" onClick={() => void download(v.seq)} aria-label={`${DOC_TEXT.download} : ${versionLabel(v)}`}>
+                    <Button variant="link" className="w-auto px-2" onClick={() => void download(v.seq)} aria-label={`${DOC_TEXT.download} : ${versionLabel(v, tz)}`}>
                       {DOC_TEXT.download}
                     </Button>
                   )}

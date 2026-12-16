@@ -4,6 +4,8 @@ import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { activationBlockedText, connectionText } from "./einvoice-label.js";
+import { frDateIn, frTimeIn } from "../quotes/quote-label.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 const TONE_CLASS = { ok: "text-status-success", pending: "text-status-pending", muted: "text-text-muted" } as const;
 
@@ -12,6 +14,7 @@ const TONE_CLASS = { ok: "text-status-success", pending: "text-status-pending", 
  * officielle (contrôle d'identité payé par Timbak) : le lien est fabriqué par le serveur, sous ses verrous.
  */
 export function ActiverFactures(props: { api: ApiClient; refreshKey: number; onVerifySiret: () => void; onReports?: () => void; onBack: () => void }) {
+  const tz = useOrgTimeZone();
   const [s, setS] = useState<EinvoiceStatusDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -76,7 +79,7 @@ export function ActiverFactures(props: { api: ApiClient; refreshKey: number; onV
               </Button>
             </section>
           )}
-          {s.state === "ACTIF" && s.lastSyncAt && <p className="text-base text-text-muted">Dernière lecture : {new Date(s.lastSyncAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</p>}
+          {s.state === "ACTIF" && s.lastSyncAt && <p className="text-base text-text-muted">Dernière lecture : {frDateIn(s.lastSyncAt, tz)} à {frTimeIn(s.lastSyncAt, tz)}</p>}
           {blocked && <Message tone="pending">{blocked}</Message>}
           {s.state === "ACTIF" && props.onReports && (
             <Button variant="secondary" className="self-start" onClick={props.onReports}>

@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { frDate, frDateIn, frDateParis, frTimeIn, frTimeParis, quoteStateLabel } from "./quote-label.js";
+import { frDate, frDateIn, frTimeIn, quoteStateLabel } from "./quote-label.js";
 
 describe("libellés des devis", () => {
   it("dates en français", () => {
     expect(frDate("2026-12-02")).toBe("02/12/2026");
     // 23 h 30 UTC le 31/12 = déjà le 01/01 à Paris.
-    expect(frDateParis("2026-12-31T23:30:00.000Z")).toBe("01/01/2027");
-    expect(frTimeParis("2026-12-14T09:42:00.000Z")).toBe("10:42");
+    expect(frDateIn("2026-12-31T23:30:00.000Z", "Europe/Paris")).toBe("01/01/2027");
+    expect(frTimeIn("2026-12-14T09:42:00.000Z", "Europe/Paris")).toBe("10:42");
+    // T4.3 1c : un envoi à 09 h 00 UTC se lit 13:00 à La Réunion.
+    expect(frTimeIn("2026-12-16T09:00:00.000Z", "Indian/Reunion")).toBe("13:00");
+    expect(frDateIn("2026-12-16T09:00:00.000Z", "Indian/Reunion")).toBe("16/12/2026");
   });
   it("heure et jour au fuseau du territoire (T4.2)", () => {
     expect(frTimeIn("2026-12-16T05:30:00.000Z", "Indian/Reunion")).toBe("09:30");

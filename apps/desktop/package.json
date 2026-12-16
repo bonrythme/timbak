@@ -8,7 +8,8 @@
     "build": "vite build",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test && playwright test -c playwright.csp.config.ts",
+    "test:e2e:csp": "playwright test -c playwright.csp.config.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

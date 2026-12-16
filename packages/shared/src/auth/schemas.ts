@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { emailSchema, loginCodeSchema } from "./codes.js";
 import { TRADE_PACKS } from "../onboarding/trade-pack.js";
+import { DEFAULT_TIME_ZONE } from "../dates/local-date.js";
 
 // Requêtes ---------------------------------------------------------------
 
@@ -36,12 +37,14 @@ export const sessionResponseSchema = z.object({ token: z.string(), expiresAt: z.
 
 /** Métier choisi (T1.1) : donne le libellé des missions (Chantier, Intervention…), pour les deux rôles (T3.1). */
 const tradePackOut = z.enum(TRADE_PACKS).nullable().default(null);
+/** Fuseau horaire de l'entreprise (T4.3 1c, ADR-049) : les écrans y affichent les heures, salarié compris. */
+const timeZoneOut = z.string().min(1).default(DEFAULT_TIME_ZONE);
 
 /** GET /me pour le dirigeant. */
 export const meAdminSchema = z.object({
   role: z.literal("ADMIN"),
   user: z.object({ id: z.uuid(), displayName: z.string(), email: z.string() }),
-  organization: z.object({ id: z.uuid(), name: z.string(), tradePack: tradePackOut }),
+  organization: z.object({ id: z.uuid(), name: z.string(), tradePack: tradePackOut, timeZone: timeZoneOut }),
   /** Heure du serveur (T3.2) : l'appareil en déduit l'écart de son horloge. */
   serverTime: z.string(),
 });
@@ -50,7 +53,7 @@ export const meAdminSchema = z.object({
 export const meFieldSchema = z.object({
   role: z.literal("FIELD"),
   user: z.object({ id: z.uuid(), displayName: z.string() }),
-  organization: z.object({ name: z.string(), tradePack: tradePackOut }),
+  organization: z.object({ name: z.string(), tradePack: tradePackOut, timeZone: timeZoneOut }),
   serverTime: z.string(),
 });
 

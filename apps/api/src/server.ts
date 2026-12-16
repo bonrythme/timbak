@@ -56,7 +56,7 @@ import type { EinvoiceQueue } from "./einvoice/bull-einvoice.js";
 
 export interface ServerDeps {
   db: Db;
-  config: Pick<Config, "authSecret" | "appOrigins"> & Partial<Pick<Config, "trustProxy">>;
+  config: Pick<Config, "authSecret" | "appOrigins"> & Partial<Pick<Config, "trustProxy" | "reviewDemo">>;
   email: EmailSender;
   directory: CompanyDirectory;
   /** Réveils différés des actions validées (BullMQ en production, mémoire dans les tests). */
@@ -133,7 +133,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   void app.register(cors, {
     origin: deps.config.appOrigins,
-    methods: ["GET", "POST", "PUT"],
+    // DELETE : retrait d'une dépense ou d'un rapprochement (Mes frais), relecture Fable de la PR 1c.
+    methods: ["GET", "POST", "PUT", "DELETE"],
     // En-têtes des envois terrain (ajustement 2 de Nicolas).
     allowedHeaders: ["authorization", "content-type", "x-audio-seconds", "x-report-id", "x-captured-at", "x-duration-ms", "x-document-title", "x-client-id"],
     // T3.2 : l'appareil lit la pause demandée après un 429.
@@ -191,7 +192,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
 
   app.get("/health", { config: { access: "public" } }, async () => ({ status: "ok" as const }));
-  authRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, email: deps.email, now });
+  authRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, email: deps.email, now, reviewDemo: deps.config.reviewDemo ?? null });
   meRoutes(app, { db: deps.db });
   teamRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, now });
   taxRateRoutes(app, { db: deps.db });

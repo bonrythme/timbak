@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Timbak — Installer l'application (pilotes)</title>
+<!-- Page statique des pilotes (ADR-049) : aucun script, aucune ressource extérieure.
+     Avant de déposer : remplir les tailles et la date ci-dessous (docs/pilotes-construction.md § 3). -->
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #0E0F11; color: #E8EAED;
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 640px; margin: 0 auto; padding: 48px 20px; }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  p { margin: 0 0 16px; color: #C3C7CF; }
+  .muted { color: #868D9B; }
+  ul { list-style: none; padding: 0; margin: 32px 0; }
+  li { background: #16181C; border: 1px solid #1D2026; border-radius: 12px; padding: 20px; margin-bottom: 12px; }
+  h2 { font-size: 20px; margin: 0 0 4px; }
+  a.bouton {
+    display: inline-block; min-height: 48px; padding: 12px 20px; margin-top: 12px;
+    background: #E8EAED; color: #0E0F11; border-radius: 10px; font-weight: 600; text-decoration: none;
+  }
+  a.bouton:focus-visible { outline: 3px solid #7FB8A4; outline-offset: 2px; }
+  .chiffres { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Timbak</h1>
+  <p>Version réservée aux entreprises pilotes. Merci de ne pas partager cette page.</p>
+  <p class="muted chiffres">Version 0.1.0 — mise en ligne le JJ/MM/AAAA</p>
+
+  <ul>
+    <li>
+      <h2>Ordinateur Windows</h2>
+      <p class="muted chiffres">Windows 10 ou 11 — XX Mo</p>
+      <p>Windows affichera « Windows a protégé votre ordinateur » : cliquez sur « Informations complémentaires », puis « Exécuter quand même ».</p>
+      <a class="bouton" href="Timbak-Windows.msi" download>Télécharger pour Windows</a>
+    </li>
+    <li>
+      <h2>Ordinateur Mac</h2>
+      <p class="muted chiffres">macOS récent, Mac Apple ou Intel — XX Mo</p>
+      <p>Au premier lancement, le Mac refusera d'ouvrir Timbak : ouvrez Réglages Système, puis Confidentialité et sécurité, et cliquez sur « Ouvrir quand même ».</p>
+      <a class="bouton" href="Timbak-Mac.dmg" download>Télécharger pour Mac</a>
+    </li>
+    <li>
+      <h2>Téléphone Android</h2>
+      <p class="muted chiffres">Android 8 ou plus récent — XX Mo</p>
+      <p>Ouvrez cette page sur le téléphone. Le téléphone demandera d'autoriser l'installation depuis votre navigateur : acceptez.</p>
+      <a class="bouton" href="Timbak-Android.apk" download>Télécharger pour Android</a>
+    </li>
+    <li>
+      <h2>iPhone</h2>
+      <p>Pas de fichier à télécharger : vous recevez une invitation par email. Installez d'abord l'application TestFlight d'Apple, puis touchez le lien de l'invitation.</p>
+    </li>
+  </ul>
+
+  <p class="muted">Une question ? Répondez à l'email qui vous a envoyé ce lien.</p>
+</main>
+</body>
+</html>

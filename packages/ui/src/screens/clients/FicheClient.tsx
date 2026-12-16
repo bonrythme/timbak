@@ -8,9 +8,10 @@ import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { Page } from "../../components/Page.js";
 import { useLayout } from "../../shell/layout.js";
 import { anonymizeRefusal, archiveConfirm, CLIENTS_TEXT, overviewLineText, pendingItems, sectionTitle } from "./clients-text.js";
+import { frDateIn } from "../quotes/quote-label.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 /** Jour de l'anonymisation, à l'heure de l'appareil (« 16/12/2026 »). */
-const localDay = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
 const addressOf = (c: ClientDto) => [c.addressLine1, c.addressLine2, [c.postalCode, c.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
 
 /**
@@ -29,6 +30,7 @@ export function FicheClient(props: {
   onDone: (text: string) => void;
   onBack: () => void;
 }) {
+  const tz = useOrgTimeZone();
   const layout = useLayout();
   const [o, setO] = useState<ClientOverviewDto | null>(null);
   const [full, setFull] = useState<Partial<Record<OverviewSection, OverviewLine[]>>>({});
@@ -151,7 +153,7 @@ export function FicheClient(props: {
         <>
           {c.archived && (
             <p role="status" className="rounded-[16px] border border-[var(--border-card)] px-4 py-3 text-base text-text-body">
-              {c.anonymizedAt ? CLIENTS_TEXT.anonymizedOn(localDay(c.anonymizedAt)) : CLIENTS_TEXT.archived}
+              {c.anonymizedAt ? CLIENTS_TEXT.anonymizedOn(frDateIn(c.anonymizedAt, tz)) : CLIENTS_TEXT.archived}
             </p>
           )}
           {!anonymized && (

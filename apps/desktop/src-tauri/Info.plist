@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- T4.3 1c (ADR-049) : fusionné par Tauri avec l'Info.plist par défaut. Texte montré par macOS à la première dictée. -->
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Timbak utilise le micro pour dicter vos devis.</string>
+</dict>
+</plist>

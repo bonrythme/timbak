@@ -1,24 +1,36 @@
 import type { FieldReportKind } from "@timbak/shared";
 import { durationLabel } from "../missions/missions-label.js";
+import { dateIn } from "../planning/planning-text.js";
+import { frTimeIn } from "../quotes/quote-label.js";
 
 /* Textes du Mode Terrain (T3.1) : courts, en blanc ou gris clair seulement à l'écran. */
 
-/** Jour du téléphone (le salarié est sur place), « 2026-12-15 ». */
-export function deviceDay(iso: string): string {
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+/**
+ * Jour au fuseau de l'entreprise, « 2026-12-15 » (T4.3 1c, choix de Nicolas du 16/12) : le salarié et son dirigeant
+ * voient le même « aujourd'hui », quel que soit le réglage du téléphone.
+ */
+export function orgDay(iso: string, timeZone: string): string {
+  return dateIn(iso, timeZone);
 }
 
-/** « Photo 06:29 », « Vocal 0:02 · 06:29 » (durée puis heure de prise, à l'heure du téléphone). */
-export function sentLabel(r: { kind: FieldReportKind; capturedAt: string; durationMs: number | null }): string {
-  const d = new Date(r.capturedAt);
-  const time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+/** « Photo 06:29 », « Vocal 0:02 · 06:29 » (durée puis heure de prise, au fuseau de l'entreprise). */
+export function sentLabel(r: { kind: FieldReportKind; capturedAt: string; durationMs: number | null }, timeZone: string): string {
+  const time = frTimeIn(r.capturedAt, timeZone);
   return r.kind === "VOCAL" ? `Vocal ${durationLabel(r.durationMs)} · ${time}` : `Photo ${time}`;
 }
 
 /** Prises gardées sur le téléphone en attendant le réseau (T3.2) ; rien si aucune. Ambre à l'écran, jamais de pastille. */
 export function pendingLabel(n: number): string | null {
   return n > 0 ? `En attente de réseau (${n})` : null;
+}
+
+/** Texte validé par Nicolas (16/12) : une prise attend le réseau depuis plus d'un jour (T4.3 1c, ADR-049). */
+export const STALE_PENDING_TEXT = "Des envois attendent depuis plus d'un jour : retrouvez du réseau pour qu'ils partent.";
+const DAY_MS = 24 * 3600_000;
+
+/** Une prise encore à envoyer a été faite il y a plus de 24 h (heure de l'appareil, comme la prise elle-même). */
+export function oldestPendingOver24h(items: readonly { state: string; capturedAtLocal: number }[], now: number): boolean {
+  return items.some((i) => (i.state === "A_ENVOYER" || i.state === "ENVOI") && now - i.capturedAtLocal > DAY_MS);
 }
 
 /** Pourquoi une prise n'est pas partie (refus définitif, T3.2). `closedNotice` : « Ce chantier n'est plus ouvert. » */

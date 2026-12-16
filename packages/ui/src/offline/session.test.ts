@@ -6,8 +6,8 @@ import { bootOffline, logoutEverywhere, onUnauthorized, type BootApi } from "./s
 import type { OutboxItem } from "./store.js";
 
 /* T3.2 (ADR-039) — démarrage, 401, changement de personne, déconnexion (même hors ligne). */
-const admin = (id: string): Me => ({ role: "ADMIN", user: { id, displayName: "Paul", email: "p@exemple.fr" }, organization: { id: "org-1", name: "Menuiserie", tradePack: null }, serverTime: "2026-12-15T10:00:00.000Z" });
-const worker = (id: string): Me => ({ role: "FIELD", user: { id, displayName: "Léa" }, organization: { name: "Menuiserie", tradePack: "CHANTIER" }, serverTime: "2026-12-15T10:00:00.000Z" });
+const admin = (id: string): Me => ({ role: "ADMIN", user: { id, displayName: "Paul", email: "p@exemple.fr" }, organization: { id: "org-1", name: "Menuiserie", tradePack: null, timeZone: "Europe/Paris" }, serverTime: "2026-12-15T10:00:00.000Z" });
+const worker = (id: string): Me => ({ role: "FIELD", user: { id, displayName: "Léa" }, organization: { name: "Menuiserie", tradePack: "CHANTIER", timeZone: "Europe/Paris" }, serverTime: "2026-12-15T10:00:00.000Z" });
 const item = (id: string): OutboxItem => ({ id, missionId: "m1", kind: "PHOTO", blob: new Blob([new Uint8Array([1])]), capturedAtLocal: 1, durationMs: null, state: "A_ENVOYER", attempts: 0, nextTryAt: Number.MAX_SAFE_INTEGER, problem: null, sentAt: null });
 
 function fakeApi(me: () => Promise<Me>, token = true): BootApi & { token: boolean } {
@@ -134,7 +134,8 @@ describe("cache de lecture", () => {
     expect(await readThrough(boot.session, "k", async () => Promise.reject(new ApiError(0, "RESEAU")))).toMatchObject({ value: [1], fromCache: true });
     await expect(readThrough(boot.session, "k", async () => Promise.reject(new ApiError(404, "INTROUVABLE")))).rejects.toMatchObject({ status: 404 });
     await expect(readThrough(boot.session, "autre", async () => Promise.reject(new ApiError(0, "RESEAU")))).rejects.toMatchObject({ status: 0 });
-    expect(offlineBanner(new Date(2026, 11, 15, 14, 5).getTime())).toBe("Hors connexion — dernières infos du 14:05");
+    expect(offlineBanner(Date.parse("2026-12-15T13:05:00Z"), "Europe/Paris")).toBe("Hors connexion — dernières infos du 14:05");
+    expect(offlineBanner(Date.parse("2026-12-15T13:05:00Z"), "Indian/Reunion")).toBe("Hors connexion — dernières infos du 17:05");
     boot.session.close();
   });
 });

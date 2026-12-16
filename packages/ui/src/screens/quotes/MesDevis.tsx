@@ -9,6 +9,7 @@ import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { Page } from "../../components/Page.js";
 import { quoteStateLabel } from "./quote-label.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 /** Mes devis (T2.2) : plus récent en haut, un seul bouton principal « Nouveau devis » ; « Dicter un devis » à côté (T2.2 étape 2). */
 export function MesDevis(props: {
@@ -23,6 +24,7 @@ export function MesDevis(props: {
   onSettings: () => void;
   onBack: () => void;
 }) {
+  const tz = useOrgTimeZone();
   const { offline } = props;
   const [quotes, setQuotes] = useState<QuoteListItemDto[] | null>(null);
   const [cachedAt, setCachedAt] = useState<number | null>(null);
@@ -103,7 +105,7 @@ export function MesDevis(props: {
         </>
       }
     >
-      {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt)}</Message>}
+      {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt, tz)}</Message>}
       {offline.volatile && <Message tone="warning">Hors-ligne indisponible sur cet appareil : sans réseau, un brouillon n'est gardé que tant que l'application reste ouverte.</Message>}
       {error && <Message tone="warning">{error}</Message>}
       {quotes !== null && rows.length === 0 && <p className="text-base text-text-body">Aucun devis pour l'instant. Votre premier devis prend deux minutes.</p>}

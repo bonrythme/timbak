@@ -1,6 +1,6 @@
 import type { DepotLinkConfig } from "./folders/depot-link.js";
 import type { RequestLinkConfig } from "./requests/link-token.js";
-import { hasPrice } from "@timbak/shared";
+import { addDays, emailSchema, hasPrice, localDate } from "@timbak/shared";
 import { createBrevoSender } from "./providers/brevo.js";
 import { createConsoleSender, type EmailSender } from "./providers/email.js";
 import { createFakeEInvoicePlatform, type EInvoicePlatform } from "./providers/einvoice.js";
@@ -23,6 +23,12 @@ export interface Config {
   isProduction: boolean;
   /** Mode développement explicite (`EMAIL_MODE=console`) : codes affichés dans le terminal au lieu d'être envoyés. */
   consoleEmail: boolean;
+  /**
+   * Compte de démonstration pour la relecture d'Apple (T4.3 1c, ADR-049, accord de Nicolas du 16/12) : seule cette adresse
+   * reçoit ce code fixe au lieu d'un code tiré au hasard ; tout le reste du parcours (expiration, 5 essais, plafonds)
+   * est inchangé. Désactivé sans les deux variables ; à retirer dès la relecture passée.
+   */
+  reviewDemo: ReviewDemo | null;
   /** Derrière le proxy de Coolify : lire la vraie adresse du client (limiteur d'essais). */
   trustProxy: number | false;
   /** Annuaire officiel des entreprises : `fake` (développement), `live` (clé INSEE), `off` (saisie manuelle seulement). */
@@ -198,6 +204,51 @@ export const DEV_AUTH_SECRET = "dev-uniquement-changer-en-production-32c";
 /** Réservées aux services `migrate` et `ops` (T4.3 1a, ADR-047). */
 export const OPS_ONLY_VARIABLES = ["ADMIN_DATABASE_URL", "POSTGRES_ADMIN_PASSWORD", "S3_ACCESS_KEY", "S3_SECRET_KEY", "BACKUP_RECIPIENTS"] as const;
 
+/** Compte de démonstration de la relecture d'Apple (ADR-049) : `until` = dernier jour valable (`AAAA-MM-JJ`, heure de Paris). */
+export interface ReviewDemo {
+  email: string;
+  code: string;
+  until: string;
+}
+
+/** Durée maximale d'activation du compte de démonstration (accord de Nicolas, 16/12). */
+export const REVIEW_DEMO_MAX_DAYS = 30;
+
+/** Le code fixe ne vaut que jusqu'au jour `until` inclus, à l'heure de Paris. */
+export function reviewDemoActive(demo: ReviewDemo, now: Date): boolean {
+  return localDate(now, "FR_METRO") <= demo.until;
+}
+
+/**
+ * `REVIEW_DEMO_EMAIL` + `REVIEW_DEMO_CODE` (6 chiffres, ni tous pareils ni à la suite) + `REVIEW_DEMO_UNTIL`
+ * (`AAAA-MM-JJ`, au plus 30 jours après le démarrage) : les trois ou aucun. Une date déjà passée laisse l'API démarrer,
+ * mais le code fixe ne sert plus (relecture Fable P3, accord de Nicolas).
+ */
+export function loadReviewDemo(env: NodeJS.ProcessEnv, now = new Date()): ReviewDemo | null {
+  const rawEmail = env["REVIEW_DEMO_EMAIL"]?.trim() ?? "";
+  const code = env["REVIEW_DEMO_CODE"]?.trim() ?? "";
+  const until = env["REVIEW_DEMO_UNTIL"]?.trim() ?? "";
+  if (!rawEmail && !code && !until) return null;
+  if (!rawEmail || !code) throw new Error("REVIEW_DEMO_EMAIL, REVIEW_DEMO_CODE et REVIEW_DEMO_UNTIL vont ensemble.");
+  if (!until) throw new Error("REVIEW_DEMO_UNTIL (dernier jour du compte de démonstration, AAAA-MM-JJ) est obligatoire.");
+  const email = emailSchema.safeParse(rawEmail);
+  if (!email.success) throw new Error("REVIEW_DEMO_EMAIL n'est pas une adresse valable.");
+  if (!/^\d{6}$/.test(code) || /^(\d)\1{5}$/.test(code) || "0123456789".includes(code) || "9876543210".includes(code)) {
+    throw new Error("REVIEW_DEMO_CODE doit faire 6 chiffres, ni tous pareils ni à la suite.");
+  }
+  let roundTrip = "";
+  try {
+    roundTrip = addDays(until, 0);
+  } catch {
+    roundTrip = "";
+  }
+  if (roundTrip !== until) throw new Error("REVIEW_DEMO_UNTIL doit être une vraie date au format AAAA-MM-JJ.");
+  if (until > addDays(localDate(now, "FR_METRO"), REVIEW_DEMO_MAX_DAYS)) {
+    throw new Error(`REVIEW_DEMO_UNTIL : ${REVIEW_DEMO_MAX_DAYS} jours au plus après aujourd'hui.`);
+  }
+  return { email: email.data, code, until };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const isProduction = env["NODE_ENV"] === "production";
   // Coolify donne toutes les variables à tous les services : l'API et le worker refusent les accès d'exploitation
@@ -255,6 +306,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     authSecret,
     brevoApiKey,
     emailFrom: env["EMAIL_FROM"] ?? "no-reply@timbak.local",
+    reviewDemo: loadReviewDemo(env),
     appOrigins: (env["APP_ORIGINS"] ?? "")
       .split(",")
       .map((o) => o.trim())

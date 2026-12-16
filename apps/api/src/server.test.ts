@@ -29,6 +29,36 @@ describe("API Timbak", () => {
   });
 });
 
+describe("origines des applications (T4.3 1c, ADR-049)", () => {
+  // Valeur de production d'APP_ORIGINS (docs/ops-deploiement.md) : Tauri Windows et macOS, Capacitor iOS et Android.
+  const APPS = ["tauri://localhost", "http://tauri.localhost", "capacitor://localhost", "https://localhost"];
+  const t = testServer({} as Db, new Date(), { appOrigins: APPS });
+  afterAll(async () => {
+    await t.server.close();
+  });
+  const preflight = (origin: string, method = "GET") =>
+    t.server.inject({ method: "OPTIONS", url: "/me", headers: { origin, "access-control-request-method": method, "access-control-request-headers": "authorization" } });
+
+  it.each(APPS)("%s est acceptée", async (origin) => {
+    const res = await preflight(origin);
+    expect(res.headers["access-control-allow-origin"]).toBe(origin);
+    expect(String(res.headers["access-control-allow-headers"])).toContain("authorization");
+  });
+
+  it("les méthodes utilisées par les écrans sont permises (DELETE : retirer une dépense dans Mes frais)", async () => {
+    for (const method of ["GET", "POST", "PUT", "DELETE"]) {
+      const res = await preflight("tauri://localhost", method);
+      expect(String(res.headers["access-control-allow-methods"])).toContain(method);
+    }
+  });
+
+  it("une autre origine est refusée (aucune autorisation renvoyée)", async () => {
+    for (const origin of ["https://evil.example", "http://localhost", "tauri://evil", "capacitor://localhost.evil"]) {
+      expect((await preflight(origin)).headers["access-control-allow-origin"]).toBeUndefined();
+    }
+  });
+});
+
 describe("erreurs internes", () => {
   it("ne renvoient ni requête ni paramètre au client, ni dans les journaux", async () => {
     const failing = {

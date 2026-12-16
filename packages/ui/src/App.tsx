@@ -97,6 +97,8 @@ import { MissionTerrain } from "./screens/terrain/MissionTerrain.js";
 import { Reglages, type ReglageId } from "./screens/Reglages.js";
 import { CommandPalette } from "./shell/CommandPalette.js";
 import { einvoiceIsConnected, leavesSettings, microProfile, type MicroProfile } from "./shell/facts.js";
+import type { CachedTokenStorage } from "./api/token-cache.js";
+import { OrgTimeZoneContext, orgTimeZoneOf } from "./lib/org-time-zone.js";
 import { LayoutContext, useWide, type Layout } from "./shell/layout.js";
 import { activeNav, navModel, type NavId } from "./shell/nav.js";
 import { quickActions, type QuickActionId } from "./shell/palette.js";
@@ -244,6 +246,8 @@ function deviceToday(): string {
 /** Navigation simple par état (pas de routeur en T0.2). */
 export function App({ apiUrl, storage, canDownload = true, offlineStore, layout = "mobile" }: AppProps) {
   const api = useMemo(() => createApiClient(apiUrl, storage ?? window.localStorage), [apiUrl, storage]);
+  /** Attend l'écriture du jeton sur le téléphone, s'il y en a une en cours (T4.3 1c, ADR-049). */
+  const flushToken = () => (storage as Partial<CachedTokenStorage> | undefined)?.flush?.() ?? Promise.resolve();
   const backing = useMemo(() => offlineStore ?? createIndexedDbOfflineStore(), [offlineStore]);
   /** Session hors-ligne de la personne connectée (T3.2) : sa file d'envoi, ses brouillons, son cache. */
   const [offline, setOffline] = useState<OfflineSession | null>(null);
@@ -781,11 +785,13 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
     offlineRef.current = null;
     setOffline(null);
     setPaletteOpen(false);
-    void onUnauthorized(backing, session).finally(() => {
-      setMe(null);
-      setOfflineSince(null);
-      setView({ name: "connexion" });
-    });
+    void onUnauthorized(backing, session)
+      .finally(() => flushToken())
+      .finally(() => {
+        setMe(null);
+        setOfflineSince(null);
+        setView({ name: "connexion" });
+      });
   }
   // Un 401 reçu par n'importe quel écran ferme la session et verrouille la base (revue I6, § 4.2).
   const expiredRef = useRef(sessionExpired);
@@ -864,6 +870,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
     setOffline(null);
     setPaletteOpen(false);
     await logoutEverywhere({ backing, api, session });
+    // Téléphone (T4.3 1c) : l'écran de connexion n'arrive qu'une fois le jeton effacé de l'appareil.
+    await flushToken();
     // La barre reste jusqu'à l'écran de connexion : l'écran courant ne repasse pas en colonne entre-temps.
     setMe(null);
     setOfflineSince(null);
@@ -1003,6 +1011,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
       const home = await api.home().catch(() => null);
       homeAt.current = Date.now();
       const fresh = await api.me();
+      // Fuseau, nom, métier relus (T4.3 1c) : le contexte suit chaque lecture de /me.
+      setMe(fresh);
       if (nav.stale()) return;
       setView({ name: "accueil", me: fresh, onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, newRequests, refused, missingEmail, reports, home });
     } catch (e) {
@@ -1094,6 +1104,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
     if (me?.role === "ADMIN" && offlineSince === null && leavesSettings(prev, view.name)) void refreshShellFacts();
   }, [view.name]);
   return (
+    <OrgTimeZoneContext.Provider value={orgTimeZoneOf(me)}>
     <LayoutContext.Provider value={layoutKind}>
       <Shell
         nav={
@@ -1135,6 +1146,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
       </Shell>
       <BandeauAnnuler scheduled={scheduled} message={message} onCancel={(id) => void cancelScheduled(id)} onElapsed={elapsed} offsetLeft={shellOn} />
     </LayoutContext.Provider>
+    </OrgTimeZoneContext.Provider>
   );
 
   function openPalette() {

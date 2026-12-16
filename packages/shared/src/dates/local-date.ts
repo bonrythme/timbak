@@ -13,6 +13,14 @@ export const TERRITORY_TIMEZONE: Readonly<Record<Territory, string>> = Object.fr
   MAYOTTE: "Indian/Mayotte",
 });
 
+/** Fuseau par défaut tant que le territoire n'est pas confirmé (T4.3 1c, ADR-049). */
+export const DEFAULT_TIME_ZONE = "Europe/Paris";
+
+/** Fuseau des heures affichées à l'écran : celui du territoire confirmé, Paris sinon (T4.3 1c, ADR-049). */
+export function timeZoneOf(territory: Territory | null | undefined): string {
+  return territory ? TERRITORY_TIMEZONE[territory] : DEFAULT_TIME_ZONE;
+}
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 /** Date du calendrier (`AAAA-MM-JJ`) à l'heure locale du territoire, pour un instant donné. */

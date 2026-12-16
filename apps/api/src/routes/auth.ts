@@ -2,6 +2,7 @@ import { redeemPairingCode, requestLoginCode, sessions, signup, verifyLoginCode,
 import {
   loginRequestSchema,
   loginVerifySchema,
+  normalizeEmail,
   normalizePairingCode,
   pairRequestSchema,
   signupRequestSchema,
@@ -12,6 +13,7 @@ import { generateLoginCode, hmacCode } from "../auth/crypto.js";
 import { authOf } from "../auth/plugin.js";
 import { createRateLimiter } from "../auth/rate-limit.js";
 import type { EmailSender } from "../providers/email.js";
+import { reviewDemoActive, type ReviewDemo } from "../config.js";
 import { openSession } from "./session.js";
 
 export const LOGIN_CODE_MINUTES = 10;
@@ -21,6 +23,8 @@ export interface AuthRouteDeps {
   authSecret: string;
   email: EmailSender;
   now: () => Date;
+  /** Compte de démonstration pour la relecture d'Apple (ADR-049) : `null` = désactivé. */
+  reviewDemo?: ReviewDemo | null;
 }
 
 export const loginCodeHash = (secret: string, code: string) => hmacCode(secret, `login:${code}`);
@@ -48,9 +52,19 @@ export function authRoutes(app: FastifyInstance, deps: AuthRouteDeps): void {
     });
   }
 
+  const demo = deps.reviewDemo ?? null;
+  if (demo) {
+    if (reviewDemoActive(demo, deps.now())) {
+      app.log.warn(`compte de démonstration actif jusqu'au ${demo.until} inclus (REVIEW_DEMO_*) : à couper dès la relecture d'Apple passée`);
+    } else {
+      app.log.warn(`compte de démonstration expiré depuis le ${demo.until} : code fixe refusé, vider les variables REVIEW_DEMO_*`);
+    }
+  }
+
   async function issueLoginCode(email: string): Promise<void> {
     const now = deps.now();
-    const code = generateLoginCode();
+    // Seule l'adresse de démonstration reçoit le code fixe, et seulement jusqu'à sa date de fin ; il passe ensuite par la même vérification que les autres.
+    const code = demo && reviewDemoActive(demo, now) && normalizeEmail(email) === demo.email ? demo.code : generateLoginCode();
     const { issued } = await requestLoginCode(deps.db, {
       email,
       codeHash: loginCodeHash(deps.authSecret, code),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TERRITORIES } from "../tax-rates/schemas.js";
-import { addDays, localDate, TERRITORY_TIMEZONE } from "./local-date.js";
+import { addDays, DEFAULT_TIME_ZONE, localDate, TERRITORY_TIMEZONE, timeZoneOf } from "./local-date.js";
 
 describe("date du calendrier à l'heure locale du territoire (choix de Nicolas, 14/12)", () => {
   it("chaque territoire a son fuseau", () => {
@@ -21,5 +21,17 @@ describe("date du calendrier à l'heure locale du territoire (choix de Nicolas, 
     expect(addDays("2026-12-14", 30)).toBe("2027-01-13");
     expect(addDays("2028-02-28", 1)).toBe("2028-02-29");
     expect(() => addDays("pas une date", 1)).toThrow();
+  });
+});
+
+describe("fuseau de l'entreprise pour les écrans (T4.3 1c, ADR-049)", () => {
+  it("territoire confirmé → son fuseau", () => {
+    expect(timeZoneOf("REUNION")).toBe("Indian/Reunion");
+    expect(timeZoneOf("GUADELOUPE")).toBe("America/Guadeloupe");
+  });
+  it("territoire pas encore confirmé → Paris, jamais d'erreur", () => {
+    expect(DEFAULT_TIME_ZONE).toBe("Europe/Paris");
+    expect(timeZoneOf(null)).toBe("Europe/Paris");
+    expect(timeZoneOf(undefined)).toBe("Europe/Paris");
   });
 });

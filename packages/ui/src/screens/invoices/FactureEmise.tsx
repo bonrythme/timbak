@@ -6,10 +6,11 @@ import { TONE_CLASS } from "../catalog/stock-label.js";
 import { A_VERIFIER_HINT, emailActions, needsCorrection, OUTGOING_TONE_CLASS, outgoingStatusText } from "../einvoice/outgoing-label.js";
 import { Page } from "../../components/Page.js";
 import { Message } from "../onboarding/common.js";
-import { frDate, frDateParis, frTimeParis } from "../quotes/quote-label.js";
+import { frDate, frDateIn, frTimeIn } from "../quotes/quote-label.js";
 import { InvoiceBody } from "./FactureApercu.js";
 import { documentTitle, invoiceLabel, PAYMENT_METHOD_LABELS } from "./invoice-label.js";
 import { reminderHistoryLabel, REMINDERS_STOP_TEXT } from "./reminder-label.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 /**
  * Facture ou avoir émis (T2.3) : ne se modifie plus. Envoyer au client (principal), télécharger, noter un paiement,
@@ -29,6 +30,7 @@ export function FactureEmise(props: {
   onChanged: (i: InvoiceDetailDto, message: string) => void;
   onBack: () => void;
 }) {
+  const tz = useOrgTimeZone();
   const i = props.invoice;
   const [confirm, setConfirm] = useState<{ kind: "correct" } | { kind: "cancel-payment"; paymentId: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -155,7 +157,7 @@ export function FactureEmise(props: {
         <p className="text-base font-semibold text-text-primary">Historique</p>
         {i.lastEmail ? (
           <p className="amount text-base text-status-success">
-            Envoyé{isInvoice ? "e" : ""} le {frDateParis(i.lastEmail.at)} à {frTimeParis(i.lastEmail.at)} à {i.lastEmail.to}
+            Envoyé{isInvoice ? "e" : ""} le {frDateIn(i.lastEmail.at, tz)} à {frTimeIn(i.lastEmail.at, tz)} à {i.lastEmail.to}
           </p>
         ) : (
           <p className="text-base text-text-muted">{isInvoice ? acts.noEmailText : "Pas encore envoyé au client."}</p>

@@ -1,3 +1,4 @@
+import { addDays, localDate } from "@timbak/shared";
 import { describe, expect, it } from "vitest";
 import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, einvoicePlatformFor, llmFor, loadAgenda, loadConfig, loadInbound, loadRequestLink, transcriberFor } from "./config.js";
 
@@ -11,6 +12,38 @@ const prod = {
   CALENDAR_URL_KEY: Buffer.alloc(32, 1).toString("base64"),
   AGENDA_FEED_SECRET: "f".repeat(32),
 };
+
+describe("compte de démonstration pour la relecture d'Apple (T4.3 1c, ADR-049)", () => {
+  it("désactivé par défaut", () => {
+    expect(loadConfig(base).reviewDemo).toBeNull();
+  });
+  // Date de fin dans 10 jours (heure de Paris), toujours valable quel que soit le jour où le test tourne.
+  const until = addDays(localDate(new Date(), "FR_METRO"), 10);
+  const demo = { REVIEW_DEMO_EMAIL: " Demo@Timbak.App ", REVIEW_DEMO_CODE: "482917", REVIEW_DEMO_UNTIL: until };
+  it("activé seulement avec l'adresse, un code de 6 chiffres ET une date de fin ; adresse ramenée en minuscules", () => {
+    expect(loadConfig({ ...base, ...demo }).reviewDemo).toEqual({ email: "demo@timbak.app", code: "482917", until });
+    expect(() => loadConfig({ ...base, REVIEW_DEMO_EMAIL: "demo@timbak.app", REVIEW_DEMO_UNTIL: until })).toThrow();
+    expect(() => loadConfig({ ...base, REVIEW_DEMO_CODE: "482917", REVIEW_DEMO_UNTIL: until })).toThrow();
+    for (const code of ["12345", "1234567", "abcdef", "000000", "123456", "111111"]) {
+      expect(() => loadConfig({ ...base, ...demo, REVIEW_DEMO_CODE: code })).toThrow();
+    }
+    expect(() => loadConfig({ ...base, ...demo, REVIEW_DEMO_EMAIL: "pas-une-adresse" })).toThrow();
+  });
+  it("date de fin obligatoire, au format AAAA-MM-JJ, à 30 jours au plus (accord de Nicolas, relecture Fable P3)", () => {
+    expect(() => loadConfig({ ...base, ...demo, REVIEW_DEMO_UNTIL: "" })).toThrow(/REVIEW_DEMO_UNTIL/);
+    for (const bad of ["31/12/2026", "2026-13-01", "2026-02-30", "demain"]) {
+      expect(() => loadConfig({ ...base, ...demo, REVIEW_DEMO_UNTIL: bad })).toThrow(/REVIEW_DEMO_UNTIL/);
+    }
+    const today = localDate(new Date(), "FR_METRO");
+    expect(() => loadConfig({ ...base, ...demo, REVIEW_DEMO_UNTIL: addDays(today, 31) })).toThrow(/30 jours/);
+    expect(loadConfig({ ...base, ...demo, REVIEW_DEMO_UNTIL: addDays(today, 30) }).reviewDemo?.until).toBe(addDays(today, 30));
+    // Date passée : l'API démarre (pas de panne si on oublie), mais le code fixe ne sert plus (test d'intégration).
+    expect(loadConfig({ ...base, ...demo, REVIEW_DEMO_UNTIL: addDays(today, -1) }).reviewDemo?.until).toBe(addDays(today, -1));
+  });
+  it("une date de fin seule, sans adresse ni code, est refusée", () => {
+    expect(() => loadConfig({ ...base, REVIEW_DEMO_UNTIL: until })).toThrow();
+  });
+});
 
 describe("configuration", () => {
   it("REDIS_URL est obligatoire (file des actions validées)", () => {

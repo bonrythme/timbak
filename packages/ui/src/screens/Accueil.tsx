@@ -6,6 +6,7 @@ import type { BankTab } from "./bank/BankNav.js";
 import { CLIENTS_TEXT } from "./clients/clients-text.js";
 import { homeView } from "./home/home-cards.js";
 import { HOME_TEXT, HomeCard } from "./home/HomeCard.js";
+import { useOrgTimeZone } from "../lib/org-time-zone.js";
 
 /** Chiffres du micro-entrepreneur pour les cartes de l'accueil (T2.4). */
 export interface MicroHome {
@@ -29,6 +30,7 @@ export interface MissingEmailHome {
 }
 
 export function Accueil(props: { me: Me; offlineSince?: number | null; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; home?: HomeDto | null; pack?: TradePack | null; onTarget: (t: HomeTarget) => void; onHide?: (c: HomeCandidate) => void; onMore?: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null; onAnalytics?: () => void; onExpenses?: () => void; missionsLabel?: string; onMissions?: () => void; onPlanning?: () => void; onRequests?: () => void; newRequests?: number; onDocuments?: () => void; onFolders?: () => void; onSearch?: (q: string) => void; onClients?: () => void; onAccountant?: () => void; onLogout: () => void; /** Barre latérale affichée (T4.4) : elle remplace les boutons de navigation et la recherche. */ inShell?: boolean }) {
+  const tz = useOrgTimeZone();
   /** T3.2 (§ 5 bis) : hors connexion, seuls « Mes devis » et les missions restent actifs ; aucune carte. */
   const offline = props.offlineSince ?? null;
   const Net = ({ label, onClick }: { label: string; onClick: () => void }) =>
@@ -70,7 +72,7 @@ export function Accueil(props: { me: Me; offlineSince?: number | null; onboardin
       {offline !== null && (
         <p role="status" className="flex items-center gap-2 text-base text-text-body">
           <span aria-hidden className="inline-block size-3 rounded-full bg-status-pending" />
-          {offlineBanner(offline)}
+          {offlineBanner(offline, tz)}
         </p>
       )}
       {!props.inShell && (

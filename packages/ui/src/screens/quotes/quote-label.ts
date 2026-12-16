@@ -7,16 +7,6 @@ export function frDate(isoDay: string): string {
   return `${d}/${m}/${y}`;
 }
 
-/** Instant ISO → jour à Paris, « 13/12/2026 » (l'heure de l'appareil peut être ailleurs). */
-export function frDateParis(iso: string): string {
-  return new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
-}
-
-/** Heure « 10:42 » à Paris (comme les dates des devis). */
-export function frTimeParis(iso: string): string {
-  return new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
-}
-
 /** Jour « 16/12/2026 » au fuseau de l'entreprise (T4.2) ; fuseau inconnu → Paris. */
 export function frDateIn(iso: string, timeZone: string): string {
   return safeFormat(iso, timeZone, { day: "2-digit", month: "2-digit", year: "numeric" });
