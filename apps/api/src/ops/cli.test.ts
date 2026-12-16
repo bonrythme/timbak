@@ -44,3 +44,20 @@ describe("timbak-ops migrate", () => {
     expect(out.join("\n")).toContain("migrate");
   });
 });
+
+describe("timbak-ops backup / watch / restore-check", () => {
+  it("code de sortie de la tâche ; erreur → 1 avec un message court sans valeur", async () => {
+    const { d, out } = deps();
+    d.tasks = { backup: async () => 0, watch: async () => 1, "restore-check": async () => Promise.reject(new Error("OPS_EMAIL est obligatoire.")) };
+    expect(await runCli(["backup"], {}, d)).toBe(0);
+    expect(await runCli(["watch"], {}, d)).toBe(1);
+    expect(await runCli(["restore-check"], { S3_SECRET_KEY: "tres-secret" }, d)).toBe(1);
+    expect(out.join("\n")).toContain("restore-check : OPS_EMAIL est obligatoire.");
+    expect(out.join("\n")).not.toContain("tres-secret");
+  });
+  it("backup réel sans réglages : sortie 1 et variable nommée", async () => {
+    const { d, out } = deps();
+    expect(await runCli(["backup"], {}, d)).toBe(1);
+    expect(out.join("\n")).toMatch(/backup : \w+ est obligatoire/);
+  });
+});

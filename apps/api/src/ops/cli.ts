@@ -1,18 +1,25 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
+import { createBrevoSender } from "../providers/brevo.js";
+import { pgEnvFromUrl, pgSource, runBackup } from "./backup.js";
+import { loadBackupConfig, type CommonOpsConfig } from "./ops-config.js";
+import { createS3 } from "./s3.js";
 
 /**
  * Tâches d'exploitation (T4.3 1a, ADR-047), lancées par `timbak-ops <commande>` dans l'image `ops`.
  * Sortie 0 = réussi ; 1 = échec ou alerte (Coolify et cron le voient). Aucune adresse ni clé n'est écrite.
  */
 export interface CliDeps {
+  /** Tâches longues (sauvegarde, contrôle) : remplaçables dans les tests. */
+  tasks?: Partial<Record<"backup" | "watch" | "restore-check", (env: Record<string, string | undefined>) => Promise<number>>>;
   run(cmd: string, args: string[], opts: { cwd: string; env: Record<string, string | undefined> }): Promise<number>;
   log(line: string): void;
 }
 
 const ROOT = join(import.meta.dirname, "../../../..");
-const COMMANDS = ["migrate"] as const;
+const COMMANDS = ["migrate", "backup", "watch", "restore-check"] as const;
 
 export async function runCli(argv: string[], env: Record<string, string | undefined>, deps: CliDeps): Promise<number> {
   const [command] = argv;
@@ -29,11 +36,48 @@ export async function runCli(argv: string[], env: Record<string, string | undefi
       deps.log(code === 0 ? "migrations : terminé" : "migrations : échec");
       return code === 0 ? 0 : 1;
     }
+    case "backup":
+    case "watch":
+    case "restore-check": {
+      const task = deps.tasks?.[command] ?? REAL_TASKS[command];
+      try {
+        return await task(env);
+      } catch (e) {
+        // Message court (variable manquante, alerte non partie…), jamais de valeur.
+        deps.log(`${command} : ${e instanceof Error ? e.message : "échec"}`);
+        return 1;
+      }
+    }
     default:
       deps.log(`Commande inconnue. Commandes : ${COMMANDS.join(", ")}.`);
       return 1;
   }
 }
+
+export const opsTools = (c: CommonOpsConfig) => ({
+  s3: createS3(c.s3),
+  email: createBrevoSender({ apiKey: c.brevoApiKey, from: c.emailFrom }),
+});
+const jsonLog = (event: string, fields: Record<string, unknown> = {}) => console.log(JSON.stringify({ ops: event, ...fields }));
+
+const REAL_TASKS: Record<"backup" | "watch" | "restore-check", (env: Record<string, string | undefined>) => Promise<number>> = {
+  async backup(env) {
+    const c = loadBackupConfig(env);
+    const source = pgSource(c.adminDatabaseUrl);
+    try {
+      const r = await runBackup({ source, pgEnv: pgEnvFromUrl(c.adminDatabaseUrl), recipients: c.recipients, ...opsTools(c), operatorEmail: c.operatorEmail, now: () => new Date(), tmpDir: tmpdir(), isProduction: true, log: jsonLog });
+      return r === "OK" ? 0 : 1;
+    } finally {
+      await source.close();
+    }
+  },
+  watch: async () => {
+    throw new Error("pas encore disponible");
+  },
+  "restore-check": async () => {
+    throw new Error("pas encore disponible");
+  },
+};
 
 /** Processus fils dont la sortie va sur la console du conteneur (pas dans un email). */
 const run: CliDeps["run"] = (cmd, args, opts) =>
