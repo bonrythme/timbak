@@ -1,6 +1,9 @@
 import type {
   ActivityInsight,
   ClassifyInput,
+  DelayNoticeDto,
+  HomeDto,
+  HomeFamily,
   EntryInput,
   ExpenseRegisterDto,
   ExpenseSource,
@@ -328,6 +331,10 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     saveRequestContact: (id: string, c: RequestContactInput) => call<ClientRequestDetail>("PUT", `/requests/${id}/contact`, c),
     requestClient: (id: string) => call<ClientRequestDetail>("POST", `/requests/${id}/client`, {}),
     requestQuote: (id: string) => call<{ quoteId: string }>("POST", `/requests/${id}/quote`, {}),
+    // Accueil (T4.2, ADR-046) : faits du briefing et du radar, masquage, message de report.
+    home: () => call<HomeDto>("GET", "/home"),
+    hideHome: (family: HomeFamily, subjects: string[]) => call<void>("POST", "/home/hide", { family, subjects }),
+    delayNotice: (missionId: string) => call<DelayNoticeDto>("POST", `/missions/${missionId}/delay-notice`, {}),
     readRequest: (id: string) => call<{ state: string }>("POST", `/requests/${id}/read`, {}),
     pasteRequest: (text: string) => call<{ id: string }>("POST", "/requests/paste", { text }),
     requestLink: () => call<RequestLinkView>("GET", "/requests/link"),

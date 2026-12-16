@@ -12,7 +12,7 @@ export function BudgetCard(props: { budget: AiBudgetDto; onDismiss: () => void }
     <Card className="border-status-pending/40">
       <p className="text-base font-semibold text-status-pending">{capped ? "Assistant : budget du mois atteint" : "Assistant : 80 % du budget du mois utilisé"}</p>
       <p className="text-base text-text-body">
-        {capped ? "Les briefings automatiques reprendront le 1er. Factures, planning et remontées terrain continuent toujours." : "Factures, planning et remontées terrain continuent toujours."}
+        {capped ? "L'assistant reprendra le 1er. Factures, planning et remontées terrain continuent toujours." : "Factures, planning et remontées terrain continuent toujours."}
       </p>
       <SecondaryButton onClick={props.onDismiss}>Compris</SecondaryButton>
     </Card>

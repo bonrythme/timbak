@@ -32,7 +32,7 @@ test("carte à 80 %, « Compris » la masque, elle revient à 100 % avec son pro
   seedAiSpend(email, 60);
   await page.reload();
   await expect(page.getByText(CAP)).toBeVisible();
-  await expect(page.getByText(/Les briefings automatiques reprendront le 1er\./)).toBeVisible();
+  await expect(page.getByText(/L'assistant reprendra le 1er\./)).toBeVisible();
   await page.screenshot({ path: "test-results/budget-depasse.png" });
   expect(errors).toEqual([]);
 });
@@ -43,7 +43,7 @@ test("4 cartes possibles → 3 affichées, la signature passe après le budget",
   seedAction(email);
   seedAiSpend(email, 250);
   await page.reload();
-  await expect(page.getByText("1 action à valider")).toBeVisible();
+  await expect(page.getByText("1 action à valider", { exact: true })).toBeVisible();
   await expect(page.getByText("Confirmer vos taux")).toBeVisible();
   await expect(page.getByText(ALERT)).toBeVisible();
   await expect(page.getByText("Enregistrer votre signature")).toHaveCount(0);

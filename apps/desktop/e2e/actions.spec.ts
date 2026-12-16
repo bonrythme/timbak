@@ -15,7 +15,7 @@ test("valider puis annuler : l'action revient dans « À valider », rien ne par
   const text = `Bonjour, ${mark()}`;
   seedAction(email, text);
   await page.reload();
-  await expect(page.getByText("1 action à valider")).toBeVisible();
+  await expect(page.getByText("1 action à valider", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Voir" }).click();
   await page.getByRole("button", { name: /Email à Garage Hoarau/ }).click();
   await expect(page.getByRole("heading", { name: "Vérifier avant envoi" })).toBeVisible();

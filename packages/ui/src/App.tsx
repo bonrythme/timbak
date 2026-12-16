@@ -1,5 +1,5 @@
 import type { AdminMissionDTO, ExternalDocumentDto, FolderDto, MissionDraft, OverviewLine, OverviewSection, SearchGroup, SearchItem, TradePack } from "@timbak/shared";
-import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, ClientDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, RequestReplyProposal, StatusRequestBody } from "@timbak/shared";
+import type { AcceptResultDto, AiBudgetDto, HomeCandidate, HomeDto, HomeTarget, CatalogItemAdminDto, ClientDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, RequestReplyProposal, StatusRequestBody } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient, errorMessage, type TokenStorage } from "./api/client.js";
 import { BandeauAnnuler, type Scheduled } from "./components/BandeauAnnuler.js";
@@ -8,6 +8,10 @@ import { ActionsListe } from "./screens/actions/ActionsListe.js";
 import { AjusterEmail } from "./screens/actions/AjusterEmail.js";
 import { VerifierAvantEnvoi } from "./screens/actions/VerifierAvantEnvoi.js";
 import { Accueil, type MissingEmailHome, type RefusedHome } from "./screens/Accueil.js";
+import { homeRefreshDelay, homeView } from "./screens/home/home-cards.js";
+import { HOME_TEXT } from "./screens/home/HomeCard.js";
+import { MesPoints } from "./screens/home/MesPoints.js";
+import { subjectsOf } from "@timbak/shared";
 import { Screen } from "./components/ui.js";
 import { ClientRapide } from "./screens/quotes/ClientRapide.js";
 import { CLIENTS_TEXT } from "./screens/clients/clients-text.js";
@@ -90,13 +94,32 @@ import { CaptureButtons } from "./screens/terrain/CaptureButtons.js";
 import { MesChantiersTerrain } from "./screens/terrain/MesChantiersTerrain.js";
 import { MissionTerrain } from "./screens/terrain/MissionTerrain.js";
 
+/** Accueil du dirigeant : faits des cartes d'avant + faits du briefing et du radar (`home`, T4.2). */
+interface AccueilView {
+  name: "accueil";
+  me: Me;
+  onboarding: OnboardingState | null;
+  actionsToApprove: number;
+  offlineSince?: number | null;
+  budget?: AiBudgetDto | null;
+  micro?: MicroHome | null;
+  toMatch?: number;
+  toReview?: number;
+  newRequests?: number;
+  refused?: RefusedHome | null;
+  missingEmail?: MissingEmailHome | null;
+  reports?: ReportsOverviewDto | null;
+  home?: HomeDto | null;
+}
+
 type View =
   | { name: "chargement" }
   | { name: "connexion"; email?: string; codeSent?: boolean }
   | { name: "inscription" }
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
-  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; offlineSince?: number | null; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; newRequests?: number; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null }
+  | AccueilView
+  | { name: "mes-points"; from: AccueilView }
   | { name: "client-fiche"; client: ClientDto; back?: View }
   | { name: "clients"; archived: boolean }
   | { name: "client"; id: string }
@@ -706,6 +729,22 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   useEffect(() => {
     if (online && offlineHome) void enter();
   }, [online]);
+  // Accueil en ligne : relu au retour au premier plan et à la prochaine bascule (07 h 30 / 16 h 30), jamais hors ligne.
+  const [homeTick, setHomeTick] = useState(0);
+  const onlineHome = view.name === "accueil" && view.offlineSince == null && online;
+  const homeData = view.name === "accueil" ? (view.home ?? null) : null;
+  useEffect(() => {
+    if (!onlineHome) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshHome();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = window.setTimeout(() => void refreshHome(), homeRefreshDelay(homeData));
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.clearTimeout(timer);
+    };
+  }, [onlineHome, homeData?.serverNow, homeTick]);
   /** Démarrage ou retour sans réseau : écrans réduits, sur ce qui est en cache. */
   function goOffline(me: Me, fetchedAt: number | null) {
     setPack(me.organization.tradePack);
@@ -725,6 +764,98 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     setOffline(null);
     await logoutEverywhere({ backing, api, session });
     setView({ name: "connexion" });
+  }
+
+  /** Faits des cartes d'avant, lus dans la vue de l'accueil. */
+  function accueilFacts(v: AccueilView) {
+    return { onboarding: v.onboarding, actionsToApprove: v.actionsToApprove, micro: v.micro ?? null, refused: v.refused ?? null, missingEmail: v.missingEmail ?? null, reports: v.reports ?? null, toReview: v.toReview ?? 0, toMatch: v.toMatch ?? 0, newRequests: v.newRequests ?? 0, budget: v.budget ?? null };
+  }
+  function dismissBudget(v: AccueilView) {
+    if (v.budget) window.localStorage.setItem(budgetCardKey(v.budget), "1");
+    setView((cur) => (cur.name === "accueil" ? { ...cur, budget: null } : cur.name === "mes-points" ? { ...cur, from: { ...cur.from, budget: null } } : cur));
+  }
+  /** Le geste d'une carte (liste fermée, ADR-046). */
+  async function homeTarget(t: HomeTarget, v: AccueilView) {
+    try {
+      switch (t.screen) {
+        case "actions":
+          return setView({ name: "actions" });
+        case "taux":
+          return setView({ name: "parcours", me: v.me, only: "TAXES" });
+        case "signature":
+          return setView({ name: "parcours", me: v.me, only: "SIGNATURE" });
+        case "demandes":
+          return setView({ name: "demandes" });
+        case "demande":
+          return setView({ name: "demande", id: t.id });
+        case "factures-refusees":
+          return v.refused && v.refused.labels.length === 1 ? void openInvoice(v.refused.firstId) : setView({ name: "factures" });
+        case "relance-email":
+          return v.missingEmail ? void openClient(v.missingEmail.firstClientId) : undefined;
+        case "declarations":
+          return setView({ name: "declarations", back: "accueil" });
+        case "recues":
+          return setView({ name: "recues" });
+        case "pointer":
+          return bankTab("pointer");
+        case "chiffres":
+          return microTab(t.tab);
+        case "planning":
+          return setView({ name: "planning" });
+        case "missions":
+          return setView({ name: "missions" });
+        case "mission":
+          return setView({ name: "mission", id: t.id });
+        case "devis-liste":
+          return setView({ name: "devis" });
+        case "devis":
+          return void openQuote(t.id);
+        case "envoyer-devis":
+          return setView({ name: "devis-envoi", quote: await api.quote(t.id), initial: null });
+        case "facturer":
+          return setView({ name: "facture-brouillon", invoice: await api.invoiceFromQuote(t.quoteId) });
+        case "dossiers":
+          return setView({ name: "dossiers" });
+        case "dossier":
+          return setView({ name: "dossier", id: t.id });
+        case "prevenir": {
+          // Au clic seulement : un brouillon à valider ; celui du jour déjà validé n'est jamais rouvert.
+          const r = await api.delayNotice(t.missionId);
+          if (r.status === "PENDING_APPROVAL") return setView({ name: "verifier", id: r.actionId });
+          flash(r.status === "DONE" ? HOME_TEXT.noticeSent : HOME_TEXT.noticeScheduled, "info");
+          return;
+        }
+      }
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "EMAIL_MANQUANT") return flash(HOME_TEXT.noticeNoEmail, "info");
+      if (e instanceof ApiError && e.code === "MISSION_CLOSE") {
+        flash(HOME_TEXT.noticeClosed, "info");
+        return void refreshHome();
+      }
+      flash(errorMessage(e), "info");
+    }
+  }
+  /** « Masquer jusqu'à demain » : par sujet (20 au plus par envoi), puis l'accueil est relu. */
+  async function hideCard(c: HomeCandidate) {
+    const subjects = subjectsOf(c);
+    try {
+      for (let i = 0; i < subjects.length; i += 20) await api.hideHome(c.family, subjects.slice(i, i + 20));
+    } catch (e) {
+      flash(errorMessage(e), "info");
+    }
+    await refreshHome();
+  }
+  /** Relecture légère de l'accueil (bascule 07 h 30 / 16 h 30, retour au premier plan, masquage) ; erreurs ignorées. */
+  async function refreshHome() {
+    const [home, actions, requests] = await Promise.all([api.home().catch(() => null), api.actions().catch(() => null), api.requestsCount().catch(() => null)]);
+    const patch = (v: AccueilView): AccueilView => ({
+      ...v,
+      ...(home ? { home } : {}),
+      ...(actions ? { actionsToApprove: actions.toApprove.filter((a) => a.status === "PENDING_APPROVAL").length } : {}),
+      ...(requests ? { newRequests: requests.nouvelles } : {}),
+    });
+    setView((cur) => (cur.name === "accueil" && cur.offlineSince == null ? patch(cur) : cur.name === "mes-points" ? { ...cur, from: patch(cur.from) } : cur));
+    setHomeTick((n) => n + 1);
   }
 
   async function enter() {
@@ -758,7 +889,9 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       // Relances d'impayés (T2.5) : relances dues dont le client n'a pas d'adresse email.
       const missing = (await api.remindersMissingEmail().catch(() => null))?.items ?? [];
       const missingEmail: MissingEmailHome | null = missing.length > 0 ? { count: missing.length, firstClientId: missing[0]!.clientId } : null;
-      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, newRequests, refused, missingEmail, reports });
+      // Briefing et radar (T4.2) : facultatifs, l'accueil d'avant reste entier si la route ne répond pas.
+      const home = await api.home().catch(() => null);
+      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, newRequests, refused, missingEmail, reports, home });
     } catch (e) {
       // Plus de réseau en cours de route : la personne déjà ouverte continue sur son cache (T3.2).
       const session = offlineRef.current;
@@ -856,13 +989,12 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           onboarding={view.onboarding}
           actionsToApprove={view.actionsToApprove}
           budget={view.budget ?? null}
-          onDismissBudget={() => {
-            if (view.budget) window.localStorage.setItem(budgetCardKey(view.budget), "1");
-            setView({ ...view, budget: null });
-          }}
-          onActions={() => setView({ name: "actions" })}
-          onConfirmTaxes={() => setView({ name: "parcours", me: view.me, only: "TAXES" })}
-          onSignature={() => setView({ name: "parcours", me: view.me, only: "SIGNATURE" })}
+          onDismissBudget={() => dismissBudget(view)}
+          home={view.home ?? null}
+          pack={pack}
+          onTarget={(t) => void homeTarget(t, view)}
+          onHide={(c) => void hideCard(c)}
+          onMore={() => setView({ name: "mes-points", from: view })}
           onTeam={() => setView({ name: "equipe", me: view.me })}
           onCatalog={() => setView({ name: "catalogue" })}
           onQuotes={() => setView({ name: "devis" })}
@@ -875,11 +1007,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           newRequests={view.newRequests ?? 0}
           onReceived={() => setView({ name: "recues" })}
           refused={view.refused ?? null}
-          onRefused={(r) => (r.labels.length === 1 ? void openInvoice(r.firstId) : setView({ name: "factures" }))}
           missingEmail={view.missingEmail ?? null}
-          onMissingEmail={(m) => void openClient(m.firstClientId)}
           reports={view.reports ?? null}
-          onReports={() => setView({ name: "declarations", back: "accueil" })}
           onAnalytics={() => setView({ name: "analyse" })}
           onExpenses={() => setView({ name: "frais" })}
           missionsLabel={missionTexts(pack).list}
@@ -894,6 +1023,19 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           onLogout={() => void askLogout(view)}
         />
       );
+    case "mes-points": {
+      const all = homeView(accueilFacts(view.from), view.from.home ?? null, pack, Number.POSITIVE_INFINITY).cards;
+      return (
+        <MesPoints
+          cards={all}
+          budget={view.from.budget ?? null}
+          onTarget={(t) => void homeTarget(t, view.from)}
+          onHide={(c) => void hideCard(c)}
+          onDismissBudget={() => dismissBudget(view.from)}
+          onBack={() => setView(view.from)}
+        />
+      );
+    }
     case "equipe":
       return <Equipe api={api} onBack={() => void enter()} />;
     case "terrain":
