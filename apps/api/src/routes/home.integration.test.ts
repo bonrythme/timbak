@@ -62,6 +62,25 @@ async function missionToday(s: { orgId: string; userId: string }, email: string 
 const days = async (orgId: string) =>
   [...(await owner.db.execute<{ kind: string; local_date: string }>(sql`select kind, local_date::text from heartbeat_days where organization_id = ${orgId} order by kind, local_date`))].map((r) => `${r.kind}:${r.local_date}`);
 
+describe("avis de conservation (T4.3 1b, ADR-048)", () => {
+  it("GET /home et GET /conservation : avis ouverts avec libellés du moment ; salarié 403 ; autre entreprise : rien", async () => {
+    const t = server(at("2026-12-16T07:00:00Z"));
+    const s = await signup(t);
+    const other = await signup(t);
+    const [m] = await owner.db.execute<{ id: string }>(sql`insert into missions (organization_id, title, status, started_at, closed_at, created_by)
+      values (${s.orgId}, 'Salle de bain Payet', 'TERMINEE', now(), now(), ${s.userId}) returning id`);
+    const items = [{ kind: "PHOTOS", id: m!.id, count: 4, dueOn: "2027-01-10" }];
+    const [n] = await owner.db.execute<{ id: string }>(sql`insert into conservation_notices (organization_id, created_on, purge_on, items)
+      values (${s.orgId}, '2026-12-16', '2027-01-15', ${JSON.stringify(items)}::jsonb) returning id`);
+    const expected = [{ id: n!.id, purgeOn: "2027-01-15", lines: [{ ...items[0], label: "Salle de bain Payet" }] }];
+    expect((await req(t, "GET", "/home", s.token)).json().conservation).toEqual(expected);
+    expect((await req(t, "GET", "/conservation", s.token)).json()).toEqual(expected);
+    expect((await req(t, "GET", "/conservation", s.field)).statusCode).toBe(403);
+    expect((await req(t, "GET", "/conservation", other.token)).json()).toEqual([]);
+    expect((await req(t, "GET", "/home", other.token)).json().conservation).toEqual([]);
+  });
+});
+
 describe("GET /home", () => {
   it("salarié → 403 sur les 3 routes", async () => {
     const t = server(at("2026-12-16T07:00:00Z"));

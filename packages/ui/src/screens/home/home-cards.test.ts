@@ -19,7 +19,21 @@ const home = (h: Partial<HomeDto> = {}): HomeDto => ({
   radarCandidates: [],
   agendaStale: null,
   hidden: [],
+  conservation: [],
   ...h,
+});
+
+describe("avis de conservation sur l'accueil (ADR-048)", () => {
+  it("carte après les taux, ouvre la mission s'il n'y a qu'un élément", () => {
+    const v = homeView(
+      { ...none, onboarding: onboarding({ taxes: null }) },
+      home({ conservation: [{ id: "n1", purgeOn: "2027-01-15", lines: [{ kind: "PHOTOS", id: "m1", count: 3, dueOn: "2027-01-10", label: "Payet" }] }] }),
+      "CHANTIER",
+    );
+    expect(v.cards.map((c) => c.family)).toEqual(["TAUX", "CONSERVATION"]);
+    expect(homeTextPlain(v.cards[1]!.title)).toBe("3 photos du chantier « Payet » seront effacées le 15 janvier.");
+    expect(v.cards[1]!.action).toEqual({ label: "Voir", to: { screen: "mission", id: "m1" } });
+  });
 });
 
 const titles = (cs: HomeCandidate[]) => cs.map((c) => homeTextPlain(c.title, c.count ?? 1));

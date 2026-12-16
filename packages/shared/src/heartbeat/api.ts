@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ConservationLine } from "../conservation/conservation.js";
 import { HOME_FAMILY_ORDER, type HomeCandidate, type HomeFamily } from "./home.js";
 
 /* Échanges de l'accueil (T4.2, ADR-046). */
@@ -29,6 +30,15 @@ export interface HomeDto {
   radarCandidates: HomeCandidate[];
   agendaStale: { label: string; since: string } | null;
   hidden: { family: HomeFamily; subject: string }[];
+  /** Avis de conservation ouverts (T4.3 1b, ADR-048) : ce qui sera effacé et quand. */
+  conservation: ConservationNoticeDto[];
+}
+
+/** Un avis de conservation, libellés relus à l'affichage ; aussi la réponse de `GET /conservation`. */
+export interface ConservationNoticeDto {
+  id: string;
+  purgeOn: string;
+  lines: ConservationLine[];
 }
 
 /** `POST /missions/:id/delay-notice` : l'action créée ou celle du jour déjà là. */

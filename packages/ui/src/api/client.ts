@@ -3,6 +3,7 @@ import type {
   ClassifyInput,
   DelayNoticeDto,
   HomeDto,
+  ConservationNoticeDto,
   HomeFamily,
   EntryInput,
   ExpenseRegisterDto,
@@ -333,6 +334,7 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     requestQuote: (id: string) => call<{ quoteId: string }>("POST", `/requests/${id}/quote`, {}),
     // Accueil (T4.2, ADR-046) : faits du briefing et du radar, masquage, message de report.
     home: () => call<HomeDto>("GET", "/home"),
+    conservation: () => call<ConservationNoticeDto[]>("GET", "/conservation"),
     hideHome: (family: HomeFamily, subjects: string[]) => call<void>("POST", "/home/hide", { family, subjects }),
     delayNotice: (missionId: string) => call<DelayNoticeDto>("POST", `/missions/${missionId}/delay-notice`, {}),
     readRequest: (id: string) => call<{ state: string }>("POST", `/requests/${id}/read`, {}),
@@ -365,6 +367,7 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     clientOverview: (id: string, section?: OverviewSection) => call<ClientOverviewDto>("GET", `/clients/${id}/overview${section ? `?section=${section}` : ""}`),
     archiveClient: (id: string) => call<ClientDto>("POST", `/clients/${id}/archive`, {}),
     restoreClient: (id: string) => call<ClientDto>("POST", `/clients/${id}/restore`, {}),
+    anonymizeClient: (id: string) => call<ClientDto>("POST", `/clients/${id}/anonymize`, {}),
     search: (q: string, signal?: AbortSignal) => call<SearchResultDto>("GET", `/search?q=${encodeURIComponent(q)}`, undefined, { timeoutMs: 20_000, ...(signal ? { signal } : {}) }),
     /** « Pour mon comptable » : jusqu'à 300 Mo, 5 minutes au plus ; 413 trop gros, 429 export déjà en cours. */
     exportAccountant: (period: { month: string } | { year: number }, withFolders: boolean) =>

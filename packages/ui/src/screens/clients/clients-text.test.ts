@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  anonymizeRefusal,
   archiveConfirm,
   CLIENTS_TEXT,
   noResultText,
@@ -100,5 +101,14 @@ describe("pour mon comptable", () => {
     expect(Object.values(EXPORT_TEXT).join(" ")).not.toMatch(/zip/i);
     expect(exportFileName("Plomberie / du Lagon", { month: "2026-12" })).toBe("Timbak - Plomberie _ du Lagon - 2026-12.zip");
     expect(exportFileName("", { year: 2026 })).toBe("Timbak - Mon entreprise - 2026.zip");
+  });
+});
+
+describe("refus de l'anonymisation (ADR-048)", () => {
+  it("dit quoi faire, avec le mot du métier", () => {
+    expect(anonymizeRefusal("FACTURE_EN_COURS", null)).toBe("Réglez ou annulez d'abord ses factures en cours.");
+    expect(anonymizeRefusal("MISSION_EN_COURS", "CHANTIER")).toBe("Terminez ou annulez d'abord ses chantiers en cours.");
+    expect(anonymizeRefusal("ACTION_EN_COURS", null)).toMatch(/Réessayez/);
+    expect(anonymizeRefusal("AUTRE", null)).toBeNull();
   });
 });

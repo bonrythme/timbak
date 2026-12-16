@@ -260,3 +260,10 @@ export async function activeAdminEmails(tx: Tx): Promise<string[]> {
     select email from users where organization_id = ${ORG} and role = 'ADMIN' and status = 'ACTIVE' and email is not null order by created_at`);
   return rows.map((r) => r.email);
 }
+
+/** Avis ouverts prêts à afficher (accueil, écran « Ce qui sera effacé ») : dirigeant seul, libellés du moment. */
+export async function conservationForScreen(tx: Tx): Promise<{ id: string; purgeOn: string; lines: ConservationLine[] }[]> {
+  const out: { id: string; purgeOn: string; lines: ConservationLine[] }[] = [];
+  for (const n of await openNotices(tx)) out.push({ id: n.id, purgeOn: n.purgeOn, lines: await noticeLines(tx, n.items) });
+  return out;
+}

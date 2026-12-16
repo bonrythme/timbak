@@ -115,6 +115,15 @@ function subject(l: ConservationLine, pack: TradePack | null): { text: string; p
   }
 }
 
+/** Ligne de l'écran « Ce qui sera effacé » : « 12 photos du chantier « Payet » ». */
+export const conservationLineText = (l: ConservationLine, pack: TradePack | null): string => subject(l, pack).text;
+/** « le 15 janvier », « le 1er mars ». */
+export const purgeDayText = (purgeOn: string): string => `le ${dayMonth(purgeOn)}`;
+
+/** « Pour les garder, enregistrez-les sur votre ordinateur avant cette date, ou rouvrez la commande concernée. » */
+export const keepAdvice = (pack: TradePack | null): string =>
+  `Pour les garder, enregistrez-les sur votre ordinateur avant cette date, ou rouvrez ${the(pack)} ${pack === "COMMANDE" || pack === "INTERVENTION" || pack === null ? "concernée" : "concerné"}.`;
+
 const verb = (plural: boolean, feminine: boolean) => `${plural ? "seront" : "sera"} effacé${feminine ? "e" : ""}${plural ? "s" : ""}`;
 
 /** Titre de la carte d'accueil. */
@@ -139,7 +148,7 @@ export function noticeEmail(lines: readonly ConservationLine[], purgeOn: string,
       "",
       items,
       "",
-      `Rien à faire si ces fichiers ne vous servent plus. Pour les garder, enregistrez-les sur votre ordinateur avant cette date, ou rouvrez ${the(pack)} ${pack === "COMMANDE" || pack === "INTERVENTION" || pack === null ? "concernée" : "concerné"}.`,
+      `Rien à faire si ces fichiers ne vous servent plus. ${keepAdvice(pack)}`,
       "",
       "Vos factures, avoirs et devis signés ne sont jamais effacés.",
       "",

@@ -1,12 +1,14 @@
 import { formatCents, type ClientDto, type ClientOverviewDto, type OverviewLine, type OverviewSection, type TradePack } from "@timbak/shared";
 import { useEffect, useState } from "react";
-import { errorMessage, type ApiClient } from "../../api/client.js";
+import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { Card } from "../../components/shadcn/card.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
-import { archiveConfirm, CLIENTS_TEXT, overviewLineText, pendingItems, sectionTitle } from "./clients-text.js";
+import { anonymizeRefusal, archiveConfirm, CLIENTS_TEXT, overviewLineText, pendingItems, sectionTitle } from "./clients-text.js";
 
+/** Jour de l'anonymisation, à l'heure de l'appareil (« 16/12/2026 »). */
+const localDay = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
 const addressOf = (c: ClientDto) => [c.addressLine1, c.addressLine2, [c.postalCode, c.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
 
 /**
@@ -28,6 +30,7 @@ export function FicheClient(props: {
   const [o, setO] = useState<ClientOverviewDto | null>(null);
   const [full, setFull] = useState<Partial<Record<OverviewSection, OverviewLine[]>>>({});
   const [confirm, setConfirm] = useState<string[] | null>(null);
+  const [confirmAnonymize, setConfirmAnonymize] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -97,6 +100,22 @@ export function FicheClient(props: {
     }
   }
 
+  async function anonymize() {
+    setBusy(true);
+    setError(null);
+    try {
+      await props.api.anonymizeClient(props.id);
+      setConfirmAnonymize(false);
+      props.onDone(CLIENTS_TEXT.anonymizedDone);
+      setTick((n) => n + 1);
+    } catch (e) {
+      setConfirmAnonymize(false);
+      setError((e instanceof ApiError && anonymizeRefusal(e.code, props.pack)) || errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!o)
     return (
       <StepScreen step={null} title={CLIENTS_TEXT.listTitle}>
@@ -110,20 +129,23 @@ export function FicheClient(props: {
     );
 
   const c = o.client;
+  const anonymized = c.anonymizedAt !== null;
   const contact = [c.email, c.phone, addressOf(c)].filter(Boolean).join(" · ");
   return (
     <StepScreen step={null} title={c.name} wide>
       {c.archived && (
         <p role="status" className="rounded-[16px] border border-[var(--border-card)] px-4 py-3 text-base text-text-body">
-          {CLIENTS_TEXT.archived}
+          {c.anonymizedAt ? CLIENTS_TEXT.anonymizedOn(localDay(c.anonymizedAt)) : CLIENTS_TEXT.archived}
         </p>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-base text-text-body">{contact || " "}</p>
-        <Button variant="secondary" className="w-auto" onClick={() => props.onEdit(c)}>
-          {CLIENTS_TEXT.edit}
-        </Button>
-      </div>
+      {!anonymized && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-base text-text-body">{contact || " "}</p>
+          <Button variant="secondary" className="w-auto" onClick={() => props.onEdit(c)}>
+            {CLIENTS_TEXT.edit}
+          </Button>
+        </div>
+      )}
       {error && <Message tone="warning">{error}</Message>}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <Card>
@@ -179,8 +201,22 @@ export function FicheClient(props: {
           </div>
         </Card>
       )}
+      {confirmAnonymize && (
+        <Card className="border-status-warning/40" role="alertdialog" aria-label={CLIENTS_TEXT.anonymizeTitle}>
+          <p className="text-base font-semibold text-text-primary">{CLIENTS_TEXT.anonymizeTitle}</p>
+          <p className="text-base text-text-body">{CLIENTS_TEXT.anonymizeText}</p>
+          <div className="flex flex-col gap-2 md:flex-row">
+            <Button variant="secondary" className="border-status-warning text-status-warning" disabled={busy} onClick={() => void anonymize()}>
+              {CLIENTS_TEXT.anonymizeYes}
+            </Button>
+            <Button variant="secondary" disabled={busy} onClick={() => setConfirmAnonymize(false)}>
+              {CLIENTS_TEXT.anonymizeNo}
+            </Button>
+          </div>
+        </Card>
+      )}
       <BottomActions>
-        {c.archived ? (
+        {anonymized ? null : c.archived ? (
           <Button disabled={busy} onClick={() => void setArchived(false)}>
             {CLIENTS_TEXT.restore}
           </Button>
@@ -190,6 +226,11 @@ export function FicheClient(props: {
         {!c.archived && confirm === null && (
           <Button variant="link" disabled={busy} onClick={() => void askArchive()}>
             {CLIENTS_TEXT.archive}
+          </Button>
+        )}
+        {!anonymized && !confirmAnonymize && confirm === null && (
+          <Button variant="link" className="text-text-muted" disabled={busy} onClick={() => setConfirmAnonymize(true)}>
+            {CLIENTS_TEXT.anonymize}
           </Button>
         )}
         <Button variant="secondary" onClick={props.onBack}>
