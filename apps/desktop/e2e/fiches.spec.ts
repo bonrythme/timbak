@@ -12,6 +12,7 @@ const fakeWebm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.al
 async function expectTwoColumns(page: Page, primaries = 1) {
   const header = page.locator("[data-page-header]");
   await expect(header).toBeVisible();
+  await expect(page.locator("[data-page-aside]")).toBeVisible(); // la fiche est chargée (une liste n'a pas d'inspecteur)
   await expect(page.locator("main [data-variant='primary']")).toHaveCount(primaries);
   await expect(header.locator("[data-variant='primary']")).toHaveCount(primaries);
   const main = (await page.locator("[data-page-main]").boundingBox())!;
@@ -139,7 +140,8 @@ test("fiche mission : 2 colonnes, lecteur vocal (lecture, pause, flèches, repli
   await expect(real.getByRole("slider")).toHaveAttribute("aria-valuetext", "0:03 sur 0:03");
 
   // Une photo agrandie prend toute la largeur.
-  await feed.getByRole("button", { name: /Photo de Karim/ }).first().click();
+  await feed.getByRole("button", { name: "Agrandir la photo" }).first().click();
+  await expect(feed.getByRole("button", { name: "Réduire la photo" })).toBeVisible();
   const wide = (await feed.locator("li[data-report='PHOTO']").first().boundingBox())!;
   const feedBox = (await feed.locator("ul").first().boundingBox())!;
   expect(wide.width).toBeGreaterThan(feedBox.width * 0.9);
@@ -168,6 +170,7 @@ test("fiches devis, facture et client : bouton principal en haut à droite, insp
   await page.getByRole("button", { name: "Mes devis" }).first().click();
   await expect(page.locator("[data-page-header]").getByRole("button", { name: "Nouveau devis" })).toBeVisible();
   await page.getByRole("button", { name: new RegExp(q.number) }).click();
+  await expect(page.getByRole("heading", { level: 1, name: new RegExp(q.number) })).toBeVisible();
   await expectTwoColumns(page);
   expect(await checkContrast(page)).toEqual([]);
   expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
@@ -177,15 +180,17 @@ test("fiches devis, facture et client : bouton principal en haut à droite, insp
   await expect(page.locator("[data-page-header]").getByRole("button", { name: /Nouvelle facture/ })).toBeVisible();
   await page.getByRole("button", { name: new RegExp(invoices[0]!.number) }).click();
   await expect(page.getByRole("heading", { level: 1, name: new RegExp(invoices[0]!.number) })).toBeVisible();
-  // Facture déjà envoyée : aucun bouton n'était principal, aucun n'est remonté (rien ne change de rôle).
-  await expectTwoColumns(page, 0);
-  await expect(page.getByRole("button", { name: "Le client a payé" })).toBeVisible();
+  // Le bouton déjà principal de la fiche (« Envoyer au client ») monte dans l'en-tête ; « Le client a payé » reste secondaire.
+  await expectTwoColumns(page);
+  await expect(page.locator("[data-page-header]").getByRole("button", { name: "Envoyer au client" })).toBeVisible();
+  await expect(page.locator("[data-page-main]").getByRole("button", { name: "Le client a payé" })).toBeVisible();
   expect(await checkContrast(page)).toEqual([]);
   await shot(page, "05-facture");
 
   await page.getByRole("button", { name: "Mes clients" }).first().click();
   await expect(page.locator("[data-page-header]").getByRole("button", { name: "Nouveau client" })).toBeVisible();
   await page.getByRole("button", { name: /Garage Rivière/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Garage Rivière" })).toBeVisible();
   await expectTwoColumns(page);
   await expect(page.locator("[data-page-header]").getByRole("button", { name: "Nouveau devis" })).toBeVisible();
   expect(await checkContrast(page)).toEqual([]);
