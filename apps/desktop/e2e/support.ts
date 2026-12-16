@@ -453,3 +453,61 @@ BEGIN
 END $$;`;
   execFileSync("psql", [url, "-v", "ON_ERROR_STOP=1", "-q", "-c", script], { encoding: "utf8" });
 }
+
+/**
+ * Contraste du texte visible (T4.4, ADR-050) : couleur du texte (opacités des parents comprises) contre le fond réel
+ * (fonds translucides mêlés jusqu'au premier fond opaque). Ignore les commandes désactivées. Renvoie « texte (ratio) »
+ * pour chaque texte sous `min`.
+ */
+export async function checkContrast(page: Page, min = 4.5, scope = "body"): Promise<string[]> {
+  return page.evaluate(
+    ({ min, scope }) => {
+      type C = [number, number, number, number];
+      const parse = (s: string): C => {
+        const n = (s.match(/[\d.]+/g) ?? []).map(Number);
+        return [n[0] ?? 0, n[1] ?? 0, n[2] ?? 0, n[3] ?? 1];
+      };
+      const over = (top: C, under: C): C => [0, 1, 2].map((i) => top[i]! * top[3] + under[i]! * (1 - top[3])).concat(1) as C;
+      const lum = (c: C) => {
+        const [r, g, b] = c.slice(0, 3).map((v) => {
+          const s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const root = document.querySelector(scope) ?? document.body;
+      const out: string[] = [];
+      for (const el of root.querySelectorAll("*")) {
+        if (!(el instanceof HTMLElement)) continue;
+        if (![...el.childNodes].some((n) => n.nodeType === 3 && (n.textContent ?? "").trim() !== "")) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === "hidden") continue;
+        if (el.closest("[disabled],[aria-disabled='true'],[aria-hidden='true']")) continue;
+        let opacity = 1;
+        const layers: C[] = [];
+        let base: C | null = null;
+        for (let e: Element | null = el; e; e = e.parentElement) {
+          const st = getComputedStyle(e);
+          opacity *= Number(st.opacity);
+          const bg = parse(st.backgroundColor);
+          if (st.backgroundColor === "transparent" || bg[3] === 0) continue;
+          if (bg[3] >= 1) {
+            base = bg;
+            break;
+          }
+          layers.push(bg);
+        }
+        let bg: C = base ?? parse(getComputedStyle(document.documentElement).backgroundColor);
+        if (bg[3] < 1) bg = [255, 255, 255, 1];
+        for (const l of layers.reverse()) bg = over(l, bg);
+        const fg = parse(getComputedStyle(el).color);
+        const text = over([fg[0], fg[1], fg[2], fg[3] * opacity], bg);
+        const [a, b] = [lum(text), lum(bg)].sort((x, y) => y - x) as [number, number];
+        const ratio = (a + 0.05) / (b + 0.05);
+        if (ratio < min) out.push(`${(el.textContent ?? "").trim().slice(0, 40)} (${ratio.toFixed(2)})`);
+      }
+      return out;
+    },
+    { min, scope },
+  );
+}

@@ -1,6 +1,7 @@
 import { fieldMissionFromCache, sortFieldMissions, type FieldMissionDTO } from "@timbak/shared";
 import { terrainWhen } from "../planning/planning-text.js";
 import { useEffect, useState } from "react";
+import { Mark } from "../../components/brand.js";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { FIELD_MISSIONS_KEY, offlineBanner, readThrough, useOfflineTick, useRefreshWhenOnline, type OfflineSession } from "../../offline/session.js";
 import { pendingLabel } from "./terrain-label.js";
@@ -45,9 +46,12 @@ export function MesChantiersTerrain(props: { api: ApiClient; offline: OfflineSes
   }, [props.api, refresh]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-5 bg-chrome-bg p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+    <main className="terrain-theme mx-auto flex min-h-screen w-full max-w-md flex-col gap-5 bg-chrome-bg p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
       <div className="flex items-center justify-between">
-        <p className="text-base font-semibold tracking-wide text-text-body">TIMBAK</p>
+        <p className="flex items-center gap-2 text-base font-semibold tracking-wide text-text-body">
+          <Mark size={20} decorative />
+          TIMBAK
+        </p>
         <p className="text-base text-text-body">{props.userName}</p>
       </div>
       <h1 className="text-3xl font-semibold text-text-primary">{props.list}</h1>

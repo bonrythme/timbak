@@ -94,6 +94,13 @@ import { saveLocalDraft } from "./offline/drafts.js";
 import { CaptureButtons } from "./screens/terrain/CaptureButtons.js";
 import { MesChantiersTerrain } from "./screens/terrain/MesChantiersTerrain.js";
 import { MissionTerrain } from "./screens/terrain/MissionTerrain.js";
+import { Reglages, type ReglageId } from "./screens/Reglages.js";
+import { CommandPalette } from "./shell/CommandPalette.js";
+import { einvoiceIsConnected, leavesSettings, microProfile, type MicroProfile } from "./shell/facts.js";
+import { LayoutContext, useWide, type Layout } from "./shell/layout.js";
+import { activeNav, navModel, type NavId } from "./shell/nav.js";
+import { quickActions, type QuickActionId } from "./shell/palette.js";
+import { Shell } from "./shell/Shell.js";
 
 /** Accueil du dirigeant : faits des cartes d'avant + faits du briefing et du radar (`home`, T4.2). */
 interface AccueilView {
@@ -189,7 +196,11 @@ type View =
   | { name: "dossier-piece"; folder: FolderDto; pieceId: string }
   | { name: "dossier-envoi"; folder: FolderDto; initial: QuoteEmailForm | null }
   | { name: "listes-pieces"; back: View }
-  | { name: "mission-form"; draft?: MissionDraft | null; mission?: AdminMissionDTO | null; slot?: SlotPick | null; back: View };
+  | { name: "mission-form"; draft?: MissionDraft | null; mission?: AdminMissionDTO | null; slot?: SlotPick | null; back: View }
+  | { name: "reglages" };
+
+/** Nom de chaque écran (barre latérale, T4.4). */
+export type ViewName = View["name"];
 
 export interface AppProps {
   apiUrl: string;
@@ -198,7 +209,16 @@ export interface AppProps {
   canDownload?: boolean;
   /** Stockage hors-ligne de l'appareil (T3.2) ; IndexedDB par défaut. */
   offlineStore?: OfflineStore;
+  /** « desktop » : application ordinateur, barre latérale à partir de 1024 px (T4.4). Mobile par défaut. */
+  layout?: "desktop" | "mobile";
 }
+
+/** Écrans d'entrée : logo centré, jamais de barre latérale (le parcours complet d'accueil en fait partie). */
+/** Hors connexion, réseau présent : délai entre deux vérifications que le serveur répond (T4.4). */
+const OFFLINE_RECHECK_MS = 15_000;
+const ENTRY_VIEWS = new Set<View["name"]>(["connexion", "inscription", "code-acces"]);
+/** Écrans sans barre latérale, même pour un dirigeant sur ordinateur. */
+const NO_SHELL_VIEWS = new Set<View["name"]>(["chargement", "connexion", "inscription", "code-acces", "terrain", "terrain-mission"]);
 
 const acceptKey = (quoteId: string) => `devis-accord-${quoteId}`;
 /** Listes vers lesquelles reviennent les écrans de pièces (devis, factures, dossiers…). */
@@ -222,7 +242,7 @@ function deviceToday(): string {
 }
 
 /** Navigation simple par état (pas de routeur en T0.2). */
-export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppProps) {
+export function App({ apiUrl, storage, canDownload = true, offlineStore, layout = "mobile" }: AppProps) {
   const api = useMemo(() => createApiClient(apiUrl, storage ?? window.localStorage), [apiUrl, storage]);
   const backing = useMemo(() => offlineStore ?? createIndexedDbOfflineStore(), [offlineStore]);
   /** Session hors-ligne de la personne connectée (T3.2) : sa file d'envoi, ses brouillons, son cache. */
@@ -235,8 +255,23 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
    */
   const returnTo = useRef<View | null>(null);
   const lastQuery = useRef("");
+  /**
+   * Réglage ouvert depuis l'écran « Réglages » (T4.4) : son « Retour » (vers sa liste habituelle, nommée ici) revient une
+   * fois à « Réglages ».
+   */
+  const fromSettings = useRef<ReadonlySet<View["name"]> | null>(null);
+  /** Compteur de navigations (T4.4) : un accueil encore en chargement ne recouvre pas un écran ouvert entre-temps. */
+  const navSeq = useRef(0);
   const setView = (v: View | ((prev: View) => View)) => {
     if (typeof v !== "function") {
+      // Seule une vraie navigation compte : une mise à jour sur place (relecture, stock…) ne change pas d'écran.
+      navSeq.current += 1;
+      const settings = fromSettings.current;
+      if (settings && settings.has(v.name)) {
+        fromSettings.current = null;
+        return setViewState({ name: "reglages" });
+      }
+      if (v.name === "accueil" || v.name === "reglages") fromSettings.current = null;
       const back = returnTo.current;
       if (back && LIST_VIEWS.has(v.name)) {
         returnTo.current = null;
@@ -246,6 +281,27 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     }
     setViewState(v);
   };
+  /**
+   * Navigation après un chargement (T4.4) : l'écran n'est ouvert que si la personne n'en a pas choisi un autre entre-temps
+   * (clic dans la barre ou la palette pendant l'attente du serveur).
+   */
+  const navLater = () => {
+    const seq = navSeq.current;
+    return {
+      stale: () => navSeq.current !== seq,
+      go: (v: View) => {
+        if (navSeq.current === seq) setView(v);
+      },
+    };
+  };
+  /** Personne connectée (T4.4) : barre latérale, rôle. Posée à l'ouverture et hors ligne, effacée à la déconnexion. */
+  const [me, setMe] = useState<Me | null>(null);
+  /** Hors connexion depuis (serveur injoignable ou réseau coupé) ; null en ligne (T4.4, ADR-039). */
+  const [offlineSince, setOfflineSince] = useState<number | null>(null);
+  /** Plateforme de facture électronique branchée : « Mes déclarations » dans la barre (T4.4). */
+  const [einvoiceConnected, setEinvoiceConnected] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const wide = useWide();
   // Envois validés en délai d'annulation (bandeau), et message bref après coup.
   const [scheduled, setScheduled] = useState<Scheduled[]>([]);
   /** Étapes dont le bandeau est fini mais dont la réponse du serveur n'est pas encore arrivée. */
@@ -253,7 +309,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   const [message, setMessage] = useState<{ text: string; tone: "ok" | "info" } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   /** Profil micro-entrepreneur confirmé (T2.4) : TVA facturée, activité mixte, vente. Null sinon. */
-  const [micro, setMicro] = useState<{ chargesVat: boolean; mixed: boolean; sellsGoods: boolean; vatRates: number[] } | null>(null);
+  const [micro, setMicro] = useState<MicroProfile | null>(null);
   /** Métier choisi (T1.1) : libellé des missions, « Chantier », « Intervention »… (T3.1). */
   const [pack, setPack] = useState<TradePack | null>(null);
   const messageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -440,15 +496,17 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   }
 
   async function newInvoice() {
+    const nav = navLater();
     const settings = await api.invoiceSettings();
     const invoice = await api.createInvoice({ clientId: null, site: null, operationDate: deviceToday(), purchaseOrder: null, paymentDays: settings.paymentDays, note: null, lines: [] });
-    setView({ name: "facture-brouillon", invoice });
+    nav.go({ name: "facture-brouillon", invoice });
   }
 
   async function openInvoice(id: string) {
+    const nav = navLater();
     try {
       const invoice = await api.invoice(id);
-      setView(invoice.status === "BROUILLON" ? draftView(invoice) : { name: "facture-emise", invoice });
+      nav.go(invoice.status === "BROUILLON" ? draftView(invoice) : { name: "facture-emise", invoice });
     } catch (e) {
       flash(errorMessage(e, "facture"), "info");
     }
@@ -456,6 +514,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
 
   /** T3.2 (§ 6) : un nouveau devis naît sur l'appareil, puis part au serveur (même hors ligne). */
   async function newQuote(clientId: string | null = null) {
+    const nav = navLater();
     const session = offlineRef.current;
     if (!session) throw new Error("Session pas prête.");
     const { value: settings } = await readThrough(session, "quote-settings", () => api.quoteSettings());
@@ -466,17 +525,18 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     );
     session.notify();
     session.engine.kick();
-    setView({ name: "devis-brouillon", quote: null, local });
+    nav.go({ name: "devis-brouillon", quote: null, local });
   }
 
   async function openQuote(id: string) {
+    const nav = navLater();
     try {
       const session = offlineRef.current;
       const local = session ? ((await session.store.drafts.list()).find((d) => d.quoteId === id) ?? null) : null;
       // Sans réseau, un brouillon jamais ouvert en ligne n'a pas sa fiche en cache : celle de l'appareil suffit.
       const quote = session ? await readThrough(session, `quote:${id}`, () => api.quote(id)).then((r) => r.value, (e: unknown) => (local ? null : Promise.reject(e))) : await api.quote(id);
-      if (!quote) return setView({ name: "devis-brouillon", quote: null, local });
-      setView(quote.status === "BROUILLON" || local?.dirty ? { name: "devis-brouillon", quote, local } : { name: "devis-signe", quote });
+      if (!quote) return nav.go({ name: "devis-brouillon", quote: null, local });
+      nav.go(quote.status === "BROUILLON" || local?.dirty ? { name: "devis-brouillon", quote, local } : { name: "devis-signe", quote });
     } catch (e) {
       flash(errorMessage(e), "info");
     }
@@ -692,10 +752,11 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
 
   /** Fiche d'un client (carte « relance attend l'email du client », T2.5), y compris un client archivé. */
   async function openClient(id: string) {
+    const nav = navLater();
     try {
       const all = [...(await api.clients()), ...(await api.clients(true))];
       const client = all.find((c) => c.id === id);
-      if (client) setView({ name: "client-fiche", client });
+      if (client) nav.go({ name: "client-fiche", client });
       else flash("Ce client est introuvable.", "info");
     } catch (e) {
       flash(errorMessage(e), "info");
@@ -719,7 +780,12 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     const session = offlineRef.current;
     offlineRef.current = null;
     setOffline(null);
-    void onUnauthorized(backing, session).finally(() => setView({ name: "connexion" }));
+    setPaletteOpen(false);
+    void onUnauthorized(backing, session).finally(() => {
+      setMe(null);
+      setOfflineSince(null);
+      setView({ name: "connexion" });
+    });
   }
   // Un 401 reçu par n'importe quel écran ferme la session et verrouille la base (revue I6, § 4.2).
   const expiredRef = useRef(sessionExpired);
@@ -729,8 +795,32 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   const online = useOnline();
   const offlineHome = view.name === "accueil" && view.offlineSince != null;
   useEffect(() => {
-    if (online && offlineHome) void enter();
+    if (online && offlineHome) return void enter();
   }, [online]);
+  // Serveur injoignable alors que l'appareil se dit en ligne (T4.4) : aucun évènement « online » n'arrivera. Tant que
+  // l'app est hors connexion et le réseau présent, on revérifie que le serveur répond (toutes les 15 s et au retour au
+  // premier plan) ; dès qu'il répond, l'accueil complet revient, ou la barre se réactive ailleurs.
+  const offlineKnown = offlineSince !== null;
+  const recheckRef = useRef<() => void>(() => undefined);
+  recheckRef.current = () =>
+    void api.me().then(
+      () => {
+        if (view.name === "accueil" && view.offlineSince != null) void enter();
+        else setOfflineSince(null);
+      },
+      () => undefined,
+    );
+  useEffect(() => {
+    if (!online || !offlineKnown) return;
+    if (view.name !== "accueil") recheckRef.current();
+    const timer = window.setInterval(() => recheckRef.current(), OFFLINE_RECHECK_MS);
+    const onVisible = () => document.visibilityState === "visible" && recheckRef.current();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [online, offlineKnown]);
   // Accueil en ligne : relu au retour au premier plan et à la prochaine bascule (07 h 30 / 16 h 30), jamais hors ligne.
   const [homeTick, setHomeTick] = useState(0);
   /** Heure (appareil) de réception du dernier `home` : la minuterie retranche le temps déjà passé. */
@@ -750,13 +840,19 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     };
   }, [onlineHome, homeData?.serverNow, homeTick]);
   /** Démarrage ou retour sans réseau : écrans réduits, sur ce qui est en cache. */
-  function goOffline(me: Me, fetchedAt: number | null) {
+  function goOffline(me: Me, fetchedAt: number | null, stay = false) {
     setPack(me.organization.tradePack);
+    setMe(me);
+    setOfflineSince(fetchedAt ?? Date.now());
+    // Écran choisi pendant le chargement (T4.4) : il reste, la barre passe seulement en mode hors connexion.
+    if (stay) return;
     if (me.role !== "ADMIN") return setView({ name: "terrain", me, autoOpen: true });
     setView({ name: "accueil", me, onboarding: null, actionsToApprove: 0, offlineSince: fetchedAt ?? Date.now() });
   }
   /** « Me déconnecter » : prévient si des envois ou des brouillons ne sont pas partis (ils seraient perdus). */
-  async function askLogout(back: View) {
+  async function askLogout(from: View) {
+    // Déjà sur la confirmation (« Me déconnecter » de la barre) : « Rester » ramène à l'écran d'avant, pas à elle-même.
+    const back = from.name === "deconnexion" ? from.back : from;
     const s = offlineRef.current;
     const pending = s ? (await s.store.outbox.countUnsent().catch(() => 0)) + (await s.store.drafts.list().catch(() => [])).filter((d) => d.dirty || d.state !== "SYNCHRONISE").length : 0;
     if (pending > 0) return setView({ name: "deconnexion", pending, back });
@@ -766,7 +862,11 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     const session = offlineRef.current;
     offlineRef.current = null;
     setOffline(null);
+    setPaletteOpen(false);
     await logoutEverywhere({ backing, api, session });
+    // La barre reste jusqu'à l'écran de connexion : l'écran courant ne repasse pas en colonne entre-temps.
+    setMe(null);
+    setOfflineSince(null);
     setView({ name: "connexion" });
   }
 
@@ -780,6 +880,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   }
   /** Le geste d'une carte (liste fermée, ADR-046). */
   async function homeTarget(t: HomeTarget, v: AccueilView) {
+    const later = navLater();
     try {
       switch (t.screen) {
         case "actions":
@@ -817,9 +918,9 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
         case "devis":
           return void openQuote(t.id);
         case "envoyer-devis":
-          return setView({ name: "devis-envoi", quote: await api.quote(t.id), initial: null });
+          return later.go({ name: "devis-envoi", quote: await api.quote(t.id), initial: null });
         case "facturer":
-          return setView({ name: "facture-brouillon", invoice: await api.invoiceFromQuote(t.quoteId) });
+          return later.go({ name: "facture-brouillon", invoice: await api.invoiceFromQuote(t.quoteId) });
         case "dossiers":
           return setView({ name: "dossiers" });
         case "dossier":
@@ -829,7 +930,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
         case "prevenir": {
           // Au clic seulement : un brouillon à valider ; celui du jour déjà validé n'est jamais rouvert.
           const r = await api.delayNotice(t.missionId);
-          if (r.status === "PENDING_APPROVAL") return setView({ name: "verifier", id: r.actionId });
+          if (r.status === "PENDING_APPROVAL") return later.go({ name: "verifier", id: r.actionId });
           flash(r.status === "DONE" ? HOME_TEXT.noticeSent : HOME_TEXT.noticeScheduled, "info");
           return;
         }
@@ -863,28 +964,33 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
   }
 
   async function enter() {
+    // Barre latérale (T4.4) : un clic sur une autre entrée pendant le chargement de l'accueil l'emporte.
+    const nav = navLater();
     try {
       const me = await api.me();
       setPack(me.organization.tradePack);
+      setMe(me);
+      setOfflineSince(null);
       const session = await ensureOffline(me);
       void prewarm(session, me);
       // Salarié (T3.1) : ses missions seulement, aucun autre écran n'est monté.
-      if (me.role !== "ADMIN") return setView({ name: "terrain", me, autoOpen: true });
+      if (me.role !== "ADMIN") return nav.go({ name: "terrain", me, autoOpen: true });
       const onboarding = await api.onboarding();
-      if (!onboarding.completed) return setView({ name: "parcours", me });
+      if (!onboarding.completed) return nav.go({ name: "parcours", me });
       const actions = await api.actions().catch(() => null);
       const actionsToApprove = actions?.toApprove.filter((a) => a.status === "PENDING_APPROVAL").length ?? 0;
       // Budget de l'assistant (dirigeant seul) : la carte ne s'affiche qu'à 80 % ou 100 %, sauf si « Compris » sur cet appareil.
       const budget = await api.aiBudget().catch(() => null);
       const visibleBudget = budget && budget.state !== "NORMAL" && !window.localStorage.getItem(budgetCardKey(budget)) ? budget : null;
       const a = onboarding.taxes?.answers;
-      // Taux de TVA confirmés (recette sans facture d'une entreprise qui facture la TVA, 3c), du plus fort au plus faible.
-      const vatRates = [...new Set((onboarding.taxes?.rates ?? []).filter((r) => r.tax === "TVA").map((r) => r.rateBp))].sort((x, y) => y - x);
-      const profile = a?.isMicro ? { chargesVat: a.chargesVat === "YES", mixed: a.secondMicroActivity !== null, sellsGoods: a.microActivity === "VENTE" || a.secondMicroActivity === "VENTE", vatRates: a.chargesVat === "YES" ? vatRates : [] } : null;
+      const profile = microProfile(onboarding);
       setMicro(profile);
       const microData = profile && a?.declarationPeriod ? await microHome() : null;
       const toMatch = (await api.bankAvailable().catch(() => null))?.toMatchCount ?? 0;
-      const toReview = (await api.einvoiceStatus().catch(() => null))?.toReview ?? 0;
+      const einvoice = await api.einvoiceStatus().catch(() => null);
+      const toReview = einvoice?.toReview ?? 0;
+      // Une lecture en échec ne retire pas « Mes déclarations » de la barre.
+      if (einvoice) setEinvoiceConnected(einvoiceIsConnected(einvoice.state));
       const newRequests = (await api.requestsCount().catch(() => null))?.nouvelles ?? 0;
       // Factures rejetées ou refusées par le client, pas encore annulées par un avoir : une carte (T2.4 étape 3b).
       const bad = ((await api.invoices().catch(() => null)) ?? []).filter((i) => needsCorrection(i.einvoice) && i.state !== "ANNULEE_PAR_AVOIR");
@@ -896,17 +1002,36 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       // Briefing et radar (T4.2) : facultatifs, l'accueil d'avant reste entier si la route ne répond pas.
       const home = await api.home().catch(() => null);
       homeAt.current = Date.now();
-      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, newRequests, refused, missingEmail, reports, home });
+      const fresh = await api.me();
+      if (nav.stale()) return;
+      setView({ name: "accueil", me: fresh, onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, newRequests, refused, missingEmail, reports, home });
     } catch (e) {
       // Plus de réseau en cours de route : la personne déjà ouverte continue sur son cache (T3.2).
       const session = offlineRef.current;
       if (e instanceof ApiError && e.status === 0 && session) {
         const cached = await session.store.cache.get<Me>(ME_KEY).catch(() => null);
-        if (cached) return goOffline(cached.value, cached.fetchedAt);
+        if (cached) return goOffline(cached.value, cached.fetchedAt, nav.stale());
       }
       if (e instanceof ApiError && e.status === 401) return sessionExpired();
+      // Un autre écran a été choisi pendant le chargement : il reste affiché, avec un message.
+      if (nav.stale()) return flash(errorMessage(e), "info");
       setView({ name: "connexion" });
     }
+  }
+
+  /**
+   * Faits de la barre latérale relus après un réglage (T4.4) : nom de l'entreprise, métier, régime micro (« Mes
+   * chiffres »), plateforme de facture électronique (« Mes déclarations »). Une lecture en échec ne change rien.
+   */
+  async function refreshShellFacts() {
+    const fresh = await api.me().catch(() => null);
+    if (!fresh || fresh.role !== "ADMIN") return;
+    setMe(fresh);
+    setPack(fresh.organization.tradePack);
+    const onboarding = await api.onboarding().catch(() => null);
+    if (onboarding) setMicro(microProfile(onboarding));
+    const einvoice = await api.einvoiceStatus().catch(() => null);
+    if (einvoice) setEinvoiceConnected(einvoiceIsConnected(einvoice.state));
   }
 
   /** Cache de lecture rafraîchi en ligne (§ 5 et § 6.5) : ce dont la personne a besoin sans réseau. */
@@ -950,12 +1075,173 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     };
   }, [api, backing]);
 
+  // T4.4 : coque du dirigeant sur ordinateur large (barre latérale + palette) ; ailleurs, la colonne d'avant.
+  const navOffline = !online || offlineSince !== null;
+  const navCtx = { pack, micro: micro !== null, einvoiceConnected, offline: navOffline, canDownload };
+  const fullOnboarding = view.name === "parcours" && !view.only;
+  const shellOn = layout === "desktop" && wide && me?.role === "ADMIN" && !NO_SHELL_VIEWS.has(view.name) && !fullOnboarding;
+  const layoutKind: Layout = shellOn ? "shell" : ENTRY_VIEWS.has(view.name) || fullOnboarding ? "entry" : "column";
+  const nav = navModel(navCtx);
+  // La palette se ferme quand la barre disparaît (fenêtre étroite, déconnexion) : elle ne revient pas toute seule.
+  useEffect(() => {
+    if (!shellOn) setPaletteOpen(false);
+  }, [shellOn]);
+  // En sortant d'un réglage, la barre relit nom, régime et plateforme (« Mes chiffres », « Mes déclarations »).
+  const prevView = useRef(view.name);
+  useEffect(() => {
+    const prev = prevView.current;
+    prevView.current = view.name;
+    if (me?.role === "ADMIN" && offlineSince === null && leavesSettings(prev, view.name)) void refreshShellFacts();
+  }, [view.name]);
   return (
-    <>
-      {screen()}
-      <BandeauAnnuler scheduled={scheduled} message={message} onCancel={(id) => void cancelScheduled(id)} onElapsed={elapsed} />
-    </>
+    <LayoutContext.Provider value={layoutKind}>
+      <Shell
+        nav={
+          shellOn && me
+            ? {
+                company: me.organization.name,
+                groups: nav.groups,
+                footer: nav.footer,
+                active: activeNav(view.name),
+                offline: navOffline,
+                onNav: navTo,
+                onPalette: openPalette,
+              }
+            : null
+        }
+        palette={
+          paletteOpen && (
+            <CommandPalette
+              api={api}
+              pack={pack}
+              actions={quickActions(navCtx)}
+              offline={navOffline}
+              onClose={() => setPaletteOpen(false)}
+              onAction={(id) => runQuickAction(id)}
+              onOpenResult={(q, g, i) => {
+                clearReturns();
+                lastQuery.current = q;
+                openFound(q, g, i);
+              }}
+              onSeeAll={(q) => {
+                clearReturns();
+                setView({ name: "recherche", q });
+              }}
+            />
+          )
+        }
+      >
+        {screen()}
+      </Shell>
+      <BandeauAnnuler scheduled={scheduled} message={message} onCancel={(id) => void cancelScheduled(id)} onElapsed={elapsed} offsetLeft={shellOn} />
+    </LayoutContext.Provider>
   );
+
+  function openPalette() {
+    setPaletteOpen(true);
+  }
+  /** Un clic dans la barre ou la palette repart de zéro : aucun « Retour » détourné vers une fiche ouverte avant. */
+  function clearReturns() {
+    returnTo.current = null;
+    fromSettings.current = null;
+  }
+  /** Entrée de la barre latérale : mêmes écrans que les boutons de l'accueil (T4.4). */
+  function navTo(id: NavId) {
+    clearReturns();
+    setPaletteOpen(false);
+    switch (id) {
+      case "accueil":
+        return void enter();
+      case "demandes":
+        return setView({ name: "demandes" });
+      case "planning":
+        return setView({ name: "planning" });
+      case "missions":
+        return setView({ name: "missions" });
+      case "devis":
+        return setView({ name: "devis" });
+      case "factures":
+        return setView({ name: "factures" });
+      case "clients":
+        return setView({ name: "clients", archived: false });
+      case "catalogue":
+        return setView({ name: "catalogue" });
+      case "chiffres":
+        return microTab("recettes");
+      case "analyse":
+        return setView({ name: "analyse" });
+      case "frais":
+        return setView({ name: "frais" });
+      case "recues":
+        return setView({ name: "recues" });
+      case "banque":
+        return bankTab("disponible");
+      case "dossiers":
+        return setView({ name: "dossiers" });
+      case "signer":
+        return setView({ name: "document-signer", id: null, base: "latest" });
+      case "declarations":
+        return setView({ name: "declarations", back: "accueil" });
+      case "comptable":
+        return me ? setView({ name: "comptable", company: me.organization.name }) : undefined;
+      case "equipe":
+        return me ? setView({ name: "equipe", me }) : undefined;
+      case "reglages":
+        return setView({ name: "reglages" });
+      case "deconnexion":
+        return void askLogout(view);
+    }
+  }
+  /** Action rapide de la palette : un écran de la barre ou une création. */
+  function runQuickAction(id: QuickActionId) {
+    clearReturns();
+    switch (id) {
+      case "nouveau-devis":
+        return void newQuote().catch((e: unknown) => flash(errorMessage(e), "info"));
+      case "dicter-devis":
+        return setView({ name: "devis-dictee" });
+      case "nouveau-client":
+        return setView({ name: "client-nouveau" });
+      case "nouvelle-mission":
+        return setView({ name: "mission-form", back: { name: "missions" } });
+      case "nouveau-dossier":
+        return setView({ name: "dossier-nouveau", clientId: null, missionId: null, back: { name: "dossiers" } });
+      default:
+        return navTo(id);
+    }
+  }
+  /** Un réglage ouvert depuis « Réglages » ; son retour habituel ramène à « Réglages ». */
+  function openSetting(id: ReglageId) {
+    const back = (names: View["name"][]) => (fromSettings.current = new Set(names));
+    switch (id) {
+      case "entreprise":
+        return me && setView({ name: "parcours", me, only: "IDENTITY", then: { name: "reglages" } });
+      case "taux":
+        return me && setView({ name: "parcours", me, only: "TAXES", then: { name: "reglages" } });
+      case "signature":
+        return me && setView({ name: "parcours", me, only: "SIGNATURE", then: { name: "reglages" } });
+      case "devis":
+        setView({ name: "reglages-devis" });
+        return back(["devis"]);
+      case "factures":
+        setView({ name: "reglages-factures", back: { name: "factures" } });
+        return back(["factures"]);
+      case "planning":
+        setView({ name: "planning-reglages" });
+        return back(["planning"]);
+      case "recues":
+        setView({ name: "recues-reglage" });
+        return back(["recues"]);
+      case "pieces":
+        return setView({ name: "listes-pieces", back: { name: "reglages" } });
+      case "lien-demande":
+        setView({ name: "lien-demande" });
+        return back(["demandes"]);
+      case "adresse-transfert":
+        setView({ name: "adresse-transfert" });
+        return back(["demandes"]);
+    }
+  }
 
   function screen() {
   switch (view.name) {
@@ -1026,6 +1312,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           onClients={() => setView({ name: "clients", archived: false })}
           {...(canDownload ? { onAccountant: () => setView({ name: "comptable", company: view.me.organization.name }) } : {})}
           onLogout={() => void askLogout(view)}
+          inShell={shellOn}
         />
       );
     case "mes-points": {
@@ -1053,6 +1340,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       );
     case "equipe":
       return <Equipe api={api} onBack={() => void enter()} />;
+    case "reglages":
+      return <Reglages onOpen={openSetting} />;
     case "terrain":
       return (
         <MesChantiersTerrain

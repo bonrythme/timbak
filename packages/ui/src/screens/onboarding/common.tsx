@@ -1,14 +1,14 @@
 import type { ReactNode } from "react";
+import { BrandHeader, screenClass } from "../../components/ui.js";
+import { useLayout } from "../../shell/layout.js";
 
 /** Écran du parcours : étape n sur 6, un titre, une question, le bouton principal en bas. */
 export function StepScreen(props: { step: number | null; title: string; wide?: boolean; children: ReactNode }) {
+  const layout = useLayout();
   return (
-    <main className={`mx-auto flex min-h-screen w-full ${props.wide ? "max-w-md md:max-w-5xl" : "max-w-md"} flex-col gap-6 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]`}>
-      <div className="flex items-center justify-between">
-        <p className="text-base font-semibold tracking-wide text-text-muted">Timbak</p>
-        {props.step !== null && <p className="amount text-base text-text-muted">Étape {props.step} sur 6</p>}
-      </div>
-      <h1 className="text-3xl font-semibold text-text-primary">{props.title}</h1>
+    <main className={screenClass(layout, props.wide)}>
+      <BrandHeader layout={layout} aside={props.step !== null ? <p className="amount text-base text-text-muted">Étape {props.step} sur 6</p> : undefined} />
+      <h1 className={`${layout === "shell" ? "text-[28px] leading-tight" : "text-3xl"} font-semibold text-text-primary`}>{props.title}</h1>
       {props.children}
     </main>
   );

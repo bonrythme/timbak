@@ -9,9 +9,10 @@ test("l'écran d'accueil mobile s'affiche sans erreur", async ({ page }) => {
 
   await page.goto("/");
 
-  await expect(page.getByText("Timbak", { exact: true })).toBeVisible();
+  // T4.4 : logo officiel (vectoriel, local) et fond charbon #0E0F11.
+  await expect(page.getByRole("img", { name: "Timbak" }).first()).toBeVisible();
   const fond = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  expect(fond).toBe("rgb(19, 19, 20)");
+  expect(fond).toBe("rgb(14, 15, 17)");
   const taille = await page.evaluate(() => getComputedStyle(document.body).fontSize);
   expect(taille).toBe("16px");
   expect(erreurs).toEqual([]);
