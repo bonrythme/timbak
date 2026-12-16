@@ -78,7 +78,7 @@ describe("textes du classeur", () => {
     expect(searchItemText("CLIENTS", { ...it0, label: "Mme Payet", detail: "Lyon", amountCents: null, archived: true })).toEqual({ title: "Mme Payet", detail: "Lyon · archivé" });
     expect(searchItemText("FOLDERS", { ...it0, label: "Dossier", detail: null, amountCents: null })).toEqual({ title: "Dossier", detail: null });
     expect(noResultText("xyz ")).toBe("Rien trouvé pour « xyz ».");
-    expect(CLIENTS_TEXT.searchPlaceholder).toBe("Chercher un client, un numéro, un montant");
+    expect(CLIENTS_TEXT.searchPlaceholder).toBe("Client, numéro ou montant");
   });
 });
 

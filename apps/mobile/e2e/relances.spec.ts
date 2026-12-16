@@ -24,7 +24,7 @@ test("Relances d'impayés : préparée, ajustée, annulée puis envoyée ; arrê
   expect(reminderPassAfter(admin, [a.number, b.number], 4).prepared).toBe(1);
 
   await page.goto("/");
-  await expect(page.getByText("1 action à valider")).toBeVisible();
+  await expect(page.getByText("1 action à valider", { exact: true })).toBeVisible();
   await expect(page.getByText("1 relance attend l'email du client")).toBeVisible();
   await shot(page, "01-accueil");
 
@@ -92,7 +92,7 @@ test("Relances d'impayés : préparée, ajustée, annulée puis envoyée ; arrê
   await expect(page.getByText("1 relance attend l'email du client")).toHaveCount(0);
   expect(reminderPassAfter(admin, [], 0).prepared).toBe(1);
   await page.reload();
-  await expect(page.getByText("1 action à valider")).toBeVisible();
+  await expect(page.getByText("1 action à valider", { exact: true })).toBeVisible();
 
   const body = await page.locator("body").innerText();
   expect(body).not.toMatch(FORBIDDEN_WORDS);

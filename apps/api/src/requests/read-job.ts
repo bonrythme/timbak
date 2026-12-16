@@ -3,7 +3,7 @@ import {
   claimReading,
   finishReading,
   listCatalog,
-  listOrgsWithRequestWork,
+  listOrgsWithRequestReading,
   orgTerritory,
   requestsToRead,
   saveWished,
@@ -129,10 +129,13 @@ export function withoutControlChars(v: unknown): unknown {
   return v;
 }
 
-/** Rattrapage (toutes les 5 min) : remet en file les demandes restées à lire (file coupée, panne, prise abandonnée). */
+/**
+ * Rattrapage (toutes les 5 min) : remet en file les demandes restées à lire (file coupée, panne, prise abandonnée). Ne
+ * parcourt que les entreprises qui ont une lecture due (T4.2, `orgs_with_request_reading`).
+ */
 export async function catchUpRequests(deps: RequestReadDeps & { enqueue: RequestEnqueue }): Promise<{ orgs: number; queued: number }> {
   const log = deps.log ?? (() => {});
-  const orgs = await (deps.orgs ?? (() => listOrgsWithRequestWork(deps.db)))();
+  const orgs = await (deps.orgs ?? (() => listOrgsWithRequestReading(deps.db, deps.now())))();
   let queued = 0;
   for (const orgId of orgs) {
     try {

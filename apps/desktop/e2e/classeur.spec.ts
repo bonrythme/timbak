@@ -51,7 +51,7 @@ test("Classeur : recherche (nom sans accent, numéro, montant), fiche client, ar
   await shot(page, "00-accueil");
   // Recherche par nom, sans accent ni majuscule.
   const field = page.getByRole("searchbox", { name: "Chercher" });
-  await expect(field).toHaveAttribute("placeholder", "Chercher un client, un numéro, un montant");
+  await expect(field).toHaveAttribute("placeholder", "Client, numéro ou montant");
   await field.pressSequentially("helene");
   await expect(page.getByRole("heading", { name: "Chercher" })).toBeVisible();
   const clients = page.getByRole("region", { name: "Clients" });

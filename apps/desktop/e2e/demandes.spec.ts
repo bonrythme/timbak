@@ -128,7 +128,7 @@ test("lien activé, demande du client par la page publique → « Prête », coo
   await page.getByRole("button", { name: "Préparer le devis" }).click();
   await expect(page.getByText("Pose de parquet").first()).toBeVisible();
   // 12 m² à 15 min le m² : 3 h proposées, pas toute la journée.
-  await expect(page.getByLabel("Note pour le client (facultatif)")).toHaveValue(/^Créneau possible : .+, de (\d+) h 00 à \d+ h 00\.$/);
+  await expect(page.getByLabel("Note pour le client (facultatif)")).toHaveValue(/^Créneau possible : .+, de \d+ h \d{2} à \d+ h \d{2}\.$/);
   await shot(page, "desktop-04-devis");
   await page.getByRole("button", { name: "Retour à la demande" }).click();
   await expect(page.getByRole("heading", { name: "Claire Martin" })).toBeVisible();

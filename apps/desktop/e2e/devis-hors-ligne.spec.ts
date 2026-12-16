@@ -123,6 +123,10 @@ test("accueil sans réseau réduit ; chantier gardé sur l'appareil, « Sans dat
   await expect(page.getByText(/Hors connexion — dernières infos du \d\d:\d\d/)).toBeVisible();
   await expect(page.getByText("Il faut du réseau pour les autres écrans.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Mon équipe" })).toBeDisabled();
+  // T4.2 (ADR-039 intact) : hors ligne, ni cartes, ni ligne du briefing, ni « Masquer », ni « Et N autres points ».
+  await expect(page.getByRole("button", { name: "Masquer jusqu'à demain" })).toHaveCount(0);
+  await expect(page.getByText(/^Aujourd'hui :|^Rien à signaler/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Et \d+ autres? points?$/ })).toHaveCount(0);
   await shot(page, "desktop-04-accueil-hors-ligne");
   await page.getByRole("button", { name: /^Mes (missions|chantiers|interventions|commandes|dossiers)$/ }).click();
   await page.getByRole("button", { name: /Cuisine Hoarau/ }).click();

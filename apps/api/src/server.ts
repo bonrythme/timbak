@@ -24,6 +24,7 @@ import { INBOUND_WEBHOOK_PATH, inboundRoutes } from "./routes/inbound.js";
 import { runRequestReading } from "./requests/read-job.js";
 import type { RequestLinkConfig } from "./requests/link-token.js";
 import type { RequestEnqueue } from "./requests/jobs.js";
+import { homeRoutes } from "./routes/home.js";
 import { planningRoutes } from "./routes/planning.js";
 import type { CalendarEnqueue } from "./calendar/bull-calendar.js";
 import { fakeFetcher, liveFetcher, refreshCalendar } from "./calendar/refresh.js";
@@ -237,6 +238,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   };
   planningRoutes(app, { db: deps.db, now, agenda, calendarEnqueue: deps.calendarEnqueue ?? inlineRefresh });
   quoteDictationRoutes(app, { db: deps.db, now, llm: deps.llm ?? null, transcriber: deps.transcriber ?? null });
+  homeRoutes(app, { db: deps.db, now });
 
   return app;
 }

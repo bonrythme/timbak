@@ -35,7 +35,7 @@ export const CLIENTS_TEXT = {
   restored: "Client ressorti.",
   archivedDone: "Client archivé.",
   emptyCard: "Rien pour ce client pour l'instant.",
-  searchPlaceholder: "Chercher un client, un numéro, un montant",
+  searchPlaceholder: "Client, numéro ou montant",
   searchLabel: "Chercher",
   searchTitle: "Chercher",
   searchHint: "Tapez au moins 2 lettres, ou un chiffre.",

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { ADJUSTABLE_KINDS, CANCEL_WINDOW_MS, linkMarkCount, LOST_WAKEUP_MS, STUCK_EXECUTING_MS, parseActionPayload, payloadHashInput, type ActionKind, type ActionOutcome } from "@timbak/shared";
+import { RADAR_THRESHOLDS, ADJUSTABLE_KINDS, CANCEL_WINDOW_MS, linkMarkCount, LOST_WAKEUP_MS, STUCK_EXECUTING_MS, parseActionPayload, payloadHashInput, type ActionKind, type ActionOutcome } from "@timbak/shared";
 import { and, asc, desc, eq, gt, gte, inArray, lte, or, sql } from "drizzle-orm";
 import type { Db, Tx } from "./org-context.js";
 import { pendingActionEvents, pendingActions } from "./schema/index.js";
@@ -201,7 +201,7 @@ export async function sweepPendingActions(db: Db, now: Date): Promise<{ lostWake
  * est ignorée (ou effacée), pour ne jamais geler un chantier pour un client qui ne répond pas.
  */
 /** Durée pendant laquelle un créneau proposé et envoyé reste réservé au client (choix de Nicolas, 16/12). */
-export const REPLY_SLOT_HOLD_MS = 48 * 3_600_000;
+export const REPLY_SLOT_HOLD_MS = RADAR_THRESHOLDS.slotHoldMs;
 
 export async function proposedReplySlots(tx: Tx, o: { after: Date; exceptRequestId: string | null }): Promise<{ start: Date; end: Date }[]> {
   const rows = await tx

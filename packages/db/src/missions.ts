@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   applyTransition,
+  delayNoticeSource,
   OPEN_MISSION_STATUSES,
   TransitionError,
   type AdminMissionDTO,
@@ -16,6 +17,7 @@ import {
   MAX_MISSION_SPAN_DAYS,
   zonedToUtc,
 } from "@timbak/shared";
+import { withdrawDelayNotices } from "./heartbeat.js";
 import { orgTerritory } from "./quotes.js";
 import type { MediaStore } from "./media-store.js";
 import type { Tx } from "./org-context.js";
@@ -184,10 +186,14 @@ export async function updateMission(tx: Tx, id: string, input: MissionInput, by:
   if (!isOpen(m.status)) return { error: "FERMEE" };
   if (!(await linksOk(tx, input, m.quoteId))) return { error: "LIEN_INVALIDE" };
   if (input.assignees && !(await fieldUsersOk(tx, input.assignees))) return { error: "SALARIE_INVALIDE" };
+  const lastDay = async () => [...(await tx.execute<{ d: string | null }>(sql`SELECT coalesce(ends_on, scheduled_on)::text AS d FROM missions WHERE id = ${id}::uuid`))][0]?.d ?? null;
+  const before = await lastDay();
   await tx
     .update(missions)
     .set({ ...fields(input), ...timing(input, await orgTerritory(tx), m), updatedAt: sql`now()` })
     .where(eq(missions.id, id));
+  // Replanifiée : le message de report encore à valider ne correspond plus (revue Fable n° 8).
+  if ((await lastDay()) !== before) await withdrawDelayNotices(tx, delayNoticeSource(id));
   if (input.assignees) {
     const r = await writeAssignees(tx, id, input.assignees, by);
     if (r) return { error: r };
@@ -206,6 +212,8 @@ export async function changeStatus(tx: Tx, id: string, to: MissionStatus, now: D
     throw e;
   }
   await tx.update(missions).set({ ...next, updatedAt: sql`now()` }).where(eq(missions.id, id));
+  // Mission close : le message de report du jour encore à valider n'a plus lieu d'être (T4.2, R5).
+  if (next.status === "TERMINEE" || next.status === "ANNULEE") await withdrawDelayNotices(tx, delayNoticeSource(id));
   return (await getMission(tx, id))!;
 }
 

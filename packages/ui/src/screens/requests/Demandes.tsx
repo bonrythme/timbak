@@ -4,7 +4,7 @@ import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
-import { frDateParis } from "../quotes/quote-label.js";
+import { frDateIn } from "../quotes/quote-label.js";
 import { REQUEST_TEXT, requestBadge, requestErrorText } from "./requests-text.js";
 
 const errText = (e: unknown) => {
@@ -19,7 +19,7 @@ function Row(props: { r: ClientRequestListItem; onOpen: (id: string) => void }) 
       <button type="button" onClick={() => props.onOpen(props.r.id)} className="flex min-h-12 w-full flex-col gap-1 rounded-[16px] border border-[var(--border-card)] bg-chrome-surface px-4 py-3 text-left hover:bg-chrome-hover">
         <span className="flex items-center justify-between gap-2">
           <span className={`truncate text-base ${props.r.status === "NOUVELLE" ? "font-semibold" : ""} text-text-primary`}>{props.r.name ?? REQUEST_TEXT.noName}</span>
-          <span className="amount shrink-0 text-base text-text-muted">{frDateParis(props.r.receivedAt)}</span>
+          <span className="amount shrink-0 text-base text-text-muted">{frDateIn(props.r.receivedAt, props.r.timeZone)}</span>
         </span>
         <span className="line-clamp-2 text-base text-text-body">{props.r.summary}</span>
         <span className={`text-base font-semibold ${TONE_CLASS[b.tone]}`}>{b.text}</span>

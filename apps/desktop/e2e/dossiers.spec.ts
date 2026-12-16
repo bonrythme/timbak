@@ -255,7 +255,7 @@ test("T3.3 PR 2b : dossier incomplet → rappel des pièces préparé à J+3, à
   expect(folderReminderPassAfter(email, 2).prepared).toBe(0);
   expect(folderReminderPassAfter(email, 1).prepared).toBe(1);
   await page.reload();
-  await expect(page.getByText("1 action à valider")).toBeVisible();
+  await expect(page.getByText("1 action à valider", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Voir" }).first().click();
   const label = /Rappel des pièces à Mme Payet/;
   await page.getByRole("button", { name: label }).click();

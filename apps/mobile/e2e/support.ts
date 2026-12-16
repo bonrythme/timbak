@@ -430,3 +430,13 @@ export function seedFolderFile(pieceId: string): void {
     update folder_pieces set status = 'RECUE' where id = '${pieceId}';`;
   execFileSync("psql", [process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak", "-v", "ON_ERROR_STOP=1", "-c", sql], { encoding: "utf8" });
 }
+
+/** Nouvelle demande déjà lue (T4.2) : écrite directement en base de développement, sans passer par la lecture. */
+export function seedRequest(adminEmail: string, contactName: string): void {
+  const url = process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak";
+  const e = adminEmail.replace(/'/g, "''");
+  const n = contactName.replace(/'/g, "''");
+  const script = `INSERT INTO client_requests (organization_id, source, contact_name, wanted, wished_from, wished_to, status, reading_state)
+  SELECT organization_id, 'COLLE', '${n}', 'Pose de parquet', current_date, current_date + 30, 'NOUVELLE', 'LUE' FROM users WHERE email = '${e}';`;
+  execFileSync("psql", [url, "-v", "ON_ERROR_STOP=1", "-q", "-c", script], { encoding: "utf8" });
+}
