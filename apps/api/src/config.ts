@@ -1,6 +1,6 @@
 import type { DepotLinkConfig } from "./folders/depot-link.js";
 import type { RequestLinkConfig } from "./requests/link-token.js";
-import { hasPrice } from "@timbak/shared";
+import { emailSchema, hasPrice } from "@timbak/shared";
 import { createBrevoSender } from "./providers/brevo.js";
 import { createConsoleSender, type EmailSender } from "./providers/email.js";
 import { createFakeEInvoicePlatform, type EInvoicePlatform } from "./providers/einvoice.js";
@@ -23,6 +23,12 @@ export interface Config {
   isProduction: boolean;
   /** Mode développement explicite (`EMAIL_MODE=console`) : codes affichés dans le terminal au lieu d'être envoyés. */
   consoleEmail: boolean;
+  /**
+   * Compte de démonstration pour la relecture d'Apple (T4.3 1c, ADR-049, accord de Nicolas du 16/12) : seule cette adresse
+   * reçoit ce code fixe au lieu d'un code tiré au hasard ; tout le reste du parcours (expiration, 5 essais, plafonds)
+   * est inchangé. Désactivé sans les deux variables ; à retirer dès la relecture passée.
+   */
+  reviewDemo: { email: string; code: string } | null;
   /** Derrière le proxy de Coolify : lire la vraie adresse du client (limiteur d'essais). */
   trustProxy: number | false;
   /** Annuaire officiel des entreprises : `fake` (développement), `live` (clé INSEE), `off` (saisie manuelle seulement). */
@@ -198,6 +204,20 @@ export const DEV_AUTH_SECRET = "dev-uniquement-changer-en-production-32c";
 /** Réservées aux services `migrate` et `ops` (T4.3 1a, ADR-047). */
 export const OPS_ONLY_VARIABLES = ["ADMIN_DATABASE_URL", "POSTGRES_ADMIN_PASSWORD", "S3_ACCESS_KEY", "S3_SECRET_KEY", "BACKUP_RECIPIENTS"] as const;
 
+/** `REVIEW_DEMO_EMAIL` + `REVIEW_DEMO_CODE` (6 chiffres, ni tous pareils ni à la suite), les deux ou aucun. */
+export function loadReviewDemo(env: NodeJS.ProcessEnv): Config["reviewDemo"] {
+  const rawEmail = env["REVIEW_DEMO_EMAIL"]?.trim() ?? "";
+  const code = env["REVIEW_DEMO_CODE"]?.trim() ?? "";
+  if (!rawEmail && !code) return null;
+  if (!rawEmail || !code) throw new Error("REVIEW_DEMO_EMAIL et REVIEW_DEMO_CODE vont ensemble.");
+  const email = emailSchema.safeParse(rawEmail);
+  if (!email.success) throw new Error("REVIEW_DEMO_EMAIL n'est pas une adresse valable.");
+  if (!/^\d{6}$/.test(code) || /^(\d)\1{5}$/.test(code) || "0123456789".includes(code) || "9876543210".includes(code)) {
+    throw new Error("REVIEW_DEMO_CODE doit faire 6 chiffres, ni tous pareils ni à la suite.");
+  }
+  return { email: email.data, code };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const isProduction = env["NODE_ENV"] === "production";
   // Coolify donne toutes les variables à tous les services : l'API et le worker refusent les accès d'exploitation
@@ -255,6 +275,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     authSecret,
     brevoApiKey,
     emailFrom: env["EMAIL_FROM"] ?? "no-reply@timbak.local",
+    reviewDemo: loadReviewDemo(env),
     appOrigins: (env["APP_ORIGINS"] ?? "")
       .split(",")
       .map((o) => o.trim())

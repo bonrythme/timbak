@@ -87,6 +87,7 @@ age-keygen -o cle-test.txt      # affiche « Public key: age1… »
 | `REDIS_URL` | `redis://redis:6379` |
 | `AUTH_SECRET` | 64 caractères aléatoires |
 | `APP_ORIGINS` | `tauri://localhost,http://tauri.localhost,capacitor://localhost,https://localhost` (Desktop Mac, Desktop Windows, iPhone, Android ; ADR-049, à confirmer au premier lancement de chaque application) |
+| `REVIEW_DEMO_EMAIL`, `REVIEW_DEMO_CODE` | **vides** (normal). Seulement pendant la relecture d'Apple : adresse du compte de démonstration et son code fixe de 6 chiffres (`docs/pilotes-construction.md`) ; à vider dès la relecture passée, puis redéployer |
 | `BREVO_API_KEY`, `EMAIL_FROM` | clé Brevo, `ne-pas-repondre@timbak.app` |
 | `SIRENE_API_KEY`, `MISTRAL_API_KEY`, `MISTRAL_MODEL`, `MISTRAL_OCR_MODEL`, `GLADIA_API_KEY` | voir `docs/ops-fournisseurs-ia.md` |
 | `SUPERPDP_MODE` (`off` tant que non activé), `SUPERPDP_CLIENT_ID`, `SUPERPDP_CLIENT_SECRET`, `SUPERPDP_REDIRECT_URI`, `SUPERPDP_TOKEN_KEY`, `SUPERPDP_DAILY_ACTIVATIONS` | voir ADR-032 |

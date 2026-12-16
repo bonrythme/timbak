@@ -56,7 +56,7 @@ import type { EinvoiceQueue } from "./einvoice/bull-einvoice.js";
 
 export interface ServerDeps {
   db: Db;
-  config: Pick<Config, "authSecret" | "appOrigins"> & Partial<Pick<Config, "trustProxy">>;
+  config: Pick<Config, "authSecret" | "appOrigins"> & Partial<Pick<Config, "trustProxy" | "reviewDemo">>;
   email: EmailSender;
   directory: CompanyDirectory;
   /** Réveils différés des actions validées (BullMQ en production, mémoire dans les tests). */
@@ -191,7 +191,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
 
   app.get("/health", { config: { access: "public" } }, async () => ({ status: "ok" as const }));
-  authRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, email: deps.email, now });
+  authRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, email: deps.email, now, reviewDemo: deps.config.reviewDemo ?? null });
   meRoutes(app, { db: deps.db });
   teamRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, now });
   taxRateRoutes(app, { db: deps.db });

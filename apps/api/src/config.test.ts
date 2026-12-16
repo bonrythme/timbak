@@ -12,6 +12,21 @@ const prod = {
   AGENDA_FEED_SECRET: "f".repeat(32),
 };
 
+describe("compte de démonstration pour la relecture d'Apple (T4.3 1c, ADR-049)", () => {
+  it("désactivé par défaut", () => {
+    expect(loadConfig(base).reviewDemo).toBeNull();
+  });
+  it("activé seulement avec l'adresse ET un code de 6 chiffres ; adresse ramenée en minuscules", () => {
+    expect(loadConfig({ ...base, REVIEW_DEMO_EMAIL: " Demo@Timbak.App ", REVIEW_DEMO_CODE: "482917" }).reviewDemo).toEqual({ email: "demo@timbak.app", code: "482917" });
+    expect(() => loadConfig({ ...base, REVIEW_DEMO_EMAIL: "demo@timbak.app" })).toThrow();
+    expect(() => loadConfig({ ...base, REVIEW_DEMO_CODE: "482917" })).toThrow();
+    for (const code of ["12345", "1234567", "abcdef", "000000", "123456", "111111"]) {
+      expect(() => loadConfig({ ...base, REVIEW_DEMO_EMAIL: "demo@timbak.app", REVIEW_DEMO_CODE: code })).toThrow();
+    }
+    expect(() => loadConfig({ ...base, REVIEW_DEMO_EMAIL: "pas-une-adresse", REVIEW_DEMO_CODE: "482917" })).toThrow();
+  });
+});
+
 describe("configuration", () => {
   it("REDIS_URL est obligatoire (file des actions validées)", () => {
     const { REDIS_URL: _r, ...noRedis } = base;

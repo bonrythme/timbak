@@ -2,6 +2,7 @@ import { redeemPairingCode, requestLoginCode, sessions, signup, verifyLoginCode,
 import {
   loginRequestSchema,
   loginVerifySchema,
+  normalizeEmail,
   normalizePairingCode,
   pairRequestSchema,
   signupRequestSchema,
@@ -21,6 +22,8 @@ export interface AuthRouteDeps {
   authSecret: string;
   email: EmailSender;
   now: () => Date;
+  /** Compte de démonstration pour la relecture d'Apple (ADR-049) : `null` = désactivé. */
+  reviewDemo?: { email: string; code: string } | null;
 }
 
 export const loginCodeHash = (secret: string, code: string) => hmacCode(secret, `login:${code}`);
@@ -48,9 +51,13 @@ export function authRoutes(app: FastifyInstance, deps: AuthRouteDeps): void {
     });
   }
 
+  const demo = deps.reviewDemo ?? null;
+  if (demo) app.log.warn("compte de démonstration actif (REVIEW_DEMO_EMAIL) : à couper dès la relecture d'Apple passée");
+
   async function issueLoginCode(email: string): Promise<void> {
     const now = deps.now();
-    const code = generateLoginCode();
+    // Seule l'adresse de démonstration reçoit le code fixe ; il passe ensuite par la même vérification que les autres.
+    const code = demo && normalizeEmail(email) === demo.email ? demo.code : generateLoginCode();
     const { issued } = await requestLoginCode(deps.db, {
       email,
       codeHash: loginCodeHash(deps.authSecret, code),

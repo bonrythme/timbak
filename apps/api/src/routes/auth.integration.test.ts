@@ -157,6 +157,52 @@ describe("connexion du dirigeant", () => {
   });
 });
 
+describe("compte de démonstration pour la relecture d'Apple (T4.3 1c, ADR-049)", () => {
+  const DEMO_CODE = "482917";
+
+  it("activé : l'adresse de démonstration se connecte avec le code fixe, par le parcours normal", async () => {
+    const email = uniqueEmail();
+    const t = testServer(app.db, new Date(), { reviewDemo: { email, code: DEMO_CODE } });
+    await post(t, "/auth/signup", { organizationName: "Démo Timbak", displayName: "Démo", email });
+    await t.waitForEmails(1);
+    expect(t.email.sent.at(-1)!.code).toBe(DEMO_CODE);
+    const v = await post(t, "/auth/login/verify", { email: email.toUpperCase(), code: DEMO_CODE });
+    expect(v.statusCode).toBe(200);
+    // Le code ne sert qu'une fois : il faut en redemander un (même code fixe), comme pour tout le monde.
+    expect((await post(t, "/auth/login/verify", { email, code: DEMO_CODE })).statusCode).toBe(401);
+    await post(t, "/auth/login/request", { email });
+    await t.waitForEmails(2);
+    expect((await post(t, "/auth/login/verify", { email, code: DEMO_CODE })).statusCode).toBe(200);
+    await t.server.close();
+  });
+
+  it("le code fixe ne vaut pour aucune autre adresse", async () => {
+    const demo = uniqueEmail();
+    const t = testServer(app.db, new Date(), { reviewDemo: { email: demo, code: DEMO_CODE } });
+    const { email } = await signupAndLogin(t);
+    await post(t, "/auth/login/request", { email });
+    await t.waitForEmails(2);
+    expect(t.email.sent.at(-1)!.code).not.toBe(DEMO_CODE);
+    expect((await post(t, "/auth/login/verify", { email, code: DEMO_CODE })).statusCode).toBe(401);
+    await t.server.close();
+  });
+
+  it("les plafonds restent : 5 essais faux bloquent aussi le code fixe ; sans compte, rien n'est créé", async () => {
+    const email = uniqueEmail();
+    const t = testServer(app.db, new Date(), { reviewDemo: { email, code: DEMO_CODE } });
+    await post(t, "/auth/signup", { organizationName: "Démo Timbak", displayName: "Démo", email });
+    await t.waitForEmails(1);
+    for (let i = 0; i < 5; i++) await post(t, "/auth/login/verify", { email, code: "000001" });
+    expect((await post(t, "/auth/login/verify", { email, code: DEMO_CODE })).statusCode).toBe(401);
+    const absent = uniqueEmail();
+    const t2 = testServer(app.db, new Date(), { reviewDemo: { email: absent, code: DEMO_CODE } });
+    await post(t2, "/auth/login/request", { email: absent });
+    expect((await post(t2, "/auth/login/verify", { email: absent, code: DEMO_CODE })).statusCode).toBe(401);
+    await t.server.close();
+    await t2.server.close();
+  });
+});
+
 describe("fuseau de l'entreprise dans /me (T4.3 1c, ADR-049)", () => {
   const settle = (o: { orgId: string; adminId: string }, territory: string, at: string) =>
     owner.db.execute(sql`insert into organization_tax_settings (organization_id, territory, is_micro, charges_vat, confirmed_rates, confirmed_by, confirmed_at)
