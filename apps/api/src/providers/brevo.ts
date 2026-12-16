@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { loginCodeText, textToHtml, type EmailSender } from "./email.js";
 
 /**
@@ -57,4 +58,68 @@ export function createBrevoSender(o: { apiKey: string; from: string; fetchFn?: t
       }
     },
   };
+}
+
+/*
+ * Réception d'emails (T4.1 étape 2, ADR-045) — « Parse inbound email » (developers.brevo.com/docs/inbound-parse-webhooks,
+ * relu le 16/12/2026) : corps `{ items: [...] }`, chaque email avec `MessageId`, `Uuid[]`, `From`, `To`, `Cc`,
+ * `Recipients` (objets `{ Address, Name }`), `Subject`, `RawTextBody`, `RawHtmlBody`, `Attachments[]` et la note de
+ * spam (`Spam.Score` dans le tableau des champs, `SpamScore` dans l'exemple : les deux sont lus). Les autres champs
+ * sont ignorés ; un email illisible est écarté sans faire échouer les autres. Les pièces jointes ne sont jamais
+ * récupérées : seul leur nombre est gardé.
+ */
+const mailbox = z.object({ Address: z.string().max(320).nullish(), Name: z.string().max(400).nullish() }).passthrough();
+const mailboxes = z.array(mailbox).max(200).nullish().catch(null);
+const inboundItemSchema = z
+  .object({
+    MessageId: z.string().max(998).nullish().catch(null),
+    Uuid: z.array(z.string().max(200)).max(200).nullish().catch(null),
+    From: mailbox.nullish().catch(null),
+    To: mailboxes,
+    Cc: mailboxes,
+    Recipients: mailboxes,
+    Subject: z.string().nullish().catch(null),
+    RawTextBody: z.string().nullish().catch(null),
+    RawHtmlBody: z.string().nullish().catch(null),
+    SpamScore: z.number().nullish().catch(null),
+    Spam: z.object({ Score: z.number().nullish().catch(null) }).passthrough().nullish().catch(null),
+    Attachments: z.array(z.unknown()).max(1000).nullish().catch(null),
+  })
+  .passthrough();
+
+export interface InboundItem {
+  messageId: string;
+  from: string | null;
+  recipients: string[];
+  subject: string | null;
+  text: string | null;
+  html: string | null;
+  spamScore: number | null;
+  attachments: number;
+}
+
+const lowerAddress = (a: string | null | undefined) => (a ? a.trim().toLowerCase() : "") || null;
+
+export function parseInboundPayload(body: unknown): InboundItem[] {
+  const items = typeof body === "object" && body !== null && Array.isArray((body as { items?: unknown }).items) ? (body as { items: unknown[] }).items : [];
+  const out: InboundItem[] = [];
+  for (const raw of items.slice(0, 100)) {
+    const p = inboundItemSchema.safeParse(raw);
+    if (!p.success) continue;
+    const i = p.data;
+    const messageId = i.MessageId?.trim() || i.Uuid?.[0]?.trim() || "";
+    if (!messageId) continue;
+    const recipients = [...(i.Recipients ?? []), ...(i.To ?? []), ...(i.Cc ?? [])].map((m) => lowerAddress(m.Address)).filter((a): a is string => a !== null);
+    out.push({
+      messageId,
+      from: lowerAddress(i.From?.Address),
+      recipients: [...new Set(recipients)],
+      subject: i.Subject ?? null,
+      text: i.RawTextBody ?? null,
+      html: i.RawHtmlBody ?? null,
+      spamScore: i.Spam?.Score ?? i.SpamScore ?? null,
+      attachments: i.Attachments?.length ?? 0,
+    });
+  }
+  return out;
 }

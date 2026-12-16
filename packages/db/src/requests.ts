@@ -2,7 +2,8 @@ import { and, desc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { Db, Tx } from "./org-context.js";
 import { catalogItems } from "./schema/catalog.js";
 import { clients } from "./schema/quotes.js";
-import { clientRequests, inboundEmails, requestDailyCounts, requestLinks } from "./schema/requests.js";
+import { clientRequests, inboundAddresses, inboundEmails, inboundSenders, requestDailyCounts, requestLinks } from "./schema/requests.js";
+import { users } from "./schema/users.js";
 
 /*
  * Demandes entrantes (T4.1 étape 2, ADR-045). Ce module écrit et lit sous le contexte déjà posé (ADMIN ou SYSTEM) :
@@ -381,4 +382,67 @@ export async function clientsMatchingContact(tx: Tx, o: { email: string | null; 
     .where(and(isNull(clients.archivedAt), or(...conds)))
     .orderBy(clients.createdAt)
     .limit(20);
+}
+
+/* ——— Adresse de transfert des emails (T4.1 PR 2b, ADR-045) ——— */
+
+/** Entreprise d'une adresse de transfert active, par son empreinte (fonction `inbound_resolve`, lecture seule). */
+export async function resolveInbound(db: Db, tokenSha256: string): Promise<string | null> {
+  if (!/^[0-9a-f]{64}$/.test(tokenSha256)) return null;
+  const rows = await db.execute<{ org: string | null }>(sql`select request_private.inbound_resolve(${tokenSha256}) as org`);
+  return [...rows][0]?.org ?? null;
+}
+
+export async function getInboundAddress(tx: Tx): Promise<{ sealed: Buffer; revokedAt: Date | null } | null> {
+  const [r] = await tx.select({ sealed: inboundAddresses.sealed, revokedAt: inboundAddresses.revokedAt }).from(inboundAddresses);
+  return r ? { sealed: Buffer.from(r.sealed), revokedAt: r.revokedAt } : null;
+}
+
+/** Nouvelle adresse (ou la première) : l'ancienne ne marche plus. */
+export async function renewInboundAddress(tx: Tx, tokenSha256: string, sealed: Buffer, now: Date): Promise<void> {
+  const cur = await getInboundAddress(tx);
+  if (cur) await tx.update(inboundAddresses).set({ tokenSha256, sealed, createdAt: now, revokedAt: null });
+  else await tx.insert(inboundAddresses).values({ organizationId: orgId, tokenSha256, sealed, createdAt: now });
+}
+
+export async function revokeInboundAddress(tx: Tx, now: Date): Promise<boolean> {
+  const rows = await tx.update(inboundAddresses).set({ revokedAt: now }).where(isNull(inboundAddresses.revokedAt)).returning({ o: inboundAddresses.organizationId });
+  return rows.length > 0;
+}
+
+export async function listInboundSenders(tx: Tx): Promise<string[]> {
+  const rows = await tx.select({ email: inboundSenders.email }).from(inboundSenders).orderBy(inboundSenders.createdAt);
+  return rows.map((r) => r.email);
+}
+
+/** Remplace la liste (3 au plus, contrôlé aussi par la base) ; adresses en minuscules sans espaces. */
+export async function replaceInboundSenders(tx: Tx, emails: readonly string[]): Promise<void> {
+  await tx.delete(inboundSenders);
+  const clean = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter((e) => e !== ""))];
+  for (const email of clean) await tx.insert(inboundSenders).values({ organizationId: orgId, email });
+}
+
+/** Expéditeurs acceptés : l'email de chaque dirigeant et les adresses ajoutées (minuscules, sans espaces). */
+export async function allowedInboundSenders(tx: Tx): Promise<Set<string>> {
+  const admins = await tx.select({ email: users.email }).from(users).where(eq(users.role, "ADMIN"));
+  const extra = await listInboundSenders(tx);
+  return new Set([...admins.map((a) => a.email?.trim().toLowerCase() ?? ""), ...extra].filter((e) => e !== ""));
+}
+
+/** Email reçu, écrit une fois par `MessageId` : `null` si déjà reçu (réessai de Brevo). */
+export async function insertInboundEmail(tx: Tx, o: { messageId: string; raw: unknown; receivedAt: Date }): Promise<string | null> {
+  const rows = await tx
+    .insert(inboundEmails)
+    .values({ organizationId: orgId, messageId: o.messageId, raw: o.raw, receivedAt: o.receivedAt })
+    .onConflictDoNothing()
+    .returning({ id: inboundEmails.id });
+  return rows[0]?.id ?? null;
+}
+
+export async function deleteInboundEmail(tx: Tx, id: string): Promise<void> {
+  await tx.delete(inboundEmails).where(eq(inboundEmails.id, id));
+}
+
+export async function linkInboundEmail(tx: Tx, id: string, requestId: string): Promise<void> {
+  await tx.update(inboundEmails).set({ requestId }).where(eq(inboundEmails.id, id));
 }
