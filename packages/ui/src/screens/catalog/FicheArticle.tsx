@@ -2,6 +2,8 @@ import { formatBasisPoints, formatQuantity, parseEuros, STOCK_UNITS, UNIT_LABELS
 import { useEffect, useState, type FormEvent } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
+import { CheckboxOption } from "../../components/shadcn/checkbox.js";
+import { durationText } from "../planning/planning-text.js";
 import { Input } from "../../components/shadcn/input.js";
 import { Label } from "../../components/shadcn/label.js";
 import { RadioGroup, RadioOption } from "../../components/shadcn/radio-group.js";
@@ -28,6 +30,10 @@ export function FicheArticle(props: {
   const [price, setPrice] = useState(priceInput(it?.unitPriceCents ?? null));
   const [vat, setVat] = useState<VatCategory | "">(it?.vatCategory ?? "NORMAL");
   const [purchase, setPurchase] = useState(priceInput(it?.purchasePriceCents ?? null));
+  // Lien de demande (T4.1 étape 2) : visible sur la page publique (jamais le prix), délai pour en recevoir, durée.
+  const [onRequestLink, setOnRequestLink] = useState(it?.onRequestLink ?? false);
+  const [restockDays, setRestockDays] = useState(it?.restockDays === null || it?.restockDays === undefined ? "" : String(it.restockDays));
+  const [durationMinutes, setDurationMinutes] = useState<number | null>(it?.durationMinutes ?? null);
   const [vatInfo, setVatInfo] = useState<VatCategoriesDto | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +55,21 @@ export function FicheArticle(props: {
     if (cents === null || (purchase.trim() && purchaseCents === null)) return setError("Écrivez les prix en euros, par exemple 90 ou 14,90.");
     if (cents > 1_000_000 * 100 || (purchaseCents ?? 0) > 1_000_000 * 100) return setError("Un prix ne peut pas dépasser 1 000 000 €.");
     if (vat === "") return setError("Choisissez le taux de TVA.");
-    const input: CatalogItemInput = { kind, label: label.trim(), reference: reference.trim() || null, unit, unitPriceCents: cents, vatCategory: vat, purchasePriceCents: purchaseCents };
+    const restock = restockDays.trim() === "" ? null : Number(restockDays.trim());
+    if (restock !== null && (!Number.isInteger(restock) || restock < 0 || restock > 120)) return setError("Le délai pour en recevoir s'écrit en jours, de 0 à 120.");
+    const timed = unit !== "HEURE" && unit !== "JOUR";
+    const input: CatalogItemInput = {
+      kind,
+      label: label.trim(),
+      reference: reference.trim() || null,
+      unit,
+      unitPriceCents: cents,
+      vatCategory: vat,
+      purchasePriceCents: purchaseCents,
+      onRequestLink,
+      restockDays: kind === "ARTICLE" ? restock : null,
+      durationMinutes: timed ? durationMinutes : null,
+    };
     setBusy(true);
     setError(null);
     try {
@@ -145,6 +165,30 @@ export function FicheArticle(props: {
             <Input inputMode="decimal" className="amount" value={purchase} onChange={(e) => setPurchase(e.target.value)} />
             <span className="text-base text-text-muted">Pour calculer ce que vous gagnez. Jamais montré à votre équipe.</span>
           </Label>
+          <div className="flex flex-col gap-1">
+            <CheckboxOption label="Visible sur mon lien de demande" checked={onRequestLink} onCheckedChange={(v) => setOnRequestLink(v === true)} />
+            <span className="text-base text-text-muted">Vos clients peuvent le cocher sur votre page de demande. Le prix n'y est jamais montré.</span>
+          </div>
+          {kind === "ARTICLE" && (
+            <Label className="flex flex-col gap-2">
+              Délai pour en recevoir (jours, facultatif)
+              <Input inputMode="numeric" className="amount" value={restockDays} maxLength={3} onChange={(e) => setRestockDays(e.target.value)} />
+            </Label>
+          )}
+          {unit !== "HEURE" && unit !== "JOUR" && (
+            <Label className="flex flex-col gap-2">
+              Durée habituelle{unit !== "FORFAIT" ? ` pour 1 ${UNIT_LABELS[unit].singular}` : ""} (facultatif)
+              <select className={selectClass} value={durationMinutes ?? ""} onChange={(e) => setDurationMinutes(e.target.value ? Number(e.target.value) : null)}>
+                <option value="">Durée habituelle d'un rendez-vous</option>
+                {[...new Set([15, 30, 45, 60, 90, 120, 180, 240, 480, ...(durationMinutes ? [durationMinutes] : [])])].sort((a, b) => a - b).map((n) => (
+                  <option key={n} value={n}>
+                    {durationText(n)}
+                  </option>
+                ))}
+              </select>
+              <span className="text-base text-text-muted">Sert à proposer un créneau libre à vos clients.</span>
+            </Label>
+          )}
         </fieldset>
       </form>
       <BottomActions>

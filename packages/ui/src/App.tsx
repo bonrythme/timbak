@@ -74,6 +74,9 @@ import { FicheMission } from "./screens/missions/FicheMission.js";
 import { MesMissions } from "./screens/missions/MesMissions.js";
 import { MonPlanning, type SlotPick } from "./screens/planning/MonPlanning.js";
 import { ReglagesPlanning } from "./screens/planning/ReglagesPlanning.js";
+import { Demandes } from "./screens/requests/Demandes.js";
+import { FicheDemande } from "./screens/requests/FicheDemande.js";
+import { LienDemande } from "./screens/requests/LienDemande.js";
 import { NouvelleMission } from "./screens/missions/NouvelleMission.js";
 import { missionTexts } from "./screens/missions/missions-label.js";
 import { createIndexedDbOfflineStore } from "./offline/indexeddb-store.js";
@@ -143,6 +146,9 @@ type View =
   | { name: "missions" }
   | { name: "planning" }
   | { name: "planning-reglages" }
+  | { name: "demandes" }
+  | { name: "demande"; id: string }
+  | { name: "lien-demande" }
   | { name: "mission"; id: string }
   | { name: "documents" }
   | { name: "document-signer"; id: string | null; base: SignBase; fromFolder?: string }
@@ -207,7 +213,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
         returnTo.current = null;
         return setViewState(back);
       }
-      if (v.name === "accueil" || v.name === "client" || v.name === "recherche") returnTo.current = null;
+      if (v.name === "accueil" || v.name === "client" || v.name === "recherche" || v.name === "demandes") returnTo.current = null;
     }
     setViewState(v);
   };
@@ -873,6 +879,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           missionsLabel={missionTexts(pack).list}
           onMissions={() => setView({ name: "missions" })}
           onPlanning={() => setView({ name: "planning" })}
+          onRequests={() => setView({ name: "demandes" })}
           onDocuments={() => setView({ name: "document-signer", id: null, base: "latest" })}
           onFolders={() => setView({ name: "dossiers" })}
           onSearch={(q) => setView({ name: "recherche", q })}
@@ -925,6 +932,12 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       );
     case "planning-reglages":
       return <ReglagesPlanning api={api} pack={pack} onBack={() => setView({ name: "planning" })} />;
+    case "demandes":
+      return <Demandes api={api} onOpen={(id) => setView({ name: "demande", id })} onLink={() => setView({ name: "lien-demande" })} onBack={() => void enter()} />;
+    case "demande":
+      return <FicheDemande key={view.id} api={api} id={view.id} onQuote={(quoteId) => openFrom({ name: "demande", id: view.id }, () => void openQuote(quoteId))} onBack={() => setView({ name: "demandes" })} />;
+    case "lien-demande":
+      return <LienDemande api={api} onIdentity={() => api.me().then((me) => setView({ name: "parcours", me, only: "IDENTITY", then: { name: "lien-demande" } }), () => undefined)} onBack={() => setView({ name: "demandes" })} />;
     case "mission":
       return (
         <FicheMission
