@@ -86,6 +86,8 @@ export const requestFormViewSchema = z
     companyName: z.string(),
     items: z.array(z.object({ id: z.uuid(), label: z.string(), unit: z.string() }).strict()),
     issuedAt: z.string(),
+    /** Ligne d'information sous le formulaire, écrite par le serveur. */
+    info: z.string(),
   })
   .strict();
 export type RequestFormView = z.infer<typeof requestFormViewSchema>;

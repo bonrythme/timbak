@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
-import type { Tx } from "./org-context.js";
+import type { Db, Tx } from "./org-context.js";
+import { catalogItems } from "./schema/catalog.js";
 import { clientRequests, inboundEmails, requestDailyCounts, requestLinks } from "./schema/requests.js";
 
 /*
@@ -266,6 +267,32 @@ export async function requestsToRead(tx: Tx, now: Date, o: { olderMs: number; st
 }
 
 /* Lien de demande public : une ligne par entreprise, jamais supprimée (couper = `revoked_at`). */
+
+export interface RequestLinkView {
+  orgId: string;
+  companyName: string;
+}
+
+/**
+ * Seule lecture permise depuis la page publique : `request_private.link_resolve` (SECURITY DEFINER, colonnes accordées
+ * une à une). Empreinte inconnue ou lien coupé → null. La suite (articles, écriture) se fait sous SYSTEM.
+ */
+export async function resolveRequestLink(db: Db, tokenSha256: string): Promise<RequestLinkView | null> {
+  if (!/^[0-9a-f]{64}$/.test(tokenSha256)) return null;
+  const rows = await db.execute<{ organization_id: string; company_name: string }>(sql`select organization_id, company_name from request_private.link_resolve(${tokenSha256})`);
+  const r = [...rows][0];
+  return r ? { orgId: r.organization_id, companyName: r.company_name } : null;
+}
+
+/** Articles proposés sur le lien (cochés, non archivés) : libellé et unité seulement, jamais un prix. */
+export async function requestLinkItems(tx: Tx): Promise<{ id: string; label: string; unit: string }[]> {
+  return tx
+    .select({ id: catalogItems.id, label: catalogItems.label, unit: catalogItems.unit })
+    .from(catalogItems)
+    .where(and(eq(catalogItems.onRequestLink, true), isNull(catalogItems.archivedAt)))
+    .orderBy(catalogItems.label)
+    .limit(200);
+}
 
 export async function getRequestLink(tx: Tx): Promise<{ keyVersion: number; tokenSha256: string; revokedAt: Date | null } | null> {
   const [r] = await tx.select().from(requestLinks).limit(1);

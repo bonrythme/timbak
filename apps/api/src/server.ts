@@ -18,6 +18,9 @@ import { documentRoutes } from "./routes/documents.js";
 import { folderRoutes } from "./routes/folders.js";
 import { DEPOT_CSP, depotRoutes } from "./routes/depot.js";
 import { agendaFeedRoutes } from "./routes/agenda-feed.js";
+import { requestLinkRoutes } from "./routes/request-link.js";
+import type { RequestLinkConfig } from "./requests/link-token.js";
+import type { RequestEnqueue } from "./requests/jobs.js";
 import { planningRoutes } from "./routes/planning.js";
 import type { CalendarEnqueue } from "./calendar/bull-calendar.js";
 import { fakeFetcher, liveFetcher, refreshCalendar } from "./calendar/refresh.js";
@@ -65,6 +68,10 @@ export interface ServerDeps {
   einvoice?: { platform: EInvoicePlatform | null; tokenKey: Buffer; dailyActivations: number; queue?: EinvoiceQueue | null };
   /** Lien de dépôt des dossiers (T3.3, ADR-042) : absent = lien indisponible. */
   depot?: DepotLinkConfig | null;
+  /** Lien de demande public (T4.1 étape 2, ADR-045) : absent = lien indisponible. */
+  requestLink?: RequestLinkConfig | null;
+  /** Lecture des demandes par l'assistant (BullMQ) ; absente = rattrapage plus tard. */
+  requestEnqueue?: RequestEnqueue | null;
   /** Planning (T4.1, ADR-044) : clés des agendas, adresse publique du flux. Absent : clés de développement. */
   agenda?: AgendaConfig;
   /** Lecture d'un agenda en file (BullMQ). Absent : lecture faite sur place, sans attendre (tests). */
@@ -82,7 +89,7 @@ export interface ServerDeps {
 /**
  * Requête journalisée sans rien de sensible : le modèle de la route (`/depot/pieces/:pieceId`), jamais l'adresse
  * brute (un jeton glissé dans l'adresse ou la chaîne de requête n'est pas recopié) ; adresse inconnue → masquée.
- * Aucun en-tête n'est journalisé (`X-Depot-Token`, `Authorization`).
+ * Aucun en-tête n'est journalisé (`X-Depot-Token`, `X-Demande-Token`, `Authorization`).
  */
 const reqSerializer = (req: { method: string; url: string; ip: string; routeOptions?: { url?: string | undefined } }) => {
   const route = req.routeOptions?.url;
@@ -90,7 +97,10 @@ const reqSerializer = (req: { method: string; url: string; ip: string; routeOpti
 };
 
 /** Filet en plus du sérialiseur : en-têtes sensibles masqués s'ils étaient un jour journalisés. */
-const REDACTED = ['req.headers["x-depot-token"]', "req.headers.authorization", 'headers["x-depot-token"]', "headers.authorization"];
+const REDACTED = ['req.headers["x-depot-token"]', 'req.headers["x-demande-token"]', "req.headers.authorization", 'headers["x-depot-token"]', 'headers["x-demande-token"]', "headers.authorization"];
+
+/** Pages publiques sans session : mêmes en-têtes de sécurité sur toutes leurs réponses, erreurs comprises. */
+const isPublicPage = (url: string) => url.startsWith("/depot") || url.startsWith("/agenda/") || url === "/demande" || url.startsWith("/demande/") || url.startsWith("/demande?") || url.startsWith("/demande#");
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
   // Faire confiance à exactement N proxys (1 derrière Coolify), jamais à toute la chaîne X-Forwarded-For.
@@ -130,7 +140,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     // Photo ou vocal au-delà du plafond de son type (T3.1).
     if (status === 413 && /^\/missions\/[^/]+\/reports/.test(request.url)) return reply.code(413).send({ error: "TROP_GROS" });
     // Page de dépôt (T3.3 étape 2) : mêmes en-têtes que la page, réponses simples.
-    if (request.url.startsWith("/depot") || request.url.startsWith("/agenda/")) {
+    if (isPublicPage(request.url)) {
       void reply
         .header("x-robots-tag", "noindex, nofollow")
         .header("referrer-policy", "no-referrer")
@@ -147,7 +157,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   // Adresse inconnue : 404 sans journaliser l'adresse (un jeton peut s'y trouver).
   app.setNotFoundHandler((request, reply) => {
-    if (request.url.startsWith("/depot") || request.url.startsWith("/agenda/")) {
+    if (isPublicPage(request.url)) {
       void reply
         .header("x-robots-tag", "noindex, nofollow")
         .header("referrer-policy", "no-referrer")
@@ -197,6 +207,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   documentRoutes(app, { db: deps.db, now });
   folderRoutes(app, { db: deps.db, now, depot: deps.depot ?? null, folderEnqueue: deps.folderEnqueue ?? null });
   depotRoutes(app, { db: deps.db, now, depot: deps.depot ?? null, folderEnqueue: deps.folderEnqueue ?? null });
+  requestLinkRoutes(app, { db: deps.db, now, requestLink: deps.requestLink ?? null, requestEnqueue: deps.requestEnqueue ?? null });
   const agenda = deps.agenda ?? loadAgenda({}, false);
   agendaFeedRoutes(app, { db: deps.db, now, agenda });
   const inlineRefresh: CalendarEnqueue = async (orgId, sourceId) => {

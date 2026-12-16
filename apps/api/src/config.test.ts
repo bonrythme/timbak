@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, einvoicePlatformFor, llmFor, loadAgenda, loadConfig, transcriberFor } from "./config.js";
+import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, einvoicePlatformFor, llmFor, loadAgenda, loadConfig, loadRequestLink, transcriberFor } from "./config.js";
 
 const base = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", EMAIL_MODE: "console" };
 const prod = {
@@ -207,5 +207,24 @@ describe("agendas (T4.1, ADR-044)", () => {
     } catch (e) {
       expect(String(e)).not.toContain("c2VjcmV0LWNvdXJ0");
     }
+  });
+});
+
+describe("lien de demande (T4.1 étape 2, ADR-045)", () => {
+  const secret = "s".repeat(40);
+  const prod = { REQUEST_LINK_SECRET: secret, DEPOT_PUBLIC_URL: "https://api.timbak.fr/", TRUST_PROXY: "1" };
+  it("absent : lien indisponible (null) ; présent : adresse publique sans / final", () => {
+    expect(loadRequestLink({}, false)).toBeNull();
+    expect(loadRequestLink({ REQUEST_LINK_SECRET: secret, DEPOT_PUBLIC_URL: "http://localhost:3000/" }, false)).toMatchObject({ publicUrl: "http://localhost:3000" });
+    expect(loadRequestLink({ ...prod, REQUEST_PUBLIC_URL: "https://demande.timbak.fr" }, true)?.publicUrl).toBe("https://demande.timbak.fr");
+  });
+  it("secret court, identique à une autre clé, adresse non https ou TRUST_PROXY absent : refusé", () => {
+    expect(() => loadRequestLink({ ...prod, REQUEST_LINK_SECRET: "court" }, true)).toThrow(/32 octets/);
+    expect(() => loadRequestLink({ ...prod, DEPOT_LINK_SECRET: secret }, true)).toThrow(/différent/);
+    expect(() => loadRequestLink({ ...prod, AGENDA_FEED_SECRET: ` ${secret} ` }, true)).toThrow(/différent/);
+    expect(() => loadRequestLink({ ...prod, AUTH_SECRET: secret }, false)).toThrow(/différent/);
+    expect(() => loadRequestLink({ ...prod, DEPOT_PUBLIC_URL: "http://api.timbak.fr" }, true)).toThrow(/https/);
+    expect(() => loadRequestLink({ ...prod, TRUST_PROXY: "" }, true)).toThrow(/TRUST_PROXY/);
+    expect(() => loadRequestLink({ REQUEST_LINK_SECRET: secret }, true)).toThrow(/adresse/);
   });
 });
