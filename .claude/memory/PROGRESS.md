@@ -121,6 +121,15 @@
 
   * **Avant le premier client payant :** vérifier les réglages obligatoires des sous-traitants (ADR-015) : endpoints et traitement strictement en UE pour Mistral AI, Gladia, Brevo et SuperPDP, opt-out explicite de l'entraînement des modèles chez Mistral AI et Gladia, un seul module isolé par fournisseur avec mocks Vitest.
 
+  * **Découpage (décision de Nicolas, 16/12) :** étape 1 « Socle pilotes & déploiement réel » en 3 PR (1a serveur réel, ADR-047 ; 1b conservation, migration 0032, ADR-048 ; 1c applications pilotes, ADR-049), conception `docs/superpowers/specs/2026-12-16-T4.3-etape1-socle-pilotes-design.md` ; étape 2 « Ouverture payante » (Stripe Billing, activation SuperPDP réservée, signature des binaires, mise à jour automatique, stores).
+
+* \[ \] **T4.4 — Finition UI Desktop & Identité officielle (Linear × Ramp × Loom)** — à enchaîner dès la fusion de T4.3, **avant** de sortir les installateurs finaux pour les pilotes (décision de Nicolas, 16/12).
+
+  * Logo officiel TIMBAK (monogramme + version horizontale) et génération des icônes Tauri/Capacitor si ce n'est pas encore fait.
+  * 100 % frontend dans `packages/ui` et `packages/shared/styles/timbak.css` : **zéro migration, zéro changement d'API ou de RLS**.
+  * Desktop : barre latérale persistante, palette `Ctrl + K` sur `GET /search`, en-têtes fixes avec bouton principal unique en haut à droite, fiches en 2 colonnes, surfaces charbon avec filets de 1 px, lecteur vocal personnalisé.
+  * **Strictement inchangés :** Mode Terrain mobile et pages publiques (dépôt, demande, agenda).
+
 ## Journal des sessions
 
 *(À compléter par Claude après chaque tranche terminée : date, tranche, tests validés, remarques.)*
