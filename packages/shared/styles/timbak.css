@@ -1,52 +1,169 @@
-/* Feuille de styles officielle TIMBAK — source : docs/feuille-de-styles.md */
+/* Feuille de styles officielle TIMBAK — source : docs/feuille-de-styles.md (T4.4, ADR-050) */
 @import "tailwindcss";
 
-@theme {
-  /* Typographie */
-  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
-
-  /* Surfaces Chrome Dark */
-  --color-chrome-bg: #131314;
-  --color-chrome-panel: #18191A;
-  --color-chrome-surface: #1E1F20;
-  --color-chrome-elevated: #282A2C;
-  --color-chrome-hover: #333537;
-
-  /* Textes */
-  --color-text-primary: #FFFFFF;
-  --color-text-body: #E3E3E3;
-  --color-text-muted: #9AA0A6;
-
-  /* Accents & Sémantique */
-  --color-accent-primary: #A8C7FA;
-  --color-accent-hover: #D3E3FD;
-  --color-accent-on-primary: #041E49;
-  --color-status-success: #81C995;
-  --color-status-pending: #FDD663;
-  --color-status-warning: #F28B82;
-  --color-status-purple: #C58AF9;
-
-  /* Rayons Material You */
-  --radius-card: 28px;
-  --radius-modal: 28px;
-  --radius-prompt: 22px;
-  --radius-inner: 16px;
+/* Police Inter embarquée (licence OFL, fonts/LICENSE.txt) : rien n'est chargé depuis Internet. */
+@font-face {
+  font-family: "Inter";
+  src: url("./fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
 }
 
+/*
+ * Couleurs de l'application (T4.4). Les écrans les lisent par les classes Tailwind ci-dessous ; les anciens noms
+ * (chrome-*, text-body…) pointent vers les nouvelles valeurs. Le Mode Terrain les remet à l'identique (.terrain-theme).
+ */
 :root {
   color-scheme: dark;
-  --border-subtle: rgba(255, 255, 255, 0.06);
+
+  --bg-app: #0E0F11;
+  --bg-sidebar: #121316;
+  --bg-surface: #16181C;
+  --bg-elevated: #1D2026;
+  --bg-input: #111316;
+  --bg-hover: #23262D;
+
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-default: rgba(255, 255, 255, 0.11);
+  --border-hover: rgba(255, 255, 255, 0.18);
+  --border-focus: rgba(168, 199, 250, 0.55);
+  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+
+  --text-primary: #F4F5F7;
+  --text-body: #E3E3E3;
+  --text-secondary: #A1A7B3;
+  --text-muted: #868D9B;
+
+  --accent: #A8C7FA;
+  --accent-hover: #C2D8FC;
+  --accent-text: #0B1220;
+  --accent-soft: rgba(168, 199, 250, 0.12);
+
+  --ok-text: #6EE7B7;
+  --ok-bg: rgba(16, 185, 129, 0.12);
+  --ok-border: rgba(16, 185, 129, 0.28);
+
+  --warn-text: #FCD34D;
+  --warn-bg: rgba(245, 158, 11, 0.12);
+  --warn-border: rgba(245, 158, 11, 0.28);
+
+  --danger-text: #FCA5A5;
+  --danger-bg: rgba(239, 68, 68, 0.12);
+  --danger-border: rgba(239, 68, 68, 0.28);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 14px;
+  --radius-pill: 9999px;
+  --sidebar-width: 252px;
+  --header-height: 64px;
+  --transition-fast: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Anciens noms gardés (écrits tels quels dans les écrans) : bordures et rayons. */
+  --border-card: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.11);
+  --radius-inner: 12px;
+  --radius-card: 14px;
+}
+
+@theme {
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+@theme inline {
+  /* Nouveaux noms */
+  --color-app: var(--bg-app);
+  --color-sidebar: var(--bg-sidebar);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-input: var(--bg-input);
+  --color-hover: var(--bg-hover);
+  --color-primary: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-hover);
+  --color-accent-text: var(--accent-text);
+  --color-accent-soft: var(--accent-soft);
+  --color-ok: var(--ok-text);
+  --color-ok-bg: var(--ok-bg);
+  --color-ok-border: var(--ok-border);
+  --color-warn: var(--warn-text);
+  --color-warn-bg: var(--warn-bg);
+  --color-warn-border: var(--warn-border);
+  --color-danger: var(--danger-text);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-border: var(--danger-border);
+  --color-line-subtle: var(--border-subtle);
+  --color-line: var(--border-default);
+  --color-line-hover: var(--border-hover);
+  --color-line-focus: var(--border-focus);
+
+  /* Anciens noms, redirigés */
+  --color-chrome-bg: var(--bg-app);
+  --color-chrome-panel: var(--bg-sidebar);
+  --color-chrome-surface: var(--bg-surface);
+  --color-chrome-elevated: var(--bg-elevated);
+  --color-chrome-hover: var(--bg-hover);
+  --color-text-primary: var(--text-primary);
+  --color-text-body: var(--text-body);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-accent-primary: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-on-primary: var(--accent-text);
+  --color-status-success: var(--ok-text);
+  --color-status-pending: var(--warn-text);
+  --color-status-warning: var(--danger-text);
+
+  /* Rayons */
+  --radius-card: var(--radius-lg);
+  --radius-modal: var(--radius-lg);
+  --radius-prompt: var(--radius-md);
+  --radius-inner: var(--radius-md);
+}
+
+/*
+ * Mode Terrain (ADR-038) : couleurs, police et chiffres d'avant T4.4, à l'identique ; seule la police Inter, désormais
+ * embarquée, s'applique aussi (accord de Nicolas, 16/12). Contraste ≥ 7:1.
+ */
+.terrain-theme {
+  --bg-app: #131314;
+  --bg-sidebar: #18191A;
+  --bg-surface: #1E1F20;
+  --bg-elevated: #282A2C;
+  --bg-hover: #333537;
+  --text-primary: #FFFFFF;
+  --text-body: #E3E3E3;
+  --text-secondary: #E3E3E3;
+  --text-muted: #9AA0A6;
+  --accent: #A8C7FA;
+  --accent-hover: #D3E3FD;
+  --accent-text: #041E49;
+  --ok-text: #81C995;
+  --warn-text: #FDD663;
+  --danger-text: #F28B82;
   --border-card: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.10);
+  --radius-inner: 16px;
+  --radius-card: 28px;
+  font-variant-numeric: normal;
 }
 
 body {
-  background-color: var(--color-chrome-bg);
-  color: var(--color-text-body);
+  background-color: var(--bg-app);
+  color: var(--text-body);
   font-family: var(--font-sans);
   font-size: 16px;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
+  /* Chiffres alignés partout (montants, quantités, taux, dates, numéros) ; le Mode Terrain garde les siens. */
+  font-variant-numeric: tabular-nums;
+}
+
+body:has(.terrain-theme) {
+  background-color: #131314;
 }
 
 /* Chiffres alignés obligatoires sur tous les montants */
@@ -54,124 +171,29 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* =========================================================
-   EFFET COMÈTE — GOOGLE CHROME MODE IA
-   Déclenchement unique au clic : 1 tour (360°) puis fondu.
-   Zéro effet permanent au repos.
-========================================================= */
-@property --ai-angle {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: true;
-}
-
-@keyframes aiBorderSpin {
-  0% {
-    --ai-angle: 0deg;
-  }
-  100% {
-    --ai-angle: 360deg;
-  }
-}
-
-@keyframes aiBorderFadeOnce {
-  0% { opacity: 0; }
-  10% { opacity: 1; }
-  82% { opacity: 1; }
-  100% { opacity: 0; }
-}
-
-@keyframes aiHaloFadeOnce {
-  0% { opacity: 0; }
-  12% { opacity: 0.65; }
-  78% { opacity: 0.5; }
-  100% { opacity: 0; }
-}
-
-.chrome-ai-glow {
-  position: relative;
-  z-index: 2;
-  isolation: isolate;
-}
-
-.chrome-ai-glow::before {
-  content: "";
-  position: absolute;
-  inset: -2px;
-  border-radius: inherit;
-  padding: 2px;
-  --ai-angle: 0deg;
-  background: conic-gradient(
-    from var(--ai-angle),
-    transparent 0%,
-    transparent 46%,
-    rgba(217, 101, 112, 0) 48%,
-    #D96570 60%,
-    #9B72CB 74%,
-    #4285F4 86%,
-    #D3E3FD 94%,
-    transparent 100%
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  pointer-events: none;
-  z-index: 2;
-  animation:
-    aiBorderSpin 1.05s cubic-bezier(0.35, 0, 0.25, 1) 1 forwards,
-    aiBorderFadeOnce 1.05s ease-out 1 forwards;
-}
-
-.chrome-ai-glow::after {
-  content: "";
-  position: absolute;
-  inset: -2px;
-  border-radius: inherit;
-  --ai-angle: 0deg;
-  background: conic-gradient(
-    from var(--ai-angle),
-    transparent 0%,
-    transparent 52%,
-    rgba(217, 101, 112, 0.35) 64%,
-    rgba(155, 114, 203, 0.45) 76%,
-    rgba(66, 133, 244, 0.55) 88%,
-    rgba(211, 227, 253, 0.65) 94%,
-    transparent 100%
-  );
-  filter: blur(2.5px);
-  opacity: 0;
-  pointer-events: none;
-  z-index: -1;
-  animation:
-    aiBorderSpin 1.05s cubic-bezier(0.35, 0, 0.25, 1) 1 forwards,
-    aiHaloFadeOnce 1.05s ease-out 1 forwards;
-}
-
-.chrome-ai-executing::after {
-  filter: blur(3.5px);
-}
-
-/* Accessibilité : désactivation de la rotation si l'utilisateur préfère moins d'animations */
+/* Mouvement coupé quand l'appareil le demande. */
 @media (prefers-reduced-motion: reduce) {
-  .chrome-ai-glow::before,
-  .chrome-ai-glow::after {
-    animation: none;
-    opacity: 0;
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
   }
 }
 
-/* Scrollbar Chrome Dark */
+/* Barre de défilement sobre */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #131314;
+  background: var(--bg-app);
 }
 ::-webkit-scrollbar-thumb {
-  background: #333537;
+  background: var(--bg-hover);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #4A4D50;
+  background: #3A3E47;
 }

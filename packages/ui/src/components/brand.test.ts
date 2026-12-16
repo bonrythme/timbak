@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import logoSvg from "../assets/timbak-logo.svg?raw";
+import markSvg from "../assets/timbak-mark.svg?raw";
 
-const read = (name: string) => readFileSync(new URL(`../assets/${name}`, import.meta.url), "utf8");
+const read = (name: string) => (name === "timbak-logo.svg" ? logoSvg : markSvg);
 
 describe("logo officiel (T4.4)", () => {
   for (const name of ["timbak-logo.svg", "timbak-mark.svg"]) {

@@ -1,6 +1,7 @@
 import { fieldMissionFromCache, summarizeReports, type FieldMissionDTO, type FieldReportDTO } from "@timbak/shared";
 import { terrainWhen } from "../planning/planning-text.js";
 import { useEffect, useState } from "react";
+import { Mark } from "../../components/brand.js";
 import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
 import { fieldMissionKey, offlineBanner, readThrough, useRefreshWhenOnline, type OfflineSession } from "../../offline/session.js";
 import { CaptureButtons } from "./CaptureButtons.js";
@@ -47,9 +48,12 @@ export function MissionTerrain(props: { api: ApiClient; offline: OfflineSession;
   const earlier = s ? earlierLabel(s.earlier) : null;
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-5 bg-chrome-bg p-6 pb-0">
+    <main className="terrain-theme mx-auto flex min-h-screen w-full max-w-md flex-col gap-5 bg-chrome-bg p-6 pb-0">
       <div className="flex items-center justify-between">
-        <p className="text-base font-semibold tracking-wide text-text-body">TIMBAK</p>
+        <p className="flex items-center gap-2 text-base font-semibold tracking-wide text-text-body">
+          <Mark size={20} decorative />
+          TIMBAK
+        </p>
         <p className="text-base text-text-body">{props.userName}</p>
       </div>
       {since !== null && <p role="status" className="text-base text-text-primary">{offlineBanner(since)}</p>}

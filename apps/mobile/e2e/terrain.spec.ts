@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type BrowserContextOptions, type Page } from "@playwright/test";
-import { API, ownAddress, checkReadable, FORBIDDEN_WORDS, lastCodeFor, uniqueEmail, watchErrors } from "./support.js";
+import { API, ownAddress, checkContrast, checkReadable, FORBIDDEN_WORDS, lastCodeFor, uniqueEmail, watchErrors } from "./support.js";
 
 /* T3.1 — Mode Terrain : code d'accès, mission ouverte directement, Photo et Vocal, contraste ≥ 7:1, déconnexion. */
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T3.1";
@@ -170,4 +170,43 @@ test("quitter la mission pendant les 5 s : la photo part quand même (rien ne se
     .poll(async () => ((await (await request.get(`${API}/missions/${missionId}/reports`, { headers })).json()) as unknown[]).length, { timeout: 10_000 })
     .toBe(1);
   expect(errors).toEqual([]);
+});
+
+test("T4.4 : le Mode Terrain garde ses couleurs, ses 2 boutons et son contraste ; seul le monogramme s'ajoute", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  const errors = watchErrors(page);
+  const { karim } = await adminWithMission(request);
+  await pair(page, karim.code);
+  await expect(page.getByRole("heading", { name: "Salle de bain Martin" })).toBeVisible();
+
+  const style = (loc: ReturnType<Page["locator"]>) =>
+    loc.evaluate((e) => {
+      const s = getComputedStyle(e);
+      return { bg: s.backgroundColor, color: s.color, border: s.borderTopColor, radius: s.borderTopLeftRadius, font: s.fontFamily };
+    });
+  const main = await style(page.locator("main"));
+  expect(main.bg).toBe("rgb(19, 19, 20)");
+  expect(main.font).toMatch(/^"?Inter/);
+  expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(19, 19, 20)");
+  const photo = await style(page.getByRole("button", { name: "Photo", exact: true }));
+  expect(photo).toMatchObject({ bg: "rgb(30, 31, 32)", color: "rgb(255, 255, 255)", border: "rgb(129, 201, 149)", radius: "20px" });
+  const vocal = await style(page.getByRole("button", { name: "Vocal", exact: true }));
+  expect(vocal).toMatchObject({ bg: "rgb(30, 31, 32)", color: "rgb(255, 255, 255)", border: "rgb(168, 199, 250)", radius: "20px" });
+  expect((await style(page.getByText("TIMBAK", { exact: true }))).color).toBe("rgb(227, 227, 227)");
+  // Toujours 2 boutons en bas, aucune barre latérale ; le monogramme est devant « TIMBAK ».
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await expect(page.locator("main [data-brand='mark']")).toHaveCount(1);
+  expect(await page.locator("main div.sticky button").count()).toBe(2);
+
+  // Point ambre de l'attente (hors ligne) : même teinte qu'avant.
+  await page.context().setOffline(true);
+  await page.getByLabel("Prendre une photo").setInputFiles({ name: "photo.jpg", mimeType: "image/jpeg", buffer: await bigJpeg(page) });
+  const dot = page.locator("main [role='status'] span.rounded-full").first();
+  await expect(dot).toBeVisible({ timeout: 15_000 });
+  expect(await dot.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(253, 214, 99)");
+  await page.context().setOffline(false);
+
+  expect(await checkContrast(page, 7, "main")).toEqual([]);
+  expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
+  expect(errors.filter((e) => !/ERR_INTERNET_DISCONNECTED|Failed to fetch|net::/.test(e))).toEqual([]);
 });
