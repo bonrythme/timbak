@@ -120,9 +120,13 @@ export const conservationLineText = (l: ConservationLine, pack: TradePack | null
 /** « le 15 janvier », « le 1er mars ». */
 export const purgeDayText = (purgeOn: string): string => `le ${dayMonth(purgeOn)}`;
 
-/** « Pour les garder, enregistrez-les sur votre ordinateur avant cette date, ou rouvrez la commande concernée. » */
-export const keepAdvice = (pack: TradePack | null): string =>
-  `Pour les garder, enregistrez-les sur votre ordinateur avant cette date, ou rouvrez ${the(pack)} ${pack === "COMMANDE" || pack === "INTERVENTION" || pack === null ? "concernée" : "concerné"}.`;
+/** « Pour les garder, enregistrez-les sur votre ordinateur avant cette date[, ou rouvrez la commande concernée]. » */
+export function keepAdvice(lines: readonly Pick<ConservationLine, "kind">[], pack: TradePack | null): string {
+  const base = "Pour les garder, enregistrez-les sur votre ordinateur avant cette date";
+  // Rouvrir ne garde que les photos et vocaux d'une mission (revue Fable, petit 4).
+  if (!lines.some((l) => l.kind === "PHOTOS" || l.kind === "VOCAUX")) return `${base}.`;
+  return `${base}, ou rouvrez ${the(pack)} ${pack === "COMMANDE" || pack === "INTERVENTION" || pack === null ? "concernée" : "concerné"}.`;
+}
 
 const verb = (plural: boolean, feminine: boolean) => `${plural ? "seront" : "sera"} effacé${feminine ? "e" : ""}${plural ? "s" : ""}`;
 
@@ -148,7 +152,7 @@ export function noticeEmail(lines: readonly ConservationLine[], purgeOn: string,
       "",
       items,
       "",
-      `Rien à faire si ces fichiers ne vous servent plus. ${keepAdvice(pack)}`,
+      `Rien à faire si ces fichiers ne vous servent plus. ${keepAdvice(lines, pack)}`,
       "",
       "Vos factures, avoirs et devis signés ne sont jamais effacés.",
       "",

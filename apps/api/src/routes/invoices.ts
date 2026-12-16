@@ -90,6 +90,7 @@ class TrialRollback extends Error {
 
 const STATUS: Record<string, number> = {
   INTROUVABLE: 404,
+  CLIENT_ANONYMISE: 409,
   CLIENT_INTROUVABLE: 400,
   ARTICLE_INTROUVABLE: 400,
   TOTAL_TROP_GRAND: 400,

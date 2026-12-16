@@ -4,13 +4,14 @@ import type { Tx } from "./org-context.js";
 import { createPendingAction, rejectPendingAction } from "./pending-actions.js";
 import { getQuote, getQuotePdf } from "./quotes.js";
 import { clients, organizations, pendingActions, quotes, users } from "./schema/index.js";
+import { isClientAnonymized } from "./anonymize.js";
 
 /**
  * Envoi d'un devis signé au client (T2.2 étape 2, ADR-027). Le dirigeant prépare l'envoi ; il part seulement par
  * le moteur d'actions (validation par un ADMIN, délai d'annulation de 5 s). Le PDF n'est jamais recopié dans
  * l'action : seule son empreinte l'est, revérifiée par l'exécuteur au moment de l'envoi.
  */
-export type QuoteEmailError = "INTROUVABLE" | "PAS_ENVOYABLE" | "ENVOI_EN_COURS";
+export type QuoteEmailError = "INTROUVABLE" | "PAS_ENVOYABLE" | "ENVOI_EN_COURS" | "CLIENT_ANONYMISE";
 const SENDABLE = new Set(["SIGNE", "ACCEPTE"]);
 
 export async function getQuoteEmailDraft(tx: Tx, id: string, today: string, userId: string): Promise<QuoteEmailDraft | { error: QuoteEmailError }> {
@@ -53,6 +54,7 @@ export async function prepareQuoteEmail(
   const [q] = await tx.select({ status: quotes.status, number: quotes.number, total: quotes.totalTtcCents, clientId: quotes.clientId }).from(quotes).where(eq(quotes.id, input.quoteId)).for("update");
   if (!q) return { error: "INTROUVABLE" };
   if (!SENDABLE.has(q.status) || !q.number || q.total === null) return { error: "PAS_ENVOYABLE" };
+  if (await isClientAnonymized(tx, q.clientId)) return { error: "CLIENT_ANONYMISE" };
   const previous = await tx
     .select({ id: pendingActions.id, status: pendingActions.status })
     .from(pendingActions)

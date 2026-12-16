@@ -68,8 +68,11 @@ describe("avis de conservation (T4.3 1b, ADR-048)", () => {
     const s = await signup(t);
     const other = await signup(t);
     const [m] = await owner.db.execute<{ id: string }>(sql`insert into missions (organization_id, title, status, started_at, closed_at, created_by)
-      values (${s.orgId}, 'Salle de bain Payet', 'TERMINEE', now(), now(), ${s.userId}) returning id`);
-    const items = [{ kind: "PHOTOS", id: m!.id, count: 4, dueOn: "2027-01-10" }];
+      values (${s.orgId}, 'Salle de bain Payet', 'COMMENCEE', '2023-12-01', null, ${s.userId}) returning id`);
+    await owner.db.execute(sql`insert into field_reports (id, organization_id, mission_id, author_id, kind, mime, byte_size, sha256, captured_at, received_at)
+      values (${crypto.randomUUID()}, ${s.orgId}, ${m!.id}, ${s.userId}, 'PHOTO', 'image/jpeg', 1000, ${Buffer.alloc(32, 1)}, '2023-12-01', '2023-12-01')`);
+    await owner.db.execute(sql`update missions set status = 'TERMINEE', closed_at = '2023-12-20' where id = ${m!.id}`);
+    const items = [{ kind: "PHOTOS", id: m!.id, count: 1, dueOn: "2026-12-20" }];
     const [n] = await owner.db.execute<{ id: string }>(sql`insert into conservation_notices (organization_id, created_on, purge_on, items)
       values (${s.orgId}, '2026-12-16', '2027-01-15', ${JSON.stringify(items)}::jsonb) returning id`);
     const expected = [{ id: n!.id, purgeOn: "2027-01-15", lines: [{ ...items[0], label: "Salle de bain Payet" }] }];
@@ -78,6 +81,9 @@ describe("avis de conservation (T4.3 1b, ADR-048)", () => {
     expect((await req(t, "GET", "/conservation", s.field)).statusCode).toBe(403);
     expect((await req(t, "GET", "/conservation", other.token)).json()).toEqual([]);
     expect((await req(t, "GET", "/home", other.token)).json().conservation).toEqual([]);
+    // Mission rouverte : la ligne disparaît tout de suite de la carte (revue Fable, petit 6).
+    await owner.db.execute(sql`update missions set status = 'COMMENCEE', closed_at = null where id = ${m!.id}`);
+    expect((await req(t, "GET", "/conservation", s.token)).json()).toEqual([{ ...expected[0], lines: [] }]);
   });
 });
 

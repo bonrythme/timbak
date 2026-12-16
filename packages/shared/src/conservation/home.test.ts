@@ -45,3 +45,11 @@ describe("carte d'accueil des avis de conservation", () => {
     expect(hidden.map((c) => c.subjects)).toEqual([["avis:n2"]]);
   });
 });
+
+describe("conseil pour garder (revue Fable, petit 4)", () => {
+  it("rouvrir seulement quand l'avis contient des photos ou des vocaux", async () => {
+    const { keepAdvice } = await import("./conservation.js");
+    expect(keepAdvice([{ kind: "PHOTOS" }], "COMMANDE")).toBe("Pour les garder, enregistrez-les sur votre ordinateur avant cette date, ou rouvrez la commande concernée.");
+    expect(keepAdvice([{ kind: "DOSSIER" }, { kind: "DOCUMENT" }], "CHANTIER")).toBe("Pour les garder, enregistrez-les sur votre ordinateur avant cette date.");
+  });
+});

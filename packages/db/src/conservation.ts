@@ -127,10 +127,17 @@ export async function createNotice(tx: Tx, items: readonly ConservationItem[], t
 
 export const MAX_NOTICE_EMAILS = 30;
 
-/** Résultat d'un envoi : parti → ENVOYE ; sinon un essai de plus (ABANDON au 30e). */
-export async function markNoticeEmail(tx: Tx, id: string, sent: boolean, now: Date): Promise<NoticeRow["emailStatus"]> {
+/**
+ * Résultat d'un envoi : parti → ENVOYE, et la date annoncée repoussée à « jour de l'email + 30 » si l'email part en
+ * retard (revue Fable, petit 3) ; sinon un essai de plus. Au 30e : ABANDON et avis annulé, ses éléments repartent dans
+ * l'avis suivant avec un nouveau délai de 30 jours (revue Fable I3).
+ */
+export async function markNoticeEmail(tx: Tx, id: string, sent: boolean, now: Date, today: string): Promise<NoticeRow["emailStatus"]> {
   if (sent) {
-    await tx.update(conservationNotices).set({ emailStatus: "ENVOYE", emailedAt: now }).where(eq(conservationNotices.id, id));
+    await tx
+      .update(conservationNotices)
+      .set({ emailStatus: "ENVOYE", emailedAt: now, purgeOn: sql`greatest(${conservationNotices.purgeOn}, ${addDays(today, NOTICE_DAYS)}::date)` })
+      .where(eq(conservationNotices.id, id));
     return "ENVOYE";
   }
   const [r] = await tx
@@ -138,6 +145,7 @@ export async function markNoticeEmail(tx: Tx, id: string, sent: boolean, now: Da
     .set({
       emailAttempts: sql`least(${conservationNotices.emailAttempts} + 1, ${MAX_NOTICE_EMAILS})`,
       emailStatus: sql`case when ${conservationNotices.emailAttempts} + 1 >= ${MAX_NOTICE_EMAILS} then 'ABANDON' else 'ECHEC' end`,
+      cancelledAt: sql`case when ${conservationNotices.emailAttempts} + 1 >= ${MAX_NOTICE_EMAILS} then ${now.toISOString()}::timestamptz else null end`,
     })
     .where(eq(conservationNotices.id, id))
     .returning({ s: conservationNotices.emailStatus });
@@ -261,9 +269,15 @@ export async function activeAdminEmails(tx: Tx): Promise<string[]> {
   return rows.map((r) => r.email);
 }
 
-/** Avis ouverts prêts à afficher (accueil, écran « Ce qui sera effacé ») : dirigeant seul, libellés du moment. */
-export async function conservationForScreen(tx: Tx): Promise<{ id: string; purgeOn: string; lines: ConservationLine[] }[]> {
+/**
+ * Avis ouverts prêts à afficher (accueil, écran « Ce qui sera effacé ») : dirigeant seul, libellés du moment, et
+ * seulement les éléments encore dus (une mission rouverte disparaît tout de suite de la carte, revue Fable petit 6).
+ */
+export async function conservationForScreen(tx: Tx, today: string, territory: Territory): Promise<{ id: string; purgeOn: string; lines: ConservationLine[] }[]> {
+  const notices = await openNotices(tx);
+  if (notices.length === 0) return [];
+  const due = new Set((await listConservationDue(tx, today, territory)).map(key));
   const out: { id: string; purgeOn: string; lines: ConservationLine[] }[] = [];
-  for (const n of await openNotices(tx)) out.push({ id: n.id, purgeOn: n.purgeOn, lines: await noticeLines(tx, n.items) });
+  for (const n of notices) out.push({ id: n.id, purgeOn: n.purgeOn, lines: await noticeLines(tx, n.items.filter((i) => due.has(key(i)))) });
   return out;
 }

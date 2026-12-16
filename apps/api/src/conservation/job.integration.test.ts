@@ -62,8 +62,57 @@ describe("runConservation", () => {
     expect(await reportsLeft(m.id)).toBe(1);
     email.fail = false;
     expect(await run(o, "2027-01-21", email)).toMatchObject({ emailsEnvoyes: 1, photos: 0 });
+    // La date annoncée suit l'email parti en retard (revue Fable, petit 3).
+    expect((await notices(o))[0]!.purgeOn).toBe("2027-02-20");
     expect((await run(o, "2027-02-19", email)).photos).toBe(0);
     expect((await run(o, "2027-02-20", email)).photos).toBe(1);
+  });
+
+  it("30 échecs : avis abandonné et annulé ; les éléments repartent dans un nouvel avis la semaine suivante (revue Fable I3)", async () => {
+    const o = await seedOrg(owner, "Nuit abandon");
+    const m = await seedMission(owner, o, { photos: 1, closedAt: at("2023-12-01") });
+    const email = failingSender();
+    for (let d = 0; d < 30; d++) await run(o, new Date(Date.UTC(2026, 11, 16 + d)).toISOString().slice(0, 10), email);
+    const [first] = await notices(o);
+    expect(first).toMatchObject({ emailStatus: "ABANDON", emailAttempts: 30 });
+    expect(first!.cancelledAt).not.toBeNull();
+    email.fail = false;
+    expect(await run(o, "2027-01-20", email)).toMatchObject({ avisCrees: 1, emailsEnvoyes: 1, photos: 0 });
+    expect(await reportsLeft(m.id)).toBe(1);
+    expect((await run(o, "2027-02-19", email)).photos).toBe(1);
+  });
+
+  it("deux dirigeants, un email refusé : l'avis compte comme parti, personne n'est relancé chaque nuit (revue Fable, petit 1)", async () => {
+    const o = await seedOrg(owner, "Nuit deux");
+    await owner.db.execute(sql`insert into users (organization_id, email, display_name, role) values (${o.orgId}, ${`refus-${crypto.randomUUID().slice(0, 8)}@exemple.fr`}, 'Associé', 'ADMIN')`);
+    await seedMission(owner, o, { photos: 1, closedAt: at("2023-12-01") });
+    const sent: string[] = [];
+    const email: EmailSender = {
+      async sendLoginCode() {},
+      async sendEmail(msg) {
+        if (msg.to.startsWith("refus-")) return { ok: false, outcome: "ERREUR" };
+        sent.push(msg.to);
+        return { ok: true };
+      },
+    };
+    expect(await run(o, "2026-12-16", email)).toMatchObject({ emailsEnvoyes: 1 });
+    await run(o, "2026-12-17", email);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("deux passages en même temps : un seul avis (revue Fable, petit 2)", async () => {
+    const o = await seedOrg(owner, "Nuit double");
+    await seedMission(owner, o, { photos: 1, closedAt: at("2023-12-01") });
+    await Promise.all([run(o, "2026-12-16"), run(o, "2026-12-16")]);
+    expect(await notices(o)).toHaveLength(1);
+  });
+
+  it("dossier rangé depuis 3 ans dont la mission est encore ouverte : l'entreprise est bien traitée la nuit (revue Fable I4)", async () => {
+    const o = await seedOrg(owner, "Nuit dossier");
+    const c = await seedClient(owner, o);
+    const m = await seedMission(owner, o, { closedAt: null });
+    await seedFolder(owner, o, { clientId: c, missionId: m.id, archivedAt: at("2023-11-01"), receivedAt: at("2023-10-01") });
+    expect(await listOrgsWithConservationWork(app.db, at("2026-12-16"))).toContain(o.orgId);
   });
 
   it("mission rouverte après l'avis : avis annulé, rien effacé", async () => {

@@ -426,7 +426,7 @@ export function folderRoutes(app: FastifyInstance, deps: FolderDeps): void {
 
   // ——— Envoi du lien par email (niveau 2) ———
 
-  const DRAFT_STATUS: Record<string, number> = { INTROUVABLE: 404, DOSSIER_RANGE: 409, RIEN_A_DEMANDER: 409, ENVOI_EN_COURS: 409, LIEN_MANQUANT: 400 };
+  const DRAFT_STATUS: Record<string, number> = { INTROUVABLE: 404, DOSSIER_RANGE: 409, RIEN_A_DEMANDER: 409, ENVOI_EN_COURS: 409, LIEN_MANQUANT: 400, CLIENT_ANONYMISE: 409 };
 
   /** Texte proposé : modèle fixe, adresse de la fiche client, pièces encore à demander, repère du lien. */
   app.get<{ Params: { id: string } }>("/folders/:id/email-draft", { config: ADMIN_ONLY }, async (req, reply) => {

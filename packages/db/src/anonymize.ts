@@ -9,6 +9,13 @@ import { auditLogs } from "./schema/index.js";
  * et leurs copies figées restent tels quels (obligation légale) ; tout le reste qui nomme le client est vidé ou
  * renommé. Refus si une facture reste à payer, si une mission est ouverte ou si un envoi part dans les 5 secondes.
  */
+/** Client anonymisé (ADR-048) : plus aucun envoi préparé pour lui, sa fiche reste figée. */
+export async function isClientAnonymized(tx: Tx, clientId: string | null): Promise<boolean> {
+  if (!clientId) return false;
+  const [c] = await tx.execute<{ a: boolean }>(sql`select anonymized_at is not null as a from clients where id = ${clientId} and organization_id = ${ORG}`);
+  return c?.a ?? false;
+}
+
 export type AnonymizeError = "INTROUVABLE" | "FACTURE_EN_COURS" | "MISSION_EN_COURS" | "ACTION_EN_COURS";
 const ORG = sql`nullif(current_setting('app.org_id', true), '')::uuid`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -18,7 +25,7 @@ const ERASED_TRANSCRIPT = "Texte effacé (client anonymisé).";
 function actionsOfClient(clientId: string, requestIds: string[], statuses: string[]) {
   const reqs = requestIds.length ? sql`(${sql.join(requestIds.map((r) => sql`${r}::uuid`), sql`, `)})` : sql`(null::uuid)`;
   return sql`
-    select a.id from pending_actions a
+    select a.id, a.status::text as status from pending_actions a
     where a.organization_id = ${ORG} and a.status::text in (${sql.join(statuses.map((s) => sql`${s}`), sql`, `)}) and (
       (a.kind = 'QUOTE_EMAIL' and exists (select 1 from quotes q where q.id = (a.payload->>'quoteId')::uuid and q.client_id = ${clientId}))
       or (a.kind in ('INVOICE_EMAIL', 'INVOICE_REMINDER') and exists (select 1 from invoices i where i.id = (a.payload->>'invoiceId')::uuid and i.client_id = ${clientId}))
@@ -43,9 +50,9 @@ export async function anonymizeClient(tx: Tx, clientId: string, ctx: { userId: s
         - coalesce((select sum(a.total_ttc_cents) from invoices a where a.credited_invoice_id = i.id and a.kind = 'AVOIR' and a.status = 'EMISE'), 0)
         - coalesce((select sum(case when p.cancels_payment_id is null then p.amount_cents else -p.amount_cents end) from invoice_payments p where p.invoice_id = i.id), 0) > 0`);
   if ((due?.n ?? 0) > 0) return { error: "FACTURE_EN_COURS" };
-  const [open] = await tx.execute<{ n: number }>(sql`
+  const [openMissions] = await tx.execute<{ n: number }>(sql`
     select count(*)::int as n from missions where organization_id = ${ORG} and client_id = ${clientId} and status in ('A_FAIRE', 'COMMENCEE')`);
-  if ((open?.n ?? 0) > 0) return { error: "MISSION_EN_COURS" };
+  if ((openMissions?.n ?? 0) > 0) return { error: "MISSION_EN_COURS" };
 
   // Demandes du client : rattachées, ou non rattachées venues de la même adresse.
   const requests = await tx.execute<{ id: string }>(sql`
@@ -53,8 +60,10 @@ export async function anonymizeClient(tx: Tx, clientId: string, ctx: { userId: s
       and (client_id = ${clientId} or (client_id is null and ${c.email}::text is not null and lower(contact_email) = lower(${c.email}::text)))
     for update`);
   const requestIds = requests.map((r) => r.id);
-  const busy = await tx.execute(actionsOfClient(clientId, requestIds, ["APPROVED", "EXECUTING"]));
-  if (busy.length > 0) return { error: "ACTION_EN_COURS" };
+  // Verrou sur toutes les actions du client pas encore terminées (revue Fable I1) : une validation sur un autre
+  // appareil attend la fin de l'anonymisation, ou l'anonymisation la voit et refuse.
+  const open = await tx.execute<{ id: string; status: string }>(sql`${actionsOfClient(clientId, requestIds, ["PENDING_APPROVAL", "APPROVED", "EXECUTING"])} for update of a`);
+  if (open.some((a) => a.status !== "PENDING_APPROVAL")) return { error: "ACTION_EN_COURS" };
 
   // 1) Fiche client (d'abord : les déclencheurs suivants vérifient l'anonymisation).
   await tx.execute(sql`
@@ -72,9 +81,15 @@ export async function anonymizeClient(tx: Tx, clientId: string, ctx: { userId: s
   }
   if (missions.length > 0) {
     const ids = sql`(${sql.join(missions.map((m) => sql`${m.id}::uuid`), sql`, `)})`;
-    await tx.execute(sql`
+    // Compté : une ligne non modifiée (droits) ferait mentir l'écran (revue Fable C1).
+    const [want] = await tx.execute<{ n: number }>(sql`
+      select count(*)::int as n from field_report_transcripts t join field_reports r on r.id = t.report_id and r.organization_id = t.organization_id
+      where t.organization_id = ${ORG} and r.mission_id in ${ids} and t.text is not null and t.text <> ${ERASED_TRANSCRIPT}`);
+    const done = await tx.execute(sql`
       update field_report_transcripts t set text = ${ERASED_TRANSCRIPT}
-      from field_reports r where r.id = t.report_id and r.organization_id = ${ORG} and r.mission_id in ${ids} and t.text is not null`);
+      from field_reports r where r.id = t.report_id and r.organization_id = ${ORG} and r.mission_id in ${ids} and t.text is not null and t.text <> ${ERASED_TRANSCRIPT}
+      returning t.report_id`);
+    if (done.length !== (want?.n ?? 0)) throw new Error("anonymizeClient : textes des vocaux non effacés");
     await tx.execute(sql`update mission_suggestions set summary = '—' where organization_id = ${ORG} and mission_id in ${ids} and summary <> '—'`);
   }
 
@@ -89,7 +104,7 @@ export async function anonymizeClient(tx: Tx, clientId: string, ctx: { userId: s
 
   // 4) Brouillons de devis et de factures : adresse du chantier et note (les pièces émises ne changent jamais).
   await tx.execute(sql`update quotes set site = null, note = null where organization_id = ${ORG} and client_id = ${clientId} and status = 'BROUILLON'`);
-  await tx.execute(sql`update invoices set site = null, note = null where organization_id = ${ORG} and client_id = ${clientId} and status = 'BROUILLON'`);
+  await tx.execute(sql`update invoices set site = null, note = null, purchase_order = null where organization_id = ${ORG} and client_id = ${clientId} and status = 'BROUILLON'`);
 
   // 5) Dossiers : titre, liens coupés, motifs ; les pièces gardent leur durée normale.
   const folders = await tx.execute<{ id: string }>(sql`select id from folders where organization_id = ${ORG} and client_id = ${clientId}`);
@@ -107,7 +122,7 @@ export async function anonymizeClient(tx: Tx, clientId: string, ctx: { userId: s
   for (const d of docs) await tx.execute(sql`update external_documents set title = ${anonymizedDocumentTitle(d.id)}, updated_at = now() where id = ${d.id}`);
 
   // 7) Envois encore à valider : vidés puis mis à l'écart.
-  for (const a of await tx.execute<{ id: string }>(actionsOfClient(clientId, requestIds, ["PENDING_APPROVAL"]))) await eraseAndWithdrawPendingAction(tx, a.id);
+  for (const a of open) if (!(await eraseAndWithdrawPendingAction(tx, a.id))) throw new Error("anonymizeClient : envoi non retiré");
 
   await tx.insert(auditLogs).values({ organizationId: ORG, userId: ctx.userId, action: "CLIENT_ANONYMIZED", entityType: "CLIENT", entityId: clientId, at: ctx.now });
   return { ok: true };

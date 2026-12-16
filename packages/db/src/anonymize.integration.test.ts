@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { anonymizeClient } from "./anonymize.js";
+import { claimRouting, claimTranscript, ensureTranscript, saveRouting, saveTranscript } from "./field-ai.js";
+import { prepareQuoteEmail } from "./quote-email.js";
 import { withOrgContext, type ContextRole } from "./org-context.js";
 import { approvePendingAction, createPendingAction } from "./pending-actions.js";
 import { insertClientRequest } from "./requests.js";
@@ -45,7 +47,93 @@ async function mission(o: SeededOrg, clientId: string, status: "A_FAIRE" | "COMM
   ).id;
 }
 
+/** Vocal mis par écrit (texte qui nomme le client) et sa proposition, sur une mission terminée de ce client. */
+async function vocal(o: SeededOrg, m: string): Promise<string> {
+  const r = crypto.randomUUID();
+  await owner.db.execute(sql`insert into field_reports (id, organization_id, mission_id, author_id, kind, mime, byte_size, duration_ms, sha256, captured_at, received_at)
+    values (${r}, ${o.orgId}, ${m}, ${o.fieldId}, 'VOCAL', 'audio/webm', 1000, 3000, ${Buffer.alloc(32, 1)}, now(), now())`);
+  await as(o, "SYSTEM", async (tx) => {
+    await ensureTranscript(tx, r);
+    await claimTranscript(tx, r, new Date());
+    await saveTranscript(tx, r, { text: "Mme Payet au 3 rue des Lilas veut aussi une clôture.", audioSeconds: 3 }, new Date());
+    const c = await claimRouting(tx, r, new Date());
+    await saveRouting(tx, c!, { intent: "OPPORTUNITE", summary: "Clôture chez Mme Payet", statusHint: null, incident: false, catalogItemId: null });
+  });
+  return r;
+}
+
 describe("anonymiser un client", () => {
+  it("efface aussi : vocaux, propositions, emails reçus, dossiers, documents, brouillons, envois de devis à valider (sous ADMIN)", async () => {
+    const inv = await paidInvoice(A);
+    const m = await mission(A, inv.clientId, "COMMENCEE");
+    const r = await vocal(A, m);
+    await owner.db.execute(sql`update missions set status = 'TERMINEE', closed_at = now() where id = ${m}`);
+    const req = await as(A, "SYSTEM", (tx) =>
+      insertClientRequest(tx, { source: "EMAIL", receivedAt: NOW, contact: { name: "Mme Payet", email: "PAYET@exemple.fr", phone: null, address: null }, wanted: "Une clôture.", form: null, wishedKind: "ASAP", wishedDate: null, wishedFrom: "2026-12-16", wishedTo: "2026-12-30", readingState: "LUE" }).then((x) => x.id),
+    );
+    await owner.db.execute(sql`insert into inbound_emails (organization_id, message_id, raw, request_id) values (${A.orgId}, ${`<${crypto.randomUUID()}@x>`}, '{"text":"Bonjour, Mme Payet"}'::jsonb, ${req})`);
+    const [f] = await owner.db.execute<{ id: string }>(sql`insert into folders (organization_id, client_id, title, opened_by) values (${A.orgId}, ${inv.clientId}, 'Aide Payet', ${A.adminId}) returning id`);
+    const [p] = await owner.db.execute<{ id: string }>(sql`insert into folder_pieces (organization_id, folder_id, position, label, accept, redo_reason) values (${A.orgId}, ${f!.id}, 1, 'Avis d''imposition', 'LES_DEUX', 'Nom de Mme Payet illisible') returning id`);
+    await owner.db.execute(sql`insert into folder_links (organization_id, folder_id, token_sha256, key_version, expires_at, created_by) values (${A.orgId}, ${f!.id}, ${crypto.randomUUID().replace(/-/g, "").repeat(2)}, 1, now() + interval '30 days', ${A.adminId})`);
+    const [d] = await owner.db.execute<{ id: string }>(sql`insert into external_documents (organization_id, title, client_id, page_count, created_by) values (${A.orgId}, 'Contrat Payet', ${inv.clientId}, 1, ${A.adminId}) returning id`);
+    const [qd] = await owner.db.execute<{ id: string }>(sql`insert into quotes (organization_id, client_id, site, note, validity_days, created_by) values (${A.orgId}, ${inv.clientId}, '1 chemin Payet', 'Portail', 30, ${A.adminId}) returning id`);
+    const [signed] = await owner.db.execute<{ id: string; number: string }>(sql`select id, number from quotes where client_id = ${inv.clientId} and status <> 'BROUILLON'`);
+    const send = await as(A, "ADMIN", (tx) =>
+      prepareQuoteEmail(tx, { orgId: A.orgId, userId: A.adminId, quoteId: signed!.id, req: { to: "payet@exemple.fr", subject: "Devis", text: "Bonjour Mme Payet", saveEmailOnClient: false } } as never),
+    );
+    expect(send).toHaveProperty("actionId");
+
+    expect(await anonymize(A, inv.clientId)).toEqual({ ok: true });
+
+    expect(await one(sql`select text from field_report_transcripts where report_id = ${r}`)).toEqual({ text: "Texte effacé (client anonymisé)." });
+    expect(await one(sql`select summary from mission_suggestions where report_id = ${r}`)).toEqual({ summary: "—" });
+    expect(await one(sql`select contact_email, wanted from client_requests where id = ${req}`)).toEqual({ contact_email: null, wanted: "" });
+    expect(await one(sql`select raw from inbound_emails where request_id = ${req}`)).toEqual({ raw: null });
+    expect(String((await one<{ title: string }>(sql`select title from folders where id = ${f!.id}`)).title)).toMatch(/^Dossier #/);
+    expect(await one(sql`select redo_reason from folder_pieces where id = ${p!.id}`)).toEqual({ redo_reason: null });
+    expect(await one(sql`select count(*)::int as n from folder_links where folder_id = ${f!.id} and revoked_at is null`)).toEqual({ n: 0 });
+    expect(String((await one<{ title: string }>(sql`select title from external_documents where id = ${d!.id}`)).title)).toMatch(/^Document #/);
+    expect(await one(sql`select site, note from quotes where id = ${qd!.id}`)).toEqual({ site: null, note: null });
+    expect(await one(sql`select status, payload from pending_actions where id = ${(send as { actionId: string }).actionId}`)).toEqual({ status: "REJECTED", payload: { efface: true } });
+  });
+
+  it("fiche figée en base ; aucun envoi préparé ensuite ; texte d'un vocal jamais effacé hors anonymisation", async () => {
+    const inv = await paidInvoice(A);
+    const m = await mission(A, inv.clientId, "COMMENCEE");
+    const r = await vocal(A, m);
+    await expect(as(A, "ADMIN", (tx) => tx.execute(sql`update field_report_transcripts set text = 'Texte effacé (client anonymisé).' where report_id = ${r}`))).rejects.toThrow();
+    await owner.db.execute(sql`update missions set status = 'TERMINEE', closed_at = now() where id = ${m}`);
+    expect(await anonymize(A, inv.clientId)).toEqual({ ok: true });
+    await expect(as(A, "ADMIN", (tx) => tx.execute(sql`update clients set email = 'payet@exemple.fr' where id = ${inv.clientId}`))).rejects.toThrow();
+    await expect(as(A, "ADMIN", (tx) => tx.execute(sql`update clients set archived_at = null where id = ${inv.clientId}`))).rejects.toThrow();
+    const [signed] = await owner.db.execute<{ id: string }>(sql`select id from quotes where client_id = ${inv.clientId} and status <> 'BROUILLON'`);
+    const send = await as(A, "ADMIN", (tx) =>
+      prepareQuoteEmail(tx, { orgId: A.orgId, userId: A.adminId, quoteId: signed!.id, req: { to: "payet@exemple.fr", subject: "Devis", text: "Bonjour", saveEmailOnClient: true } } as never),
+    );
+    expect(send).toEqual({ error: "CLIENT_ANONYMISE" });
+    expect(await one(sql`select email from clients where id = ${inv.clientId}`)).toEqual({ email: null });
+  });
+
+  it("validation sur un autre appareil pendant l'anonymisation : refus, rien ne part au nom du client effacé", async () => {
+    const inv = await paidInvoice(A);
+    const payload = { invoiceId: inv.invoiceId, invoiceNumber: inv.number, pdfSha256: "a".repeat(64), totalTtcCents: 10800, to: "payet@exemple.fr", subject: "Facture", text: "Bonjour Mme Payet" };
+    const a = await as(A, "ADMIN", (tx) => createPendingAction(tx, { orgId: A.orgId, kind: "INVOICE_EMAIL", payload, source: "dirigeant" }));
+    // Le téléphone valide et garde son verrou pendant que l'ordinateur anonymise.
+    let release!: () => void;
+    const held = new Promise<void>((res) => (release = res));
+    const approving = as(A, "ADMIN", async (tx) => {
+      await approvePendingAction(tx, { id: a.id, userId: A.adminId, payloadSha256: a.payloadSha256, now: new Date(), approvalId: crypto.randomUUID() });
+      await held;
+    });
+    await new Promise((res) => setTimeout(res, 100));
+    const anon = anonymize(A, inv.clientId);
+    await new Promise((res) => setTimeout(res, 100));
+    release();
+    await approving;
+    expect(await anon).toEqual({ error: "ACTION_EN_COURS" });
+    expect(await one(sql`select anonymized_at from clients where id = ${inv.clientId}`)).toEqual({ anonymized_at: null });
+  });
+
   it("vide la fiche, les missions, les demandes et les envois à valider ; facture et devis signé intacts ; une seule trace", async () => {
     const inv = await paidInvoice(A);
     const m = await mission(A, inv.clientId, "TERMINEE");

@@ -236,7 +236,6 @@ describe("garde-fou RLS", () => {
       "external_documents.folder_file_id",
       "external_documents.id",
       "external_documents.organization_id",
-      "missions.client_id",
       "missions.closed_at",
       "missions.id",
       "missions.organization_id",

@@ -28,7 +28,9 @@ ALTER TABLE "clients" ADD CONSTRAINT "clients_anonymized_archived" CHECK ("clien
 -- T4.3 1b (ADR-048). Avis de conservation : le dirigeant lit, les tâches de fond (SYSTEM) créent et mettent à jour ;
 -- rien ne se supprime. Le salarié n'a aucune ligne.
 GRANT SELECT, INSERT ON conservation_notices TO timbak_app;--> statement-breakpoint
-GRANT UPDATE (email_status, email_attempts, emailed_at, cancelled_at, done_at) ON conservation_notices TO timbak_app;--> statement-breakpoint
+GRANT UPDATE (email_status, email_attempts, emailed_at, purge_on, cancelled_at, done_at) ON conservation_notices TO timbak_app;--> statement-breakpoint
+-- Un seul avis par entreprise et par jour, même si deux passages de nuit se croisent (revue Fable, petit 2).
+CREATE UNIQUE INDEX conservation_notices_org_day_uq ON conservation_notices (organization_id, created_on);--> statement-breakpoint
 ALTER TABLE conservation_notices ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE conservation_notices FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TRIGGER conservation_notices_no_truncate BEFORE TRUNCATE ON conservation_notices FOR EACH STATEMENT EXECUTE FUNCTION quotes_append_only();--> statement-breakpoint
@@ -77,9 +79,41 @@ BEGIN
 END
 $$;--> statement-breakpoint
 GRANT UPDATE (summary) ON mission_suggestions TO timbak_app;--> statement-breakpoint
+-- Anonymisation (ADR-048, revue Fable C1) : le dirigeant peut seulement remplacer le texte d'un vocal mis par écrit
+-- par la phrase d'effacement, et seulement quand le client de la mission est anonymisé.
+CREATE POLICY admin_erase ON field_report_transcripts FOR UPDATE TO timbak_app
+  USING (organization_id = nullif(current_setting('app.org_id', true), '')::uuid AND current_setting('app.role', true) = 'ADMIN')
+  WITH CHECK (organization_id = nullif(current_setting('app.org_id', true), '')::uuid AND current_setting('app.role', true) = 'ADMIN');--> statement-breakpoint
+CREATE FUNCTION field_transcript_erase_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF coalesce(current_setting('app.role', true), '') <> 'ADMIN' THEN
+    RETURN NEW;
+  END IF;
+  IF (to_jsonb(NEW) - 'text') IS DISTINCT FROM (to_jsonb(OLD) - 'text') OR NEW.text IS DISTINCT FROM 'Texte effacé (client anonymisé).'
+     OR NOT EXISTS (SELECT 1 FROM field_reports r JOIN missions m ON m.organization_id = r.organization_id AND m.id = r.mission_id
+                      JOIN clients c ON c.organization_id = m.organization_id AND c.id = m.client_id
+                    WHERE r.organization_id = NEW.organization_id AND r.id = NEW.report_id AND c.anonymized_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'field_report_transcripts : le texte ne s''efface qu''à l''anonymisation du client';
+  END IF;
+  RETURN NEW;
+END
+$$;--> statement-breakpoint
+CREATE TRIGGER field_report_transcripts_erase_guard BEFORE UPDATE ON field_report_transcripts FOR EACH ROW EXECUTE FUNCTION field_transcript_erase_guard();--> statement-breakpoint
+ALTER TABLE field_report_transcripts ENABLE ALWAYS TRIGGER field_report_transcripts_erase_guard;--> statement-breakpoint
+-- Client anonymisé : fiche figée (revue Fable I2) ; seul un nouvel archivage reste possible, jamais un retour.
+CREATE FUNCTION clients_anonymized_frozen() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.anonymized_at IS NOT NULL AND ((to_jsonb(NEW) - 'updated_at' - 'archived_at') IS DISTINCT FROM (to_jsonb(OLD) - 'updated_at' - 'archived_at') OR NEW.archived_at IS NULL) THEN
+    RAISE EXCEPTION 'clients : un client anonymisé ne se modifie plus';
+  END IF;
+  RETURN NEW;
+END
+$$;--> statement-breakpoint
+CREATE TRIGGER clients_anonymized_frozen BEFORE UPDATE ON clients FOR EACH ROW EXECUTE FUNCTION clients_anonymized_frozen();--> statement-breakpoint
+ALTER TABLE clients ENABLE ALWAYS TRIGGER clients_anonymized_frozen;--> statement-breakpoint
 -- Liste des entreprises qui ont quelque chose d'ancien à annoncer ou à effacer (modèle ADR-040). timbak_jobs lit
 -- seulement des dates, des états et des identifiants — jamais un titre, un texte ni des octets.
-GRANT SELECT (id, organization_id, client_id, status, closed_at) ON public.missions TO timbak_jobs;--> statement-breakpoint
+GRANT SELECT (id, organization_id, status, closed_at) ON public.missions TO timbak_jobs;--> statement-breakpoint
 CREATE POLICY jobs_definer ON public.missions FOR SELECT TO timbak_jobs USING (true);--> statement-breakpoint
 GRANT SELECT (id, organization_id, folder_file_id, created_at) ON public.external_documents TO timbak_jobs;--> statement-breakpoint
 CREATE POLICY jobs_definer ON public.external_documents FOR SELECT TO timbak_jobs USING (true);--> statement-breakpoint
@@ -113,7 +147,7 @@ BEGIN
                      WHERE f.organization_id = m.organization_id AND f.mission_id = m.id AND ff.purged_at IS NULL))
     UNION
     SELECT f.organization_id FROM public.folders f
-     WHERE f.mission_id IS NULL AND f.archived_at < v_photo
+     WHERE f.archived_at < v_photo
        AND EXISTS (SELECT 1 FROM public.folder_pieces p JOIN public.folder_files ff ON ff.organization_id = p.organization_id AND ff.piece_id = p.id
                     WHERE p.organization_id = f.organization_id AND p.folder_id = f.id AND ff.purged_at IS NULL)
     UNION
@@ -133,7 +167,6 @@ GRANT EXECUTE ON FUNCTION conservation_private.orgs_with_conservation_work(times
 -- ouverte, aucun code demandé depuis 24 h. Codes, puis personne, puis entreprise ; une ligne ailleurs (clé
 -- étrangère) garde le compte. Seule fonction qui efface d'une entreprise à l'autre : horloge bornée.
 GRANT DELETE ON public.login_codes, public.users, public.organizations TO timbak_auth;--> statement-breakpoint
-GRANT SELECT ON public.organizations, public.users, public.sessions, public.login_codes, public.pairing_codes TO timbak_auth;--> statement-breakpoint
 CREATE FUNCTION auth_private.purge_unconfirmed_accounts(p_now timestamptz)
 RETURNS TABLE(deleted integer, kept integer)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''

@@ -73,7 +73,8 @@ describe("transcriptions et propositions (migration 0026)", () => {
     await transcript(A, v.report);
     await expect(suggestion(A, v, "FIELD")).rejects.toThrow();
     await expect(suggestion(A, v, "ADMIN")).rejects.toThrow();
-    await expect(rows(A, "ADMIN", sql`update field_report_transcripts set text = 'autre' where report_id = ${v.report} returning report_id`)).resolves.toHaveLength(0);
+    // Le dirigeant ne réécrit jamais un texte : seule la phrase d'effacement passe, et seulement à l'anonymisation (ADR-048).
+    await expect(rows(A, "ADMIN", sql`update field_report_transcripts set text = 'autre' where report_id = ${v.report} returning report_id`)).rejects.toThrow();
   });
 
   it("une autre entreprise ne lit rien et ne peut rien écrire sur un vocal qui n'est pas le sien", async () => {

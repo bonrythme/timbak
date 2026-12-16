@@ -89,7 +89,7 @@ export function homeRoutes(app: FastifyInstance, deps: HomeDeps): void {
           radarCandidates: radarCandidates(facts, { now, today: moment.today, radar: moment.radar, pack, territory }),
           agendaStale: staleAgenda(sources, now),
           hidden: await hiddenSubjects(tx, a.userId, moment.today),
-          conservation: await conservationForScreen(tx),
+          conservation: await conservationForScreen(tx, moment.today, territory),
         };
       },
       { readOnly: true },
@@ -98,7 +98,15 @@ export function homeRoutes(app: FastifyInstance, deps: HomeDeps): void {
 
   /** Ce qui sera effacé (T4.3 1b, ADR-048) : avis ouverts, éléments et date. */
   app.get("/conservation", { config: ADMIN }, async (request): Promise<ConservationNoticeDto[]> =>
-    withOrgContext(deps.db, ctxOf(authOf(request)), (tx) => conservationForScreen(tx), { readOnly: true }),
+    withOrgContext(
+      deps.db,
+      ctxOf(authOf(request)),
+      async (tx) => {
+        const territory = await orgTerritory(tx);
+        return conservationForScreen(tx, heartbeatMoment(deps.now(), territory, []).today, territory);
+      },
+      { readOnly: true },
+    ),
   );
 
   /** Masquer une carte jusqu'à demain : ses sujets, pour ce dirigeant seulement. */

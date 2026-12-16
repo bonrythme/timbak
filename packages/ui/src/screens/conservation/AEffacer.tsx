@@ -44,7 +44,7 @@ export function AEffacer(props: { api: ApiClient; pack: TradePack | null; onOpen
               </li>
             ))}
           </ul>
-          <p className="text-base text-text-muted">{keepAdvice(props.pack)}</p>
+          <p className="text-base text-text-muted">{keepAdvice(rows.map((r) => r.l), props.pack)}</p>
         </>
       )}
       <BottomActions>

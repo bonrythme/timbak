@@ -5,13 +5,14 @@ import { createPendingAction, rejectPendingAction, withdrawPendingAction } from 
 import { folderLinks, folderPieces, folders } from "./schema/folders.js";
 import { clients, companyMemory, organizations, pendingActions, users } from "./schema/index.js";
 import { auditLogs } from "./schema/quotes.js";
+import { isClientAnonymized } from "./anonymize.js";
 
 /*
  * Envoi du lien de dépôt par email (T3.3 étape 2, ADR-042). Niveau 2 : préparé par le dirigeant (ou par le passage
  * des relances, PR 2b), parti seulement par le moteur d'actions. Le texte garde le repère `[lien du dossier]` :
  * l'adresse du lien n'est jamais écrite en base, elle est recalculée à l'écran et à l'envoi.
  */
-export type DepotEmailError = "INTROUVABLE" | "DOSSIER_RANGE" | "RIEN_A_DEMANDER" | "ENVOI_EN_COURS" | "LIEN_MANQUANT";
+export type DepotEmailError = "INTROUVABLE" | "DOSSIER_RANGE" | "RIEN_A_DEMANDER" | "ENVOI_EN_COURS" | "LIEN_MANQUANT" | "CLIENT_ANONYMISE";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OPEN_STATUSES = ["A_DEPOSER", "A_REFAIRE"] as const;
 
@@ -106,6 +107,7 @@ export async function prepareDepotEmail(
   const [f] = await tx.select({ clientId: folders.clientId, archivedAt: folders.archivedAt }).from(folders).where(eq(folders.id, input.folderId)).for("update");
   if (!f) return { error: "INTROUVABLE" };
   if (f.archivedAt) return { error: "DOSSIER_RANGE" };
+  if (await isClientAnonymized(tx, f.clientId)) return { error: "CLIENT_ANONYMISE" };
   const pieces = await piecesToRequest(tx, input.folderId);
   if (pieces.length === 0) return { error: "RIEN_A_DEMANDER" };
   const previous = await tx
