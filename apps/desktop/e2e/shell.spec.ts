@@ -148,6 +148,25 @@ test("fenêtre étroite : pas de barre, la navigation de l'accueil revient ; fen
   await expect(nav(page)).toBeVisible();
   await expect(page.getByRole("button", { name: "Me déconnecter" })).toBeInViewport();
   await expect(page.getByRole("button", { name: "Mon équipe" })).toBeInViewport();
+  // La zone centrale défile : chaque entrée, jusqu'à la dernière, s'atteint en entier sans passer sous le pied fixe.
+  const zone = nav(page);
+  const sizes = await zone.evaluate((e) => ({ scroll: e.scrollHeight, client: e.clientHeight, overflow: getComputedStyle(e).overflowY }));
+  expect(sizes.overflow).toBe("auto");
+  expect(sizes.scroll).toBeGreaterThan(sizes.client);
+  for (const label of ["Mes clients", "Pour mon comptable"]) {
+    const entry = zone.getByRole("button", { name: label });
+    await entry.scrollIntoViewIfNeeded();
+    const visible = await entry.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const box = el.closest("nav")!.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.bottom - 2);
+      return r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5 && !!hit && el.contains(hit);
+    });
+    expect(visible, label).toBe(true);
+  }
+  await shot(page, "07-barre-defilee-fenetre-basse");
+  await zone.getByRole("button", { name: "Pour mon comptable" }).click();
+  await expect(page.getByRole("heading", { name: "Pour mon comptable" })).toBeVisible();
 });
 
 test("nom d'entreprise très long : une ligne coupée, barre toujours à 252 px", async ({ page, request }) => {
