@@ -8,6 +8,7 @@ import {
   clientsMatchingContact,
   orgTerritory,
   planningMissions,
+  proposedReplySlots,
   saveLight,
   type CatalogRow,
   type ClientRequestRow,
@@ -131,6 +132,14 @@ async function recognizeClient(tx: Tx, r: ClientRequestRow): Promise<string | nu
   return hit?.id ?? null;
 }
 
+/** Minutes travaillées dans une journée, pause réglée retirée. */
+function workedMinutes(hours: { start: string; end: string }, rules: { breakStart: string | null; breakEnd: string | null }): number {
+  const open = minutesOf(hours.start);
+  const close = minutesOf(hours.end);
+  const pause = rules.breakStart && rules.breakEnd ? Math.max(0, Math.min(close, minutesOf(rules.breakEnd)) - Math.max(open, minutesOf(rules.breakStart))) : 0;
+  return close - open - pause;
+}
+
 export interface Evaluation {
   result: LightResult;
   detail: LightDetail;
@@ -148,7 +157,8 @@ export async function evaluateRequest(tx: Tx, requestId: string, now: Date): Pro
   const work = await getWorkTime(tx);
   const workTimeKnown = work.workDays.length > 0 && work.workHours !== null;
   const span = searchDuration(basis.lines, rules);
-  const dayLength = work.workHours ? Math.max(15, minutesOf(work.workHours.end) - minutesOf(work.workHours.start)) : rules.defaultDurationMinutes;
+  // Même définition que freeSlots : pause de midi déduite (relecture Fable), sinon 3 jours devenaient 4.
+  const dayLength = work.workHours ? Math.max(15, workedMinutes(work.workHours, rules)) : rules.defaultDurationMinutes;
   // Plus long qu'une journée de travail : compté en journées entières (10 h pour une journée de 9 h → 2 journées).
   const days = "days" in span ? span.days : span.minutes > dayLength ? Math.min(60, Math.ceil(span.minutes / dayLength)) : 0;
   // Plusieurs journées : autant de journées travaillées entièrement libres, d'affilée (jours non travaillés sautés).
@@ -163,7 +173,8 @@ export async function evaluateRequest(tx: Tx, requestId: string, now: Date): Pro
     const until = days > 1 ? (addDays(to, 2 * days + 7) > horizon ? horizon : addDays(to, 2 * days + 7)) : to;
     const missions = await planningMissions(tx, addDays(from, -1), addDays(until, 1));
     const agenda = await busyBetween(tx, dayBounds(from, territory).start, dayBounds(until, territory).end);
-    const busy = [...missions.flatMap((m) => missionBusy(m, rules, territory)), ...agenda.map((b) => ({ start: b.start, end: b.end, kind: "AGENDA" as const }))];
+    const proposed = await proposedReplySlots(tx, { after: now, exceptRequestId: r.id });
+    const busy = [...missions.flatMap((m) => missionBusy(m, rules, territory)), ...agenda.map((b) => ({ start: b.start, end: b.end, kind: "AGENDA" as const })), ...proposed.map((b) => ({ ...b, kind: "MISSION" as const }))];
     const slots = freeSlots({ workDays: work.workDays, workHours: work.workHours, rules, busy, from: dayBounds(from, territory).start, to: dayBounds(until, territory).end, durationMinutes, now, territory, max: days > 1 ? 400 : 1 });
     if (days <= 1) return slots[0] ?? null;
     const freeDay = new Map(slots.map((s) => [localDate(s.start, territory), s] as const));
@@ -217,9 +228,10 @@ export async function evaluateRequest(tx: Tx, requestId: string, now: Date): Pro
 
 /**
  * Le créneau d'une réponse au client est-il encore libre (revérifié à [Valider], T4.1 PR 2b) ? Même lecture que la
- * recherche (missions ouvertes, agenda copié, règles, heures de travail du moment) ; ne propose rien d'autre.
+ * recherche (missions ouvertes, agenda copié, créneaux proposés à d'autres clients, règles, heures de travail du
+ * moment) ; ne propose rien d'autre.
  */
-export async function replySlotStillFree(tx: Tx, slot: { startsAt: string; endsAt: string }, now: Date): Promise<boolean> {
+export async function replySlotStillFree(tx: Tx, slot: { startsAt: string; endsAt: string }, now: Date, requestId: string): Promise<boolean> {
   const start = new Date(slot.startsAt);
   const end = new Date(slot.endsAt);
   if (!(start.getTime() < end.getTime())) return false;
@@ -230,6 +242,8 @@ export async function replySlotStillFree(tx: Tx, slot: { startsAt: string; endsA
   const to = localDate(end, territory);
   const missions = await planningMissions(tx, addDays(from, -1), addDays(to, 1));
   const agenda = await busyBetween(tx, dayBounds(from, territory).start, dayBounds(to, territory).end);
-  const busy = [...missions.flatMap((m) => missionBusy(m, rules, territory)), ...agenda.map((b) => ({ start: b.start, end: b.end, kind: "AGENDA" as const }))];
+  // Créneaux déjà proposés à d'autres clients : occupés (relecture Fable) ; ceux de cette demande ne comptent pas.
+  const proposed = await proposedReplySlots(tx, { after: now, exceptRequestId: requestId });
+  const busy = [...missions.flatMap((m) => missionBusy(m, rules, territory)), ...agenda.map((b) => ({ start: b.start, end: b.end, kind: "AGENDA" as const })), ...proposed.map((b) => ({ ...b, kind: "MISSION" as const }))];
   return slotStillFree({ start, end, workDays: work.workDays, workHours: work.workHours, rules, busy, now, territory });
 }

@@ -68,7 +68,7 @@ export async function processActionJob(deps: ProcessDeps, job: ActionJob): Promi
   const loadRequestContact = (requestId: string) =>
     withOrgContext(deps.db, system, async (tx) => {
       const r = await getRequest(tx, requestId);
-      return r ? { email: r.contact.email, confirmed: r.contactConfirmed } : null;
+      return r ? { email: r.contact.email, confirmed: r.contactConfirmed, status: r.status } : null;
     });
   const result = await executeAction(action.kind, action.payload, { email: deps.email, loadQuotePdf, loadInvoicePdf, loadReminderState, loadDocumentFile, loadDepotState, loadRequestContact }, claim.context);
   await withOrgContext(deps.db, system, async (tx) => {

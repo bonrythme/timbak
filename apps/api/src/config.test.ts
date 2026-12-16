@@ -237,6 +237,9 @@ describe("adresse de transfert (T4.1 PR 2b, ADR-045)", () => {
     expect(loadInbound({}, true)).toBeNull();
     expect(loadInbound(all, true)).toMatchObject({ domain: "recu.timbak.fr" });
   });
+  it("relecture Fable : espace ou retour à la ligne collé autour du jeton → retirés (sinon Brevo serait refusé)", () => {
+    expect(loadInbound({ ...all, BREVO_INBOUND_TOKEN: ` ${token}\n` }, true)?.webhookToken.toString("utf8")).toBe(token);
+  });
   it("incomplète en production, clé de mauvaise taille, jeton court, clés égales ou domaine invalide : refusé", () => {
     expect(() => loadInbound({ INBOUND_DOMAIN: "recu.timbak.fr" }, true)).toThrow(/ensemble/);
     expect(loadInbound({ INBOUND_DOMAIN: "recu.timbak.fr" }, false)).toBeNull();

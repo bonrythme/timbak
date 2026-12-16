@@ -255,8 +255,10 @@ test("adresse de transfert : email transféré reçu, question posée au client 
   await expect(page.getByRole("heading", { name: "Vérifier avant envoi" })).toBeVisible();
   await expect(page.getByText("PS : je passe dans votre quartier jeudi.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Ajuster" })).toHaveCount(0);
+  // Serveur réutilisé d'un passage à l'autre : on compte à partir de maintenant.
+  const jeanBefore = (await sentEmails()).filter((m) => m.to === "jean.dupont@exemple.fr").length;
   await page.getByRole("button", { name: "Valider et envoyer" }).click();
-  await expect.poll(async () => (await sentEmails()).filter((m) => m.to === "jean.dupont@exemple.fr" && m.text.includes("PS : je passe")).length, { timeout: 30_000 }).toBe(1);
+  await expect.poll(async () => (await sentEmails()).filter((m) => m.to === "jean.dupont@exemple.fr" && m.text.includes("PS : je passe")).length - jeanBefore, { timeout: 30_000 }).toBe(1);
 
   // Demande par le lien avec email : [Répondre au client] propose le créneau calculé.
   const link = (await (await request.post(`${API}/requests/link/renew`, { headers })).json()) as { url: string };
@@ -278,8 +280,8 @@ test("adresse de transfert : email transféré reçu, question posée au client 
   await shot(page, "desktop-12-verifier");
 
   // Le créneau est pris entre-temps (chantier ajouté) : 409 → [Proposer le créneau suivant] → nouveau texte à relire.
-  const actions = (await (await request.get(`${API}/actions`, { headers })).json()) as { toApprove: { kind: string; payload: { slot: { date: string; debut: string } | null } }[] };
-  const slot = actions.toApprove.find((a) => a.kind === "REQUEST_REPLY")!.payload.slot!;
+  const actions = (await (await request.get(`${API}/actions`, { headers })).json()) as { toApprove: { kind: string; payload: { to: string; slot: { date: string; debut: string } | null } }[] };
+  const slot = actions.toApprove.find((a) => a.kind === "REQUEST_REPLY" && a.payload.to === "emma.roux@exemple.fr")!.payload.slot!;
   await ok(request.post(`${API}/missions`, { headers, data: { title: "Autre chantier", steps: [], assignees: [], scheduledOn: slot.date, startTime: slot.debut, durationMinutes: 60 } }), "chantier");
   await page.getByRole("button", { name: "Valider et envoyer" }).click();
   await expect(page.getByText("Ce créneau vient d'être pris.")).toBeVisible();
@@ -289,8 +291,9 @@ test("adresse de transfert : email transféré reçu, question posée au client 
   await expect(page.getByText(/Nouveau créneau proposé : /)).toBeVisible();
   await expect(page.getByLabel("Texte")).not.toHaveValue(new RegExp(`à ${Number(slot.debut.slice(0, 2))} h ${slot.debut.slice(3)}\\.`));
   await page.getByRole("button", { name: "Mettre à valider" }).click();
+  const emmaBefore = (await sentEmails()).filter((m) => m.to === "emma.roux@exemple.fr").length;
   await page.getByRole("button", { name: "Valider et envoyer" }).click();
-  await expect.poll(async () => (await sentEmails()).filter((m) => m.to === "emma.roux@exemple.fr").length, { timeout: 30_000 }).toBe(1);
+  await expect.poll(async () => (await sentEmails()).filter((m) => m.to === "emma.roux@exemple.fr").length - emmaBefore, { timeout: 30_000 }).toBe(1);
   expect(await page.locator("main").innerText()).not.toMatch(FORBIDDEN_WORDS);
   // Seule erreur attendue : le 409 du créneau pris.
   expect(errors.filter((e) => !e.includes("status of 409"))).toEqual([]);

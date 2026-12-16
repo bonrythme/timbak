@@ -194,6 +194,31 @@ export async function sweepPendingActions(db: Db, now: Date): Promise<{ lostWake
  * Réponses à une demande entrante (T4.1 étape 2, PR 2b) pas encore parties : à valider, validées (5 s) ou en cours
  * d'envoi. Le lien vers la demande est dans le contenu figé (`payload.requestId`).
  */
+/**
+ * Créneaux déjà proposés à d'autres clients (réponses à valider, validées, en cours ou parties, pas encore finies) :
+ * comptés comme occupés pour ne jamais proposer ni valider le même créneau à deux clients (relecture Fable, PR 2b).
+ */
+export async function proposedReplySlots(tx: Tx, o: { after: Date; exceptRequestId: string | null }): Promise<{ start: Date; end: Date }[]> {
+  const rows = await tx
+    .select({ payload: pendingActions.payload })
+    .from(pendingActions)
+    .where(
+      and(
+        eq(pendingActions.kind, "REQUEST_REPLY"),
+        inArray(pendingActions.status, ["PENDING_APPROVAL", "APPROVED", "EXECUTING", "DONE"]),
+        sql`${pendingActions.payload}->'slot' IS NOT NULL AND jsonb_typeof(${pendingActions.payload}->'slot') = 'object'`,
+        sql`(${pendingActions.payload}->'slot'->>'endsAt')::timestamptz > ${o.after.toISOString()}::timestamptz`,
+        o.exceptRequestId ? sql`${pendingActions.payload}->>'requestId' <> ${o.exceptRequestId}` : sql`true`,
+      ),
+    );
+  return rows.flatMap((r) => {
+    const slot = (r.payload as { slot?: { startsAt?: string; endsAt?: string } | null }).slot;
+    const start = new Date(slot?.startsAt ?? "");
+    const end = new Date(slot?.endsAt ?? "");
+    return Number.isFinite(start.getTime()) && Number.isFinite(end.getTime()) && start < end ? [{ start, end }] : [];
+  });
+}
+
 export async function openRequestReplies(tx: Tx, requestId: string): Promise<PendingActionRow[]> {
   return tx
     .select()

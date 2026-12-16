@@ -187,3 +187,41 @@ describe("appel de Brevo", () => {
     expect(await requestsOf(s.orgId)).toHaveLength(1);
   });
 });
+
+describe("relecture Fable : aucun email valide perdu", () => {
+  it("émoji coupé à la limite, caractère NUL, HTML qui gonfle, note de spam démesurée → demande créée (200), jamais 429", async () => {
+    const t = server();
+    const s = await signup(t);
+    const emoji = "😀";
+    const cases = [
+      item(s.address, s.email, { RawTextBody: `${"a".repeat(19_999)}${emoji}fin` }),
+      item(s.address, s.email, { Subject: `${"b".repeat(499)}${emoji}`, RawTextBody: "Bonjour\u0000 le NUL" }),
+      item(s.address, s.email, { RawTextBody: null, RawHtmlBody: `<p>${"\u0001\"".repeat(60_000)}${emoji}</p>` }),
+      item(s.address, s.email, { SpamScore: 1e300 }),
+    ];
+    for (const c of cases) expect((await hook(t, [c])).statusCode).toBe(200);
+    const rows = await requestsOf(s.orgId);
+    expect(rows).toHaveLength(4);
+    expect(rows.some((r) => r.wanted.includes("\u0000"))).toBe(false);
+  });
+
+  it("lot de 2 emails dont le premier est refusé par la base pour son contenu → le second arrive quand même, 200", async () => {
+    const t = server();
+    const s = await signup(t);
+    // Identifiant trop long pour la colonne (cas de contenu refusé) puis email normal.
+    const bad = item(s.address, s.email, { MessageId: `<${"x".repeat(5_000)}>` });
+    const good = item(s.address, s.email);
+    expect((await hook(t, [bad, good])).statusCode).toBe(200);
+    expect((await requestsOf(s.orgId)).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("texte brut fait d'espaces avec un HTML → le HTML est lu et gardé", async () => {
+    const t = server();
+    const s = await signup(t);
+    expect((await hook(t, [item(s.address, s.email, { RawTextBody: " \n ", RawHtmlBody: "<p>Carrelage de la terrasse</p>" })])).statusCode).toBe(200);
+    const [r] = await requestsOf(s.orgId);
+    expect(r!.wanted).toContain("Carrelage de la terrasse");
+    const [e] = await emailsOf(s.orgId);
+    expect((e!.raw as { html: string | null }).html).toContain("Carrelage");
+  });
+});

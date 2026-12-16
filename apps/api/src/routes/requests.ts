@@ -355,7 +355,8 @@ export function requestRoutes(app: FastifyInstance, deps: RequestsDeps): void {
       if ((proposal.slot?.startsAt ?? null) !== body.data.slotStartsAt) return { status: 409, error: "CRENEAU_PRIS" };
       const open = await openRequestReplies(tx, p.data.id);
       if (open.some((x) => x.status !== "PENDING_APPROVAL")) return { status: 409, error: "REPONSE_EN_COURS" };
-      for (const x of open) await withdrawPendingAction(tx, x.id);
+      // Validée entre la lecture et le retrait (relecture Fable) : on ne crée pas une 2e réponse.
+      for (const x of open) if (!(await withdrawPendingAction(tx, x.id))) return { status: 409, error: "REPONSE_EN_COURS" };
       const payload = { requestId: p.data.id, to: proposal.to, ...(proposal.toName ? { toName: proposal.toName.slice(0, 100) } : {}), subject: body.data.subject, text: body.data.text, slot: proposal.slot };
       const created = await createPendingAction(tx, { orgId: a.orgId, kind: "REQUEST_REPLY", payload, source: "demande" });
       return { actionId: created.id, payloadSha256: created.payloadSha256 };

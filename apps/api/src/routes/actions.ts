@@ -117,7 +117,7 @@ export function actionRoutes(app: FastifyInstance, deps: ActionRoutesDeps): void
         if (current?.kind === "REQUEST_REPLY" && current.status === "PENDING_APPROVAL" && current.payloadSha256 === body.data.payloadSha256) {
           const p = parseActionPayload("REQUEST_REPLY", current.payload);
           if (!p.ok) return { ok: false as const, reason: "DEJA_TRAITEE" };
-          if (p.payload.slot && !(await replySlotStillFree(tx, p.payload.slot, deps.now()))) return { ok: false as const, reason: "CRENEAU_PRIS" };
+          if (p.payload.slot && !(await replySlotStillFree(tx, p.payload.slot, deps.now(), p.payload.requestId))) return { ok: false as const, reason: "CRENEAU_PRIS" };
         }
         const out = await approvePendingAction(tx, { id, userId: auth.userId, payloadSha256: body.data.payloadSha256, now: deps.now(), approvalId });
         if (!out.ok) return out;

@@ -1,4 +1,4 @@
-import { clientRequests, createCatalogItem, createClient, createMission, insertClientRequest, organizationTaxSettings, putWorkTime, recordStockMovement, setCatalogItemArchived, withOrgContext, type NewClientRequest, type Tx } from "@timbak/db";
+import { clientRequests, createCatalogItem, createClient, createMission, insertClientRequest, organizationTaxSettings, putPlanningRules, putWorkTime, recordStockMovement, setCatalogItemArchived, withOrgContext, type NewClientRequest, type Tx } from "@timbak/db";
 import { appDb, ownerDb, seedOrg, type SeededOrg } from "@timbak/db/testing";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
@@ -115,6 +115,26 @@ describe("evaluateRequest", () => {
     // 2 jours : jeudi 17 et vendredi 18 ne vont pas ; le week-end ne compte pas → lundi 21.
     const two = await as(org, (tx) => insertClientRequest(tx, request({ items: [{ itemId: item, qty: "2" }], other: null })));
     expect((await as(org, (tx) => evaluateRequest(tx, two.id, NOW)))?.detail.slot).toEqual({ date: "2026-12-21", debut: "08:00", fin: "17:00", jours: 2 });
+  });
+
+  it("relecture Fable : pause de midi réglée → 3 jours de travail = 3 journées travaillées, pas 6", async () => {
+    const org = await seedOrg(owner, "EvalPause");
+    const item = await as(org, async (tx) => {
+      await putWorkTime(tx, { workDays: ["MON", "TUE", "WED", "THU", "FRI"], workHours: { start: "08:00", end: "17:00" } }, { userId: org.adminId, now: NOW });
+      await putPlanningRules(tx, { bufferMinutes: 0, noticeDays: 0, parallelJobs: 1, defaultDurationMinutes: 120, breakStart: "12:00", breakEnd: "13:00" });
+      const r = await createCatalogItem(tx, { kind: "PRESTATION", label: "Chantier", reference: null, unit: "JOUR", unitPriceCents: 40000, vatCategory: "NORMAL", purchasePriceCents: null, onRequestLink: true }, org.adminId);
+      if (!("id" in r)) throw new Error("catalogue");
+      return r.id;
+    });
+    const { id } = await as(org, (tx) => insertClientRequest(tx, request({ items: [{ itemId: item, qty: "3" }], other: null })));
+    const ev = await as(org, (tx) => evaluateRequest(tx, id, NOW));
+    // Sans prévenance : mercredi 16, jeudi 17, vendredi 18 (17 h à Paris = 16 h UTC).
+    expect(ev?.detail.slot).toEqual({ date: "2026-12-16", debut: "08:00", fin: "17:00", jours: 3 });
+    expect(ev && "slot" in ev.result ? ev.result.slot?.end.toISOString() : null).toBe("2026-12-18T16:00:00.000Z");
+    // Une journée : la journée entière, pas deux.
+    const one = await as(org, (tx) => insertClientRequest(tx, request({ items: [{ itemId: item, qty: "1" }], other: null })));
+    const ev1 = await as(org, (tx) => evaluateRequest(tx, one.id, NOW));
+    expect(ev1 && "slot" in ev1.result ? ev1.result.slot?.end.toISOString() : null).toBe("2026-12-16T16:00:00.000Z");
   });
 
   it("durée plus longue qu'une journée de travail (10 h pour 9 h) → 2 journées libres, jamais « pas de place » à vie", async () => {

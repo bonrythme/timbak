@@ -7,7 +7,7 @@ import type { InboundConfig } from "../config.js";
 import { openToken, sealToken } from "../crypto/seal.js";
 import { parseInboundPayload } from "../providers/brevo.js";
 import { inboundAddress, inboundTokenHash, newInboundToken } from "../requests/inbound-address.js";
-import { receiveInbound } from "../requests/inbound-receive.js";
+import { isContentRefusal, receiveInbound } from "../requests/inbound-receive.js";
 import type { RequestEnqueue } from "../requests/jobs.js";
 
 /*
@@ -111,14 +111,22 @@ export function inboundRoutes(app: FastifyInstance, deps: InboundDeps): void {
       if (!cfg) return reply.code(401).send({ error: "NON_AUTORISE" });
       const items = parseInboundPayload(request.body);
       const log = (event: string, fields: Record<string, unknown>) => request.log.info({ event, ...fields }, "email reçu");
-      try {
-        for (const item of items) await receiveInbound({ db: deps.db, now: deps.now, domain: cfg.domain, enqueue: deps.requestEnqueue ?? undefined, log }, item);
-      } catch (e) {
-        // Panne passagère (base) : 429, que Brevo réessaie ; les emails déjà écrits sont reconnus par leur MessageId.
-        request.log.error({ errorName: e instanceof Error ? e.name : "inconnue" }, "email reçu : écriture impossible");
-        return reply.code(429).send({ error: "REESSAYER" });
+      // Chaque email à part : un email refusé pour son contenu n'empêche pas les suivants d'arriver.
+      let retry = false;
+      for (const item of items) {
+        try {
+          await receiveInbound({ db: deps.db, now: deps.now, domain: cfg.domain, enqueue: deps.requestEnqueue ?? undefined, log }, item);
+        } catch (e) {
+          if (isContentRefusal(e)) {
+            request.log.warn({ code: "CONTENU_REFUSE" }, "email reçu : contenu refusé par la base");
+            continue;
+          }
+          // Panne passagère (base) : 429, que Brevo réessaie ; les emails déjà écrits sont reconnus par leur MessageId.
+          request.log.error({ errorName: e instanceof Error ? e.name : "inconnue" }, "email reçu : écriture impossible");
+          retry = true;
+        }
       }
-      return reply.code(200).send({ ok: true });
+      return retry ? reply.code(429).send({ error: "REESSAYER" }) : reply.code(200).send({ ok: true });
     },
   );
 }

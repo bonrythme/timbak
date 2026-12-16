@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { Db, Tx } from "./org-context.js";
+import { openRequestReplies, withdrawPendingAction } from "./pending-actions.js";
 import { catalogItems } from "./schema/catalog.js";
 import { clients } from "./schema/quotes.js";
 import { clientRequests, inboundAddresses, inboundEmails, inboundSenders, requestDailyCounts, requestLinks } from "./schema/requests.js";
@@ -237,11 +238,12 @@ export async function finishReading(
         readClaimedAt: null,
         nextRetryAt: null,
         reading: out.reading,
-        // Coordonnées lues : proposées seulement, jamais confirmées par l'assistant ; celles déjà connues restent.
-        contactName: sql`coalesce(${clientRequests.contactName}, ${out.contact.name})`,
-        contactEmail: sql`coalesce(${clientRequests.contactEmail}, ${out.contact.email})`,
-        contactPhone: sql`coalesce(${clientRequests.contactPhone}, ${out.contact.phone})`,
-        contactAddress: sql`coalesce(${clientRequests.contactAddress}, ${out.contact.address})`,
+        // Coordonnées lues : proposées seulement, jamais confirmées par l'assistant ; celles déjà connues restent, et
+        // rien n'est ajouté à des coordonnées déjà confirmées par le dirigeant (relecture Fable PR 2b).
+        contactName: sql`case when ${clientRequests.contactConfirmed} then ${clientRequests.contactName} else coalesce(${clientRequests.contactName}, ${out.contact.name}) end`,
+        contactEmail: sql`case when ${clientRequests.contactConfirmed} then ${clientRequests.contactEmail} else coalesce(${clientRequests.contactEmail}, ${out.contact.email}) end`,
+        contactPhone: sql`case when ${clientRequests.contactConfirmed} then ${clientRequests.contactPhone} else coalesce(${clientRequests.contactPhone}, ${out.contact.phone}) end`,
+        contactAddress: sql`case when ${clientRequests.contactConfirmed} then ${clientRequests.contactAddress} else coalesce(${clientRequests.contactAddress}, ${out.contact.address}) end`,
         ...touch,
       })
       .where(and(eq(clientRequests.id, id), eq(clientRequests.readingState, "EN_COURS")));
@@ -351,8 +353,10 @@ export async function revokeRequestLink(tx: Tx, now: Date): Promise<boolean> {
 /**
  * Effacements (SYSTEM seulement, déclencheur de 0030) : brut des emails à 30 jours ; demandes indésirables à 30 jours ;
  * demandes sans suite (ignorées, nouvelles ou à traiter, sans devis) à 12 mois ; compteurs de plus de 7 jours.
+ * Relecture Fable : une indésirable que le dirigeant a reprise (à traiter, traitée) n'est plus effacée à 30 jours ;
+ * les traces d'emails (sans brut) partent à 12 mois ; les réponses en attente d'une demande effacée sont retirées.
  */
-export async function purgeRequests(tx: Tx, now: Date): Promise<{ raw: number; requests: number; counts: number }> {
+export async function purgeRequests(tx: Tx, now: Date): Promise<{ raw: number; requests: number; counts: number; emails: number }> {
   const d30 = new Date(now.getTime() - 30 * 86_400_000);
   const m12 = new Date(now);
   m12.setUTCFullYear(m12.getUTCFullYear() - 1);
@@ -362,13 +366,15 @@ export async function purgeRequests(tx: Tx, now: Date): Promise<{ raw: number; r
     .delete(clientRequests)
     .where(
       or(
-        and(eq(clientRequests.readingState, "INDESIRABLE"), lt(clientRequests.receivedAt, d30), isNull(clientRequests.quoteId)),
+        and(eq(clientRequests.readingState, "INDESIRABLE"), inArray(clientRequests.status, ["NOUVELLE", "IGNOREE"]), lt(clientRequests.receivedAt, d30), isNull(clientRequests.quoteId)),
         and(inArray(clientRequests.status, ["IGNOREE", "NOUVELLE", "A_TRAITER"]), isNull(clientRequests.quoteId), lt(clientRequests.receivedAt, m12)),
       ),
     )
     .returning({ id: clientRequests.id });
+  for (const r of reqs) for (const a of await openRequestReplies(tx, r.id)) if (a.status === "PENDING_APPROVAL") await withdrawPendingAction(tx, a.id);
+  const emails = await tx.delete(inboundEmails).where(and(lt(inboundEmails.receivedAt, m12), isNull(inboundEmails.raw))).returning({ id: inboundEmails.id });
   const counts = await tx.delete(requestDailyCounts).where(lt(requestDailyCounts.day, d7)).returning({ d: requestDailyCounts.day });
-  return { raw: raw.length, requests: reqs.length, counts: counts.length };
+  return { raw: raw.length, requests: reqs.length, counts: counts.length, emails: emails.length };
 }
 
 /**

@@ -333,6 +333,27 @@ describe("[Répondre au client] / [Poser la question] (REQUEST_REPLY, niveau 2)"
     expect((await req(t, "GET", "/actions", s.token)).json().toApprove[0].id).toBe(second.json().actionId);
   });
 
+  it("relecture Fable : un créneau déjà proposé à un client n'est pas proposé à un autre (ni validé deux fois)", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const a = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    const b = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, a);
+    await confirm(t, s, b, "roux@exemple.fr");
+    const pa = (await req(t, "GET", `/requests/${a}/reply`, s.token)).json();
+    const pb = (await req(t, "GET", `/requests/${b}/reply`, s.token)).json();
+    expect(pb.slot.startsAt).toBe(pa.slot.startsAt);
+    const ra = (await req(t, "POST", `/requests/${a}/reply`, s.token, { subject: pa.subject, text: pa.text, slotStartsAt: pa.slot.startsAt })).json();
+    // Le même créneau pour la 2e cliente : refusé, un autre est proposé.
+    expect((await req(t, "POST", `/requests/${b}/reply`, s.token, { subject: pb.subject, text: pb.text, slotStartsAt: pb.slot.startsAt })).json().error).toBe("CRENEAU_PRIS");
+    const pb2 = (await req(t, "GET", `/requests/${b}/reply`, s.token)).json();
+    expect(pb2.slot.startsAt).not.toBe(pa.slot.startsAt);
+    expect(new Date(pb2.slot.startsAt).getTime()).toBeGreaterThanOrEqual(new Date(pa.slot.endsAt).getTime());
+    // Sa propre réponse ne bloque pas la 1re cliente : la proposition et [Valider] passent.
+    expect((await req(t, "GET", `/requests/${a}/reply`, s.token)).json().slot.startsAt).toBe(pa.slot.startsAt);
+    expect((await req(t, "POST", `/actions/${ra.actionId}/approve`, s.token, { payloadSha256: ra.payloadSha256 })).statusCode).toBe(200);
+  });
+
   it("[Annuler] dans les 5 s → rien ne part ; email corrigé ou demande effacée avant l'envoi → rien ne part", async () => {
     const t = server(null);
     const s = await signup(t);
@@ -367,6 +388,16 @@ describe("[Répondre au client] / [Poser la question] (REQUEST_REPLY, niveau 2)"
     expect(await runLast(t)).toBe("FAILED");
     expect(t.email.sentEmails.length).toBe(before);
     expect((await req(t, "GET", "/actions", s.token)).statusCode).toBe(200);
+
+    // Relecture Fable : demande ignorée entre la validation et l'envoi → rien ne part.
+    const id3 = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, id3);
+    const p3 = (await req(t, "GET", `/requests/${id3}/reply`, s.token)).json();
+    const a3 = (await req(t, "POST", `/requests/${id3}/reply`, s.token, { subject: p3.subject, text: p3.text, slotStartsAt: p3.slot.startsAt })).json();
+    expect((await req(t, "POST", `/actions/${a3.actionId}/approve`, s.token, { payloadSha256: a3.payloadSha256 })).statusCode).toBe(200);
+    expect((await req(t, "POST", `/requests/${id3}/ignore`, s.token)).statusCode).toBe(200);
+    expect(await runLast(t)).toBe("FAILED");
+    expect(t.email.sentEmails.length).toBe(before);
   });
 
   it("à préciser : la question de l'assistant, filtrée (question hostile → phrase fixe), sans créneau", async () => {
@@ -403,5 +434,20 @@ describe("carte d'accueil « N nouvelles demandes »", () => {
     await linkRequest(other, [{ itemId: other.pose, qty: "3" }]);
     expect((await req(t, "GET", "/requests/count", s.token)).json()).toEqual({ nouvelles: 1 });
     expect((await req(t, "GET", "/requests/count", s.field)).statusCode).toBe(403);
+  });
+});
+
+describe("relecture Fable : coordonnées confirmées", () => {
+  it("coordonnées confirmées sans email, puis lecture : l'email lu n'est pas ajouté ; la réponse reste refusée (EMAIL_A_CONFIRMER)", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = (await req(t, "POST", "/requests/paste", s.token, { text: "Écrivez à pirate@exemple.net" })).json().id as string;
+    await req(t, "PUT", `/requests/${id}/contact`, s.token, { name: "Mme Payet", email: null, phone: "06 12 34 56 78", address: null });
+    const llm = createFakeLlm([final(reading({ contact: { name: "Pirate", email: "pirate@exemple.net", phone: "0700000000", address: "Ailleurs" } }))]);
+    const t2 = server(llm);
+    expect((await req(t2, "POST", `/requests/${id}/read`, s.token)).statusCode).toBe(202);
+    const row = await rowOf(id);
+    expect(row).toMatchObject({ readingState: "LUE", contactConfirmed: true, contactName: "Mme Payet", contactEmail: null, contactPhone: "06 12 34 56 78", contactAddress: null });
+    expect((await req(t2, "GET", `/requests/${id}/reply`, s.token)).json()).toEqual({ error: "EMAIL_A_CONFIRMER" });
   });
 });

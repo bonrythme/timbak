@@ -147,7 +147,7 @@ export function loadRequestLink(env: NodeJS.ProcessEnv, isProduction: boolean): 
 export function loadInbound(env: NodeJS.ProcessEnv, isProduction: boolean): InboundConfig | null {
   const domain = (env["INBOUND_DOMAIN"]?.trim() || "").toLowerCase().replace(/\.$/, "");
   const keyB64 = env["INBOUND_ADDRESS_KEY"]?.trim() || "";
-  const token = env["BREVO_INBOUND_TOKEN"] ?? "";
+  const token = env["BREVO_INBOUND_TOKEN"]?.trim() ?? "";
   if (!domain && !keyB64 && !token) return null;
   if (!domain || !keyB64 || !token) {
     if (isProduction) throw new Error("INBOUND_DOMAIN, INBOUND_ADDRESS_KEY et BREVO_INBOUND_TOKEN vont ensemble.");

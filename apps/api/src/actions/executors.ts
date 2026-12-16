@@ -22,7 +22,7 @@ export interface ExecutorDeps {
    */
   loadDepotState?: (folderId: string) => Promise<{ archived: boolean; linkId: string | null; url: string | null; openPieceIds: string[] } | null>;
   /** Coordonnées d'une demande entrante relues juste avant l'envoi (T4.1 PR 2b) ; null = demande effacée. */
-  loadRequestContact?: (requestId: string) => Promise<{ email: string | null; confirmed: boolean } | null>;
+  loadRequestContact?: (requestId: string) => Promise<{ email: string | null; confirmed: boolean; status: string } | null>;
 }
 /** Ce que le serveur ajoute au contenu validé (jamais modifiable par l'IA) : nom de l'entreprise, adresse de réponse. */
 export interface ExecutionContext {
@@ -147,7 +147,8 @@ const executors: Record<ActionKind, Executor> = {
     if (!parsed.ok || !deps.loadRequestContact) return { ok: false, outcome: "ERREUR" };
     const p = parsed.payload;
     const contact = await deps.loadRequestContact(p.requestId).catch(() => null);
-    if (!contact || !contact.confirmed || contact.email?.toLowerCase() !== p.to.toLowerCase()) return { ok: false, outcome: "ERREUR" };
+    // Demande ignorée entre la validation et l'envoi (relecture Fable) : rien ne part.
+    if (!contact || !contact.confirmed || contact.status === "IGNOREE" || contact.email?.toLowerCase() !== p.to.toLowerCase()) return { ok: false, outcome: "ERREUR" };
     return deps.email.sendEmail({ to: p.to, toName: p.toName, subject: p.subject, text: p.text, ...context });
   },
 };
