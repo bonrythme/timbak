@@ -545,6 +545,7 @@ const QUOTE_MESSAGES: Record<string, string> = {
   TAUX_A_CONFIRMER: "Confirmez d'abord vos taux.",
   TVA_INDISPONIBLE: "Un taux de TVA de ce devis n'existe pas dans votre territoire.",
   SANS_CLIENT: "Choisissez d'abord le client.",
+  CLIENT_ANONYMISE: "Ce client a été anonymisé : choisissez un autre client.",
   SANS_LIGNE: "Ajoutez au moins une ligne.",
   IDENTITE_MANQUANTE: "Complétez d'abord les informations de votre entreprise.",
   PAS_ENVOYABLE: "Seul un devis signé peut être envoyé au client.",

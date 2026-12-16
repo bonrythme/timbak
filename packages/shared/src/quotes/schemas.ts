@@ -76,6 +76,8 @@ export const clientDtoSchema = z
     siren: z.string().nullable(),
     country: z.string(),
     archived: z.boolean(),
+    /** T4.3 1b (ADR-048) : anonymisé par le dirigeant, plus jamais modifiable. */
+    anonymizedAt: z.string().nullable(),
   })
   .strict();
 export type ClientDto = z.infer<typeof clientDtoSchema>;
@@ -130,7 +132,7 @@ export const quoteDraftInputSchema = z
   .strict();
 export type QuoteDraftInput = z.infer<typeof quoteDraftInputSchema>;
 
-export const SIGN_BLOCKERS = ["SIGNATURE_MANQUANTE", "TAUX_A_CONFIRMER", "TVA_INDISPONIBLE", "SANS_CLIENT", "SANS_LIGNE", "IDENTITE_MANQUANTE"] as const;
+export const SIGN_BLOCKERS = ["SIGNATURE_MANQUANTE", "TAUX_A_CONFIRMER", "TVA_INDISPONIBLE", "SANS_CLIENT", "CLIENT_ANONYMISE", "SANS_LIGNE", "IDENTITE_MANQUANTE"] as const;
 export type SignBlocker = (typeof SIGN_BLOCKERS)[number];
 
 const cents = z.number().int().min(0);

@@ -79,6 +79,7 @@ export const toClientDto = (r: ClientRow): ClientDto => ({
   siren: r.siren,
   country: r.country,
   archived: r.archivedAt !== null,
+  anonymizedAt: r.anonymizedAt ? r.anonymizedAt.toISOString() : null,
 });
 
 /** 500 fiches au plus, ordre alphabétique. */
@@ -433,6 +434,10 @@ async function signBlockers(tx: Tx, q: QuoteRow, lines: LineRow[], vat: VatConte
   if (!vat.settings) out.push("TAUX_A_CONFIRMER");
   else if (vat.settings.chargesVat && lines.some((l) => !vat.rates.has(l.vatCategory))) out.push("TVA_INDISPONIBLE");
   if (!q.clientId) out.push("SANS_CLIENT");
+  else {
+    const [cl] = await tx.select({ a: clients.anonymizedAt }).from(clients).where(eq(clients.id, q.clientId));
+    if (cl?.a) out.push("CLIENT_ANONYMISE");
+  }
   if (lines.length === 0) out.push("SANS_LIGNE");
   const [org] = await tx.select({ legalName: organizations.legalName, a: organizations.addressLine1, p: organizations.postalCode, c: organizations.city }).from(organizations);
   if (!org?.legalName || !org.a || !org.p || !org.c) out.push("IDENTITE_MANQUANTE");

@@ -395,7 +395,8 @@ function draftTotals(lines: LineRow[], vat: VatContext) {
 export async function issueBlockers(tx: Tx, inv: Pick<InvoiceRow, "clientId" | "operationDate">, lines: { vatCategory: string }[], vat: VatContext, today: string): Promise<IssueBlocker[]> {
   const out: IssueBlocker[] = [];
   const client = inv.clientId ? await getClient(tx, inv.clientId) : null;
-  if (!client || !client.kind || !client.addressLine1 || !client.postalCode || !client.city) out.push("CLIENT_INCOMPLET");
+  if (client?.anonymizedAt) out.push("CLIENT_ANONYMISE");
+  else if (!client || !client.kind || !client.addressLine1 || !client.postalCode || !client.city) out.push("CLIENT_INCOMPLET");
   if (!vat.settings || (vat.settings.chargesVat && lines.some((l) => !vat.rates.has(l.vatCategory as VatCategory)))) out.push("TAUX_NON_CONFIRMES");
   const settings = await getInvoiceSettings(tx);
   if (vat.settings?.chargesVat && !settings.vatNumberConfirmed) out.push("TVA_NUMERO_MANQUANT");

@@ -119,7 +119,7 @@ export type PaymentRequest = z.infer<typeof paymentRequestSchema>;
 /** Dernier numéro de facture déjà émis cette année par un autre outil (réglé une seule fois). */
 export const counterStartSchema = z.object({ lastNumber: z.number().int().min(0).max(999_999) }).strict();
 
-export const ISSUE_BLOCKERS = ["CLIENT_INCOMPLET", "TVA_NUMERO_MANQUANT", "CAPITAL_MANQUANT", "TAUX_NON_CONFIRMES", "AUCUNE_LIGNE", "DATE_TRAVAUX_INVALIDE", "IDENTITE_MANQUANTE", "ACOMPTE_NON_PREVU", "ACOMPTE_TROP_GRAND", "ACOMPTES_SUPERIEURS"] as const;
+export const ISSUE_BLOCKERS = ["CLIENT_ANONYMISE", "CLIENT_INCOMPLET", "TVA_NUMERO_MANQUANT", "CAPITAL_MANQUANT", "TAUX_NON_CONFIRMES", "AUCUNE_LIGNE", "DATE_TRAVAUX_INVALIDE", "IDENTITE_MANQUANTE", "ACOMPTE_NON_PREVU", "ACOMPTE_TROP_GRAND", "ACOMPTES_SUPERIEURS"] as const;
 export type IssueBlocker = (typeof ISSUE_BLOCKERS)[number];
 
 export const INVOICE_ERRORS = [

@@ -61,6 +61,7 @@ export const BLOCKER_TEXT: Record<SignBlocker, { text: string; fix: "SIGNATURE" 
   TAUX_A_CONFIRMER: { text: "Confirmez d'abord vos taux.", fix: "TAXES", action: "Confirmer mes taux" },
   TVA_INDISPONIBLE: { text: "Un taux de TVA de ce devis n'existe pas dans votre territoire. Changez-le.", fix: "EDIT", action: "Modifier le devis" },
   SANS_CLIENT: { text: "Choisissez le client.", fix: "EDIT", action: "Modifier le devis" },
+  CLIENT_ANONYMISE: { text: "Ce client a été anonymisé : choisissez un autre client.", fix: "EDIT", action: "Modifier le devis" },
   SANS_LIGNE: { text: "Ajoutez au moins une ligne.", fix: "EDIT", action: "Modifier le devis" },
   IDENTITE_MANQUANTE: { text: "Complétez d'abord les informations de votre entreprise.", fix: null },
 };

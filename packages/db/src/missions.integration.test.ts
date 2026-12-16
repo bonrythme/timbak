@@ -217,7 +217,7 @@ describe("missions en base (T3.1)", () => {
         if (["node_modules", "dist", ".git", ".superpowers", "migrations", "docs"].includes(name)) continue;
         const p = join(dir, name);
         if (statSync(p).isDirectory()) walk(p);
-        else if (/\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name)) {
+        else if (/\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name) && !/test-support\.ts$/.test(name)) {
           if (/field_report_contents|fieldReportContents/.test(readFileSync(p, "utf8"))) hits.push(relative(root, p));
         }
       }
