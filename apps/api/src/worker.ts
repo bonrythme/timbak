@@ -1,4 +1,5 @@
 import { createDb } from "@timbak/db";
+import { checkRedisAtStartup } from "./ops/redis-guard.js";
 import { createBullScheduler } from "./actions/bull-scheduler.js";
 import { startReminderWorker } from "./actions/reminder-job.js";
 import { startActionWorker } from "./actions/worker-runtime.js";
@@ -14,6 +15,8 @@ import { createDictationFakeLlm } from "./providers/llm-fake-dictation.js";
 
 /** Worker des actions validées (T1.2, ADR-022), lancé à part de l'API : un redémarrage de l'API ne coupe pas un envoi. */
 const config = loadConfig(process.env);
+// Redis persistant et sans éviction en production, sinon refus de démarrer (T4.3, ADR-047).
+await checkRedisAtStartup(config.redisUrl, config.isProduction);
 // Assistant (T1.3, ADR-023) : modèle vérifié sur l'adresse européenne avant tout démarrage.
 await assertAiReady(config);
 const { db, close: closeDb } = createDb(config.appDatabaseUrl);
