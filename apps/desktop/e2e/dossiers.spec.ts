@@ -105,9 +105,9 @@ test("dossier administratif : liste liée, accord du devis, lien envoyé, dépô
   const before = (await sentEmails()).length;
   await page.getByRole("button", { name: "Envoyer", exact: true }).click();
   await expect(page.getByText("Envoi du lien programmé")).toBeVisible();
-  await expect.poll(async () => (await sentEmails()).length, { timeout: 20_000 }).toBe(before + 1);
-  const mail = (await sentEmails()).at(-1)!;
-  expect(mail.to).toBe("payet@exemple.fr");
+  // Un autre parcours lancé en même temps peut envoyer ses propres emails : on cherche celui de la cliente.
+  await expect.poll(async () => (await sentEmails()).slice(before).filter((m) => m.to === "payet@exemple.fr").length, { timeout: 20_000 }).toBe(1);
+  const mail = (await sentEmails()).slice(before).find((m) => m.to === "payet@exemple.fr")!;
   const url = /http:\/\/localhost:3000\/depot#[A-Za-z0-9_-]{43}/.exec(mail.text)?.[0];
   expect(url).toBeTruthy();
   expect(mail.text).not.toContain("[lien du dossier]");

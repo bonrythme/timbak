@@ -333,7 +333,7 @@ describe("[Répondre au client] / [Poser la question] (REQUEST_REPLY, niveau 2)"
     expect((await req(t, "GET", "/actions", s.token)).json().toApprove[0].id).toBe(second.json().actionId);
   });
 
-  it("relecture Fable : un créneau déjà proposé à un client n'est pas proposé à un autre (ni validé deux fois)", async () => {
+  it("relecture Fable : un créneau déjà proposé à un client n'est pas proposé à un autre (ni validé deux fois) ; libéré 48 h après l'envoi ou si la demande est ignorée", async () => {
     const t = server(null);
     const s = await signup(t);
     const a = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
@@ -352,6 +352,23 @@ describe("[Répondre au client] / [Poser la question] (REQUEST_REPLY, niveau 2)"
     // Sa propre réponse ne bloque pas la 1re cliente : la proposition et [Valider] passent.
     expect((await req(t, "GET", `/requests/${a}/reply`, s.token)).json().slot.startsAt).toBe(pa.slot.startsAt);
     expect((await req(t, "POST", `/actions/${ra.actionId}/approve`, s.token, { payloadSha256: ra.payloadSha256 })).statusCode).toBe(200);
+
+    // Partie : toujours bloqué pendant 48 h après l'envoi (choix de Nicolas, 16/12)…
+    expect(await runLast(t)).toBe("DONE");
+    expect((await req(t, "GET", `/requests/${b}/reply`, s.token)).json().slot.startsAt).not.toBe(pa.slot.startsAt);
+    // … puis libéré si le client n'a pas répondu (le créneau est encore à venir).
+    await owner.db.update(pendingActions).set({ updatedAt: new Date(t.clock.now.getTime() - 49 * 3_600_000) }).where(eq(pendingActions.id, ra.actionId));
+    expect((await req(t, "GET", `/requests/${b}/reply`, s.token)).json().slot.startsAt).toBe(pa.slot.startsAt);
+
+    // Demande ignorée : son créneau proposé est libéré tout de suite.
+    const c = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, c, "leroy@exemple.fr");
+    const pc = (await req(t, "GET", `/requests/${c}/reply`, s.token)).json();
+    expect(pc.slot.startsAt).toBe(pa.slot.startsAt);
+    expect((await req(t, "POST", `/requests/${c}/reply`, s.token, { subject: pc.subject, text: pc.text, slotStartsAt: pc.slot.startsAt })).statusCode).toBe(201);
+    expect((await req(t, "GET", `/requests/${b}/reply`, s.token)).json().slot.startsAt).not.toBe(pa.slot.startsAt);
+    expect((await req(t, "POST", `/requests/${c}/ignore`, s.token)).statusCode).toBe(200);
+    expect((await req(t, "GET", `/requests/${b}/reply`, s.token)).json().slot.startsAt).toBe(pa.slot.startsAt);
   });
 
   it("[Annuler] dans les 5 s → rien ne part ; email corrigé ou demande effacée avant l'envoi → rien ne part", async () => {

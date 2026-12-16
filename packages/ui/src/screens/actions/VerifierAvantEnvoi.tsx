@@ -148,10 +148,7 @@ export function VerifierAvantEnvoi(props: {
           <p className="whitespace-pre-wrap break-words rounded-[16px] border border-[var(--border-card)] bg-chrome-surface p-4 text-base text-text-primary">
             {shownText(action)}
           </p>
-          <div className="flex gap-3">
-            {(action.kind === "EMAIL" || action.kind === "INVOICE_REMINDER" || (action.kind === "DEPOT_EMAIL" && !expired)) && <SecondaryButton onClick={() => props.onAdjust(action)}>Ajuster</SecondaryButton>}
-            <SecondaryButton onClick={() => void reject()}>Ignorer</SecondaryButton>
-          </div>
+          {/* Bouton principal au-dessus d'[Ignorer], comme ailleurs dans l'appli (retouche de Nicolas, 16/12). */}
           {slotTaken && action.kind === "REQUEST_REPLY" ? (
             <PrimaryButton type="button" disabled={busy} onClick={() => void nextSlot()}>
               Proposer le créneau suivant
@@ -163,6 +160,10 @@ export function VerifierAvantEnvoi(props: {
               </PrimaryButton>
             )
           )}
+          <div className="flex gap-3">
+            {(action.kind === "EMAIL" || action.kind === "INVOICE_REMINDER" || (action.kind === "DEPOT_EMAIL" && !expired)) && <SecondaryButton onClick={() => props.onAdjust(action)}>Ajuster</SecondaryButton>}
+            <SecondaryButton onClick={() => void reject()}>Ignorer</SecondaryButton>
+          </div>
         </>
       )}
       <SecondaryButton onClick={props.onDone}>Retour</SecondaryButton>

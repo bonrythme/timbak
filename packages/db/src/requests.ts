@@ -352,7 +352,7 @@ export async function revokeRequestLink(tx: Tx, now: Date): Promise<boolean> {
 
 /**
  * Effacements (SYSTEM seulement, déclencheur de 0030) : brut des emails à 30 jours ; demandes indésirables à 30 jours ;
- * demandes sans suite (ignorées, nouvelles ou à traiter, sans devis) à 12 mois ; compteurs de plus de 7 jours.
+ * demandes sans suite (sans devis, même répondues — choix de Nicolas du 16/12) à 12 mois ; compteurs de plus de 7 jours.
  * Relecture Fable : une indésirable que le dirigeant a reprise (à traiter, traitée) n'est plus effacée à 30 jours ;
  * les traces d'emails (sans brut) partent à 12 mois ; les réponses en attente d'une demande effacée sont retirées.
  */
@@ -367,7 +367,7 @@ export async function purgeRequests(tx: Tx, now: Date): Promise<{ raw: number; r
     .where(
       or(
         and(eq(clientRequests.readingState, "INDESIRABLE"), inArray(clientRequests.status, ["NOUVELLE", "IGNOREE"]), lt(clientRequests.receivedAt, d30), isNull(clientRequests.quoteId)),
-        and(inArray(clientRequests.status, ["IGNOREE", "NOUVELLE", "A_TRAITER"]), isNull(clientRequests.quoteId), lt(clientRequests.receivedAt, m12)),
+        and(inArray(clientRequests.status, ["IGNOREE", "NOUVELLE", "A_TRAITER", "TRAITEE"]), isNull(clientRequests.quoteId), lt(clientRequests.receivedAt, m12)),
       ),
     )
     .returning({ id: clientRequests.id });

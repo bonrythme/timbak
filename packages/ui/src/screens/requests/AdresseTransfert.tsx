@@ -77,6 +77,8 @@ export function AdresseTransfert(props: { api: ApiClient; onBack: () => void }) 
           <p className="break-all rounded-[16px] border border-[var(--border-card)] bg-chrome-surface p-4 text-base text-text-primary" aria-label="Votre adresse de transfert">
             {v.address}
           </p>
+          {/* Copier juste sous l'adresse (retouche de Nicolas, 16/12). */}
+          {!confirm && <Button onClick={() => void copy()}>Copier l'adresse</Button>}
           <ol className="flex list-decimal flex-col gap-1 pl-6 text-base text-text-body">
             {REQUEST_TEXT.inboundSteps.map((s) => (
               <li key={s}>{s}</li>
@@ -120,9 +122,7 @@ export function AdresseTransfert(props: { api: ApiClient; onBack: () => void }) 
         ) : (
           v?.available && (
             <>
-              {v.address ? (
-                <Button onClick={() => void copy()}>Copier l'adresse</Button>
-              ) : (
+              {!v.address && (
                 <Button disabled={busy} onClick={() => void run(() => props.api.renewInboundAddress(), "Votre adresse est prête.")}>
                   {REQUEST_TEXT.inboundCreate}
                 </Button>
