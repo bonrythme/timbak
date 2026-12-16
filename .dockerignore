@@ -1,0 +1,17 @@
+# Jamais dans une image (CLAUDE.md, règle 7) : secrets, historique, mémoire du projet, fichiers locaux.
+.env
+.env.*
+**/.env
+**/.env.*
+.git
+.claude
+**/dump.rdb
+**/node_modules
+**/dist
+**/coverage
+**/playwright-report
+**/test-results
+**/src-tauri/target
+**/src-tauri/gen
+apps/mobile/android
+apps/mobile/ios

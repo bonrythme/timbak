@@ -195,8 +195,16 @@ function loadEinvoice(env: NodeJS.ProcessEnv, isProduction: boolean): Config["ei
 /** Valeur factice de `.env.example` : interdite en production. */
 export const DEV_AUTH_SECRET = "dev-uniquement-changer-en-production-32c";
 
+/** Réservées aux services `migrate` et `ops` (T4.3 1a, ADR-047). */
+export const OPS_ONLY_VARIABLES = ["ADMIN_DATABASE_URL", "POSTGRES_ADMIN_PASSWORD", "S3_ACCESS_KEY", "S3_SECRET_KEY", "BACKUP_RECIPIENTS"] as const;
+
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const isProduction = env["NODE_ENV"] === "production";
+  // Coolify donne toutes les variables à tous les services : l'API et le worker refusent les accès d'exploitation
+  // (administrateur de la base qui passe outre la séparation des entreprises, clés des sauvegardes). Vides : acceptés.
+  if (isProduction) {
+    for (const name of OPS_ONLY_VARIABLES) if (env[name]?.trim()) throw new Error(`${name} ne doit pas être donné à l'API ni au worker.`);
+  }
   const authSecret = env["AUTH_SECRET"] ?? "";
   if (authSecret.length < 32) throw new Error("AUTH_SECRET doit faire au moins 32 caractères.");
   const brevoApiKey = env["BREVO_API_KEY"]?.trim() || null;

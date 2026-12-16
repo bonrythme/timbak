@@ -33,6 +33,14 @@ describe("configuration", () => {
     expect(() => loadConfig({ ...prod, BREVO_API_KEY: "k", AUTH_SECRET: DEV_AUTH_SECRET })).toThrow();
     expect(loadConfig({ ...prod, BREVO_API_KEY: "k" }).isProduction).toBe(true);
   });
+  it("en production : refuse de démarrer avec un accès réservé aux tâches d'exploitation (administrateur de la base, sauvegardes)", () => {
+    const ok = { ...prod, BREVO_API_KEY: "k" };
+    for (const name of ["ADMIN_DATABASE_URL", "POSTGRES_ADMIN_PASSWORD", "S3_SECRET_KEY", "S3_ACCESS_KEY", "BACKUP_RECIPIENTS"]) {
+      expect(() => loadConfig({ ...ok, [name]: "valeur-secrete" }), name).toThrow(`${name} ne doit pas être donné à l'API ni au worker.`);
+      // Vide (forcé par compose.prod.yml) : accepté.
+      expect(loadConfig({ ...ok, [name]: "" }).isProduction).toBe(true);
+    }
+  });
   it("NODE_ENV oublié : sans mode console explicite, la clé Brevo et un vrai secret restent obligatoires", () => {
     const { NODE_ENV: _n, ...noEnv } = prod;
     expect(() => loadConfig(noEnv)).toThrow();

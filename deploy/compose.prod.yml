@@ -1,0 +1,150 @@
+# Production sur le VPS Scaleway, déployée par Coolify (T4.3 1a, ADR-047). Procédure : docs/ops-deploiement.md.
+# Aucun secret ici : chaque valeur sensible vient des variables de l'application dans Coolify (${NOM}).
+# Aucun port publié : le proxy de Coolify joint l'API par le réseau interne (domaine api.timbak.app sur le service api).
+
+x-app-env: &app-env
+  # Coolify ajoute toutes les variables de l'application à chaque service : on vide ici les accès réservés
+  # à migrate et ops (l'API et le worker refusent de démarrer s'ils les reçoivent quand même).
+  ADMIN_DATABASE_URL: ""
+  POSTGRES_ADMIN_PASSWORD: ""
+  S3_ACCESS_KEY: ""
+  S3_SECRET_KEY: ""
+  BACKUP_RECIPIENTS: ""
+  NODE_ENV: production
+  PORT: "3000"
+  TRUST_PROXY: "1"
+  APP_DATABASE_URL: ${APP_DATABASE_URL}
+  REDIS_URL: ${REDIS_URL}
+  AUTH_SECRET: ${AUTH_SECRET}
+  APP_ORIGINS: ${APP_ORIGINS}
+  EMAIL_MODE: ${EMAIL_MODE}
+  BREVO_API_KEY: ${BREVO_API_KEY}
+  EMAIL_FROM: ${EMAIL_FROM}
+  SIRENE_MODE: ${SIRENE_MODE}
+  SIRENE_API_KEY: ${SIRENE_API_KEY}
+  MISTRAL_MODE: ${MISTRAL_MODE}
+  MISTRAL_API_KEY: ${MISTRAL_API_KEY}
+  MISTRAL_MODEL: ${MISTRAL_MODEL}
+  MISTRAL_OCR_MODEL: ${MISTRAL_OCR_MODEL}
+  GLADIA_MODE: ${GLADIA_MODE}
+  GLADIA_API_KEY: ${GLADIA_API_KEY}
+  SUPERPDP_MODE: ${SUPERPDP_MODE}
+  SUPERPDP_CLIENT_ID: ${SUPERPDP_CLIENT_ID}
+  SUPERPDP_CLIENT_SECRET: ${SUPERPDP_CLIENT_SECRET}
+  SUPERPDP_REDIRECT_URI: ${SUPERPDP_REDIRECT_URI}
+  SUPERPDP_TOKEN_KEY: ${SUPERPDP_TOKEN_KEY}
+  SUPERPDP_DAILY_ACTIVATIONS: ${SUPERPDP_DAILY_ACTIVATIONS}
+  DEPOT_PUBLIC_URL: ${DEPOT_PUBLIC_URL}
+  DEPOT_LINK_SECRET: ${DEPOT_LINK_SECRET}
+  DEPOT_LINK_KEY_VERSION: ${DEPOT_LINK_KEY_VERSION}
+  REQUEST_PUBLIC_URL: ${REQUEST_PUBLIC_URL}
+  REQUEST_LINK_SECRET: ${REQUEST_LINK_SECRET}
+  INBOUND_DOMAIN: ${INBOUND_DOMAIN}
+  INBOUND_ADDRESS_KEY: ${INBOUND_ADDRESS_KEY}
+  BREVO_INBOUND_TOKEN: ${BREVO_INBOUND_TOKEN}
+  CALENDAR_MODE: ${CALENDAR_MODE}
+  CALENDAR_URL_KEY: ${CALENDAR_URL_KEY}
+  AGENDA_FEED_SECRET: ${AGENDA_FEED_SECRET}
+  AGENDA_PUBLIC_URL: ${AGENDA_PUBLIC_URL}
+
+services:
+  postgres:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD}
+      POSTGRES_DB: timbak
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d timbak"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-bookworm
+    # BullMQ ne doit jamais perdre une tâche (ADR-022) : écriture sur disque chaque seconde, aucune éviction.
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    build:
+      context: ..
+      target: ops
+    command: ["timbak-ops", "migrate"]
+    environment:
+      ADMIN_DATABASE_URL: ${ADMIN_DATABASE_URL}
+    restart: "no"
+    exclude_from_hc: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build:
+      context: ..
+      target: app
+    environment:
+      <<: *app-env
+    init: true
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ..
+      target: app
+    command: ["./node_modules/.bin/tsx", "src/worker.ts"]
+    environment:
+      <<: *app-env
+    init: true
+    stop_grace_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  # Sauvegarde de nuit : tâche planifiée Coolify « timbak-ops backup » à 03:30 (serveur à l'heure de Paris).
+  # Clés publiques seulement : la clé privée de Nicolas n'est sur aucun serveur, la clé de test seulement sur la machine de contrôle.
+  ops:
+    build:
+      context: ..
+      target: ops
+    command: ["sleep", "infinity"]
+    init: true
+    environment:
+      TZ: Europe/Paris
+      ADMIN_DATABASE_URL: ${ADMIN_DATABASE_URL}
+      BACKUP_RECIPIENTS: ${BACKUP_RECIPIENTS}
+      S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_REGION: ${S3_REGION}
+      S3_BUCKET: ${S3_BUCKET}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      BREVO_API_KEY: ${BREVO_API_KEY}
+      EMAIL_FROM: ${EMAIL_FROM}
+      OPS_EMAIL: ${OPS_EMAIL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  redis-data:
