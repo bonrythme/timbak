@@ -141,7 +141,8 @@ test("fiche mission : 2 colonnes, lecteur vocal (lecture, pause, flèches, repli
   await expect(real.getByRole("slider")).toHaveAttribute("aria-valuenow", "0");
   await page.keyboard.press("ArrowRight");
   await expect(real.getByRole("slider")).toHaveAttribute("aria-valuenow", "3"); // +5 s, borné à la durée
-  await expect(real.getByRole("slider")).toHaveAttribute("aria-valuetext", "0:03 sur 0:03");
+  // Le fichier enregistré peut durer quelques millièmes de moins que la durée notée (3 000 ms) : fin à 0:02 ou 0:03.
+  await expect(real.getByRole("slider")).toHaveAttribute("aria-valuetext", /^0:0[23] sur 0:03$/);
   expect(await audioTime()).toBeGreaterThan(2.5); // la lecture a vraiment bougé, pas seulement le compteur
   await page.keyboard.press("Home");
 
