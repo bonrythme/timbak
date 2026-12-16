@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
@@ -99,16 +99,18 @@ async function setup(opts: Partial<RestoreDeps> & { tamper?: (objects: Map<strin
 }
 
 const encrypt = (recipient: string, text: string) => execFileSync("age", ["-r", recipient], { input: text });
-/** Aucun PostgreSQL éphémère encore lancé sur ce dossier. */
-const noServerLeft = (tmp: string) => {
-  let out = "";
-  try {
-    out = execFileSync("pgrep", ["-af", tmp]).toString();
-  } catch {
-    out = ""; // pgrep sort en 1 quand rien ne correspond
-  }
-  return out.split("\n").filter((l) => l.includes("postgres")).length === 0;
-};
+/** Aucun PostgreSQL éphémère encore lancé sur ce dossier (lecture de /proc : pas besoin de pgrep, absent de l'image ops). */
+const noServerLeft = (tmp: string) =>
+  readdirSync("/proc")
+    .filter((d) => /^\d+$/.test(d))
+    .every((pid) => {
+      try {
+        const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
+        return !(cmd.includes("postgres") && cmd.includes(tmp));
+      } catch {
+        return true; // processus terminé entre-temps
+      }
+    });
 
 describe("runRestoreCheck", () => {
   it("restaure la dernière sauvegarde : comptes égaux au manifeste, email OK avec la taille, tout est arrêté et effacé", async () => {
