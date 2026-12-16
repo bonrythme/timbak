@@ -71,6 +71,15 @@ describe("createS3 contre un faux stockage qui vérifie chaque signature", () =>
     await s3.get("daily/2026-12-16/x+y b.dump.age", join(d, "relu"));
     expect(readFileSync(join(d, "relu"), "utf8")).toBe("contenu b");
   });
+  it("compartiment verrouillé (Object Lock) : chaque envoi porte Content-MD5 et le contenu reste intact", async () => {
+    // AWS exige Content-MD5 (ou une somme de contrôle) pour un envoi vers un compartiment avec rétention ; Scaleway ne le dit pas : on l'envoie toujours.
+    fake = await startFakeS3("sauvegardes");
+    fake.objectLock = true;
+    const d = dir();
+    writeFileSync(join(d, "f"), "contenu verrouillé");
+    await s3For(fake).put("daily/f", join(d, "f"));
+    expect(fake.objects.get("daily/f")!.body.toString()).toBe("contenu verrouillé");
+  });
   it("erreur : message sans clé secrète ni adresse signée", async () => {
     fake = await startFakeS3("sauvegardes");
     const s3 = createS3({ endpoint: fake.endpoint, bucket: "sauvegardes", ...FAKE_S3_CRED, secretKey: "mauvaise-cle-tres-secrete" });

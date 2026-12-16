@@ -13,6 +13,8 @@ export interface FakeS3 {
   requests: { method: string; url: string }[];
   /** Taille de page de la liste (pour essayer la suite). */
   pageSize: number;
+  /** Comme un compartiment avec rétention : un envoi sans Content-MD5 est refusé. */
+  objectLock: boolean;
   close(): Promise<void>;
 }
 
@@ -30,7 +32,7 @@ const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 export async function startFakeS3(bucket: string, now: () => Date = () => new Date()): Promise<FakeS3> {
   const objects = new Map<string, { body: Buffer; lastModified: Date }>();
   const requests: { method: string; url: string }[] = [];
-  const state = { pageSize: 1000 };
+  const state = { pageSize: 1000, objectLock: false };
   const server: Server = createServer(async (req, res) => {
     const data = await body(req);
     requests.push({ method: req.method ?? "", url: req.url ?? "" });
@@ -56,6 +58,15 @@ export async function startFakeS3(bucket: string, now: () => Date = () => new Da
     if (req.method === "PUT") {
       if (createHash("sha256").update(data).digest("hex") !== payload) {
         res.writeHead(400).end("<Error><Code>XAmzContentSHA256Mismatch</Code></Error>");
+        return;
+      }
+      const md5 = req.headers["content-md5"];
+      if (state.objectLock && !md5) {
+        res.writeHead(400).end("<Error><Code>InvalidRequest</Code><Message>Content-MD5 required</Message></Error>");
+        return;
+      }
+      if (md5 && createHash("md5").update(data).digest("base64") !== md5) {
+        res.writeHead(400).end("<Error><Code>BadDigest</Code></Error>");
         return;
       }
       objects.set(key, { body: data, lastModified: now() });
@@ -98,6 +109,12 @@ export async function startFakeS3(bucket: string, now: () => Date = () => new Da
     },
     set pageSize(n: number) {
       state.pageSize = n;
+    },
+    get objectLock() {
+      return state.objectLock;
+    },
+    set objectLock(v: boolean) {
+      state.objectLock = v;
     },
     close: () => new Promise((r) => server.close(() => r())),
   };

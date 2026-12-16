@@ -82,10 +82,15 @@ export function signV4(req: SignRequest, cred: S3Credentials, now: Date): { auth
   };
 }
 
-async function fileSha256(file: string): Promise<string> {
-  const h = createHash("sha256");
-  for await (const chunk of createReadStream(file)) h.update(chunk as Buffer);
-  return h.digest("hex");
+/** Une seule lecture du fichier : SHA-256 (signature) et MD5 (Content-MD5, exigé par un compartiment verrouillé). */
+async function fileHashes(file: string): Promise<{ sha256: string; md5: string }> {
+  const sha = createHash("sha256");
+  const md5 = createHash("md5");
+  for await (const chunk of createReadStream(file)) {
+    sha.update(chunk as Buffer);
+    md5.update(chunk as Buffer);
+  }
+  return { sha256: sha.digest("hex"), md5: md5.digest("base64") };
 }
 const unxml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 const tag = (s: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(s)?.[1];
@@ -117,9 +122,9 @@ export function createS3(o: S3Credentials & { endpoint: string; bucket: string; 
     async put(key, file) {
       const { size } = await stat(file);
       if (size > max) throw new Error("stockage : fichier trop gros pour un seul envoi (prévoir l'envoi en plusieurs parties).");
-      const digest = await fileSha256(file);
+      const digest = await fileHashes(file);
       const body = Readable.toWeb(createReadStream(file)) as unknown as RequestInit["body"];
-      const res = await send("PUT", objectUrl(key), digest, { body, headers: { "content-length": String(size) } }, "envoi");
+      const res = await send("PUT", objectUrl(key), digest.sha256, { body, headers: { "content-length": String(size), "content-md5": digest.md5 } }, "envoi");
       await res.body?.cancel();
     },
     async list(prefix) {
