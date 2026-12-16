@@ -63,12 +63,15 @@ export async function seedDocument(owner: DbHandle, o: SeededOrg, opts: { import
   return { id: d!.id, versions };
 }
 
-/** Empreinte du contenu de chaque table publique (test de liste blanche). */
-export async function tableFingerprints(owner: DbHandle): Promise<Map<string, string>> {
-  const tables = await owner.db.execute<{ t: string }>(sql`select tablename as t from pg_tables where schemaname = 'public' order by 1`);
+/** Empreinte, par table publique, des lignes d'une entreprise (tables sans entreprise : en entier). */
+export async function tableFingerprints(owner: DbHandle, orgId: string): Promise<Map<string, string>> {
+  const tables = await owner.db.execute<{ t: string; has_org: boolean }>(sql`
+    select c.relname as t, exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attname = 'organization_id' and not a.attisdropped) as has_org
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' order by 1`);
   const out = new Map<string, string>();
-  for (const { t } of tables) {
-    const [r] = await owner.db.execute<{ h: string | null }>(sql`select md5(coalesce(string_agg(x::text, '|' order by x::text), '')) as h from ${sql.identifier(t)} x`);
+  for (const { t, has_org } of tables) {
+    const where = t === "organizations" ? sql`where x.id = ${orgId}` : has_org ? sql`where x.organization_id = ${orgId}` : sql``;
+    const [r] = await owner.db.execute<{ h: string | null }>(sql`select md5(coalesce(string_agg(x::text, '|' order by x::text), '')) as h from ${sql.identifier(t)} x ${where}`);
     out.set(t, r?.h ?? "");
   }
   return out;

@@ -8,6 +8,7 @@ import { startEinvoiceWorker } from "./einvoice/bull-einvoice.js";
 import { startFieldWorker } from "./field-ai/bull-field.js";
 import { startFolderWorker } from "./folders/bull-folders.js";
 import { startRequestWorker } from "./requests/bull-requests.js";
+import { startConservationWorker } from "./conservation/bull-conservation.js";
 import { startCalendarWorker } from "./calendar/bull-calendar.js";
 import { fakeFetcher, liveFetcher } from "./calendar/refresh.js";
 import { parseInWorker } from "./calendar/parse-isolated.js";
@@ -82,6 +83,13 @@ const calendarWorker = await startCalendarWorker({
   parse: parseInWorker,
   log: (event, fields) => console.log(JSON.stringify({ agendas: event, ...fields })),
 });
+// Conservation (T4.3 1b, ADR-048) : avis 30 jours avant, effacements permis, comptes jamais confirmés ; 03:45 Paris.
+const conservationWorker = await startConservationWorker({
+  db,
+  redisUrl: config.redisUrl,
+  email: emailSenderFor(config),
+  log: (event, fields) => console.log(JSON.stringify({ conservation: event, ...fields })),
+});
 console.log(JSON.stringify({ worker: "pret" }));
 
 let stopping = false;
@@ -95,6 +103,7 @@ async function stop(): Promise<void> {
   await folderWorker.close();
   await requestWorker.close();
   await calendarWorker.close();
+  await conservationWorker.close();
   await scheduler.close();
   await closeDb();
   console.log(JSON.stringify({ worker: "arret_propre" }));

@@ -253,3 +253,10 @@ export async function purgeUnconfirmedAccounts(db: Db, now: Date): Promise<{ del
     return { deleted: r?.deleted ?? 0, kept: r?.kept ?? 0 };
   });
 }
+
+/** Adresses des dirigeants actifs de l'entreprise (destinataires des avis). */
+export async function activeAdminEmails(tx: Tx): Promise<string[]> {
+  const rows = await tx.execute<{ email: string }>(sql`
+    select email from users where organization_id = ${ORG} and role = 'ADMIN' and status = 'ACTIVE' and email is not null order by created_at`);
+  return rows.map((r) => r.email);
+}
