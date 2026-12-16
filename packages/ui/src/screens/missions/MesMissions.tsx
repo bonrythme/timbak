@@ -5,6 +5,7 @@ import { offlineBanner, readThrough, useRefreshWhenOnline, type OfflineSession }
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { Page } from "../../components/Page.js";
 import { frDate } from "../quotes/quote-label.js";
 import { missionStatusLabel, missionTexts, reportCountLabel } from "./missions-label.js";
 
@@ -47,7 +48,19 @@ export function MesMissions(props: { api: ApiClient; offline?: OfflineSession | 
   );
 
   return (
-    <StepScreen step={null} title={t.list}>
+    <Page
+      title={t.list}
+      primary={
+          <Button onClick={props.onCreate}>{t.create}</Button>
+      }
+      actions={
+        <>
+          <Button variant="secondary" onClick={props.onBack}>
+            Retour
+          </Button>
+        </>
+      }
+    >
       {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt)}</Message>}
       <div role="tablist" className="flex gap-2">
         {tab("OPEN", "En cours")}
@@ -74,12 +87,6 @@ export function MesMissions(props: { api: ApiClient; offline?: OfflineSession | 
           );
         })}
       </ul>
-      <BottomActions>
-        <Button onClick={props.onCreate}>{t.create}</Button>
-        <Button variant="secondary" onClick={props.onBack}>
-          Retour
-        </Button>
-      </BottomActions>
-    </StepScreen>
+    </Page>
   );
 }

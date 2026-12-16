@@ -8,6 +8,7 @@ import { Input } from "../../components/shadcn/input.js";
 import { Label } from "../../components/shadcn/label.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { Page } from "../../components/Page.js";
 import { frDateParis } from "../quotes/quote-label.js";
 import { FOLDER_TEXT, folderErrorText, folderStateLabel } from "./folders-text.js";
 
@@ -36,7 +37,25 @@ export function MesDossiers(props: { api: ApiClient; refreshKey: number; onOpen:
   }, [props.api, props.refreshKey, archived]);
 
   return (
-    <StepScreen step={null} title={FOLDER_TEXT.listTitle}>
+    <Page
+      title={FOLDER_TEXT.listTitle}
+      primary={
+          <Button onClick={props.onNew}>{FOLDER_TEXT.open}</Button>
+      }
+      actions={
+        <>
+          <Button variant="secondary" onClick={props.onLists}>
+            {FOLDER_TEXT.myLists}
+          </Button>
+          <Button variant="link" onClick={() => setArchived((a) => !a)}>
+            {archived ? FOLDER_TEXT.showCurrent : FOLDER_TEXT.showArchived}
+          </Button>
+          <Button variant="secondary" onClick={props.onBack}>
+            {FOLDER_TEXT.backHome}
+          </Button>
+        </>
+      }
+    >
       {error && <Message tone="warning">{error}</Message>}
       {list !== null && list.length === 0 && <p className="text-base text-text-body">{FOLDER_TEXT.empty}</p>}
       <ul className="flex flex-col gap-2" aria-label={FOLDER_TEXT.listTitle}>
@@ -58,19 +77,7 @@ export function MesDossiers(props: { api: ApiClient; refreshKey: number; onOpen:
           );
         })}
       </ul>
-      <BottomActions>
-        <Button onClick={props.onNew}>{FOLDER_TEXT.open}</Button>
-        <Button variant="secondary" onClick={props.onLists}>
-          {FOLDER_TEXT.myLists}
-        </Button>
-        <Button variant="link" onClick={() => setArchived((a) => !a)}>
-          {archived ? FOLDER_TEXT.showCurrent : FOLDER_TEXT.showArchived}
-        </Button>
-        <Button variant="secondary" onClick={props.onBack}>
-          {FOLDER_TEXT.backHome}
-        </Button>
-      </BottomActions>
-    </StepScreen>
+    </Page>
   );
 }
 

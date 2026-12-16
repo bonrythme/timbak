@@ -6,6 +6,7 @@ import { Input } from "../../components/shadcn/input.js";
 import { Label } from "../../components/shadcn/label.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { Page } from "../../components/Page.js";
 import { frDateParis } from "../quotes/quote-label.js";
 import { ACCEPT_LABEL, FOLDER_TEXT, aiLabel, folderErrorText, folderStateLabel, pieceStatusLabel } from "./folders-text.js";
 
@@ -142,10 +143,94 @@ export function DossierFiche(props: {
   // Un lien encore valable serait coupé : demander d'abord.
   const linkLive = f.link !== null && !expired;
   return (
-    <StepScreen step={null} title={f.title}>
-      <p className="text-base text-text-body">
-        {f.clientName} · <span className={TONE_CLASS[state.tone]}>{state.text}</span> · ouvert le {frDateParis(f.openedAt)}
-      </p>
+    <Page
+      title={f.title}
+      primary={
+        canSend ? (
+          <Button onClick={() => props.onSend(f)} disabled={busy}>
+            {FOLDER_TEXT.sendLink}
+          </Button>
+        ) : undefined
+      }
+      aside={
+        <>
+          <p className="text-base text-text-body">
+            {f.clientName} · <span className={TONE_CLASS[state.tone]}>{state.text}</span> · ouvert le {frDateParis(f.openedAt)}
+          </p>
+          {!f.archived && (
+            <section className="flex flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-4 text-base" aria-label="Lien de dépôt">
+              {f.link === null ? (
+                <p className="text-text-body">{FOLDER_TEXT.noLink}</p>
+              ) : expired ? (
+                <p className="text-status-pending">{folderErrorText("LIEN_EXPIRE")}</p>
+              ) : (
+                <p className="text-text-body">
+                  {FOLDER_TEXT.linkUntil} {frDateParis(f.link.expiresAt)}
+                  {f.firstLinkSharedAt ? ` · ${FOLDER_TEXT.firstShared.toLowerCase()} ${frDateParis(f.firstLinkSharedAt)}` : ""}
+                </p>
+              )}
+              {!f.clientHasEmail && f.firstLinkSharedAt === null && <p className="text-text-muted">{FOLDER_TEXT.noEmail}</p>}
+              {copied && <Input readOnly value={copied} aria-label="Lien de votre client" onFocus={(e) => e.currentTarget.select()} />}
+              {linkLive && !confirmRevoke && (
+                <Button variant="link" className="w-auto self-start px-0" disabled={busy} onClick={() => setConfirmRevoke(true)}>
+                  {FOLDER_TEXT.revokeLink}
+                </Button>
+              )}
+            </section>
+          )}
+
+          {confirmRevoke && (
+            <div className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
+              <p className="text-base text-text-primary">{FOLDER_TEXT.revokeConfirm}</p>
+              <Button variant="secondary" disabled={busy} onClick={() => void act(() => props.api.revokeFolderLink(f.id), FOLDER_TEXT.linkRevoked).then(() => { setConfirmRevoke(false); setCopied(null); })}>
+                {FOLDER_TEXT.revokeYes}
+              </Button>
+              <Button variant="link" onClick={() => setConfirmRevoke(false)}>
+                {FOLDER_TEXT.back}
+              </Button>
+            </div>
+          )}
+
+        </>
+      }
+      actions={
+        <>
+          {canResend && (
+            <Button variant="secondary" onClick={() => props.onSend(f)} disabled={busy}>
+              {FOLDER_TEXT.resendLink}
+            </Button>
+          )}
+          {!f.archived && f.link !== null && !expired && (
+            <Button variant="secondary" onClick={() => void copy()} disabled={busy}>
+              {FOLDER_TEXT.copyLink}
+            </Button>
+          )}
+          {!f.archived && !confirmNewLink && (
+            <Button variant="secondary" onClick={() => (linkLive ? setConfirmNewLink(true) : void act(() => props.api.newFolderLink(f.id), FOLDER_TEXT.newLinkDone))} disabled={busy}>
+              {FOLDER_TEXT.newLink}
+            </Button>
+          )}
+          {!f.archived && !adding && pieces.length < FOLDER_LIMITS.piecesMax && (
+            <Button variant="secondary" onClick={() => setAdding({ label: "", instructions: "", accept: "LES_DEUX", checks: ["LISIBLE"] })} disabled={busy}>
+              {FOLDER_TEXT.addFolderPiece}
+            </Button>
+          )}
+          {props.canDownload !== false && f.pieces.some((p) => p.status !== "RETIREE" && p.files.some((x) => !x.erased && !x.setAside)) && (
+            <Button variant="secondary" onClick={() => void downloadZip()} disabled={busy}>
+              {FOLDER_TEXT.downloadZip}
+            </Button>
+          )}
+          {!f.archived && !confirmArchive && (
+            <Button variant="secondary" onClick={() => setConfirmArchive(true)} disabled={busy}>
+              {FOLDER_TEXT.archive}
+            </Button>
+          )}
+          <Button variant="secondary" onClick={props.onBack}>
+            {FOLDER_TEXT.back}
+          </Button>
+        </>
+      }
+    >
       {error && <Message tone="warning">{error.text}</Message>}
       {error?.identity && (
         <Button variant="secondary" onClick={props.onCompleteCompany}>
@@ -156,28 +241,6 @@ export function DossierFiche(props: {
       {f.archived && <Message tone="info">{FOLDER_TEXT.archivedNotice}</Message>}
       {f.quoteCancelled && !f.archived && <Message tone="pending">{FOLDER_TEXT.quoteCancelled}</Message>}
       {f.state === "COMPLET" && <Message tone="info">{FOLDER_TEXT.complete}</Message>}
-
-      {!f.archived && (
-        <section className="flex flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-4 text-base" aria-label="Lien de dépôt">
-          {f.link === null ? (
-            <p className="text-text-body">{FOLDER_TEXT.noLink}</p>
-          ) : expired ? (
-            <p className="text-status-pending">{folderErrorText("LIEN_EXPIRE")}</p>
-          ) : (
-            <p className="text-text-body">
-              {FOLDER_TEXT.linkUntil} {frDateParis(f.link.expiresAt)}
-              {f.firstLinkSharedAt ? ` · ${FOLDER_TEXT.firstShared.toLowerCase()} ${frDateParis(f.firstLinkSharedAt)}` : ""}
-            </p>
-          )}
-          {!f.clientHasEmail && f.firstLinkSharedAt === null && <p className="text-text-muted">{FOLDER_TEXT.noEmail}</p>}
-          {copied && <Input readOnly value={copied} aria-label="Lien de votre client" onFocus={(e) => e.currentTarget.select()} />}
-          {linkLive && !confirmRevoke && (
-            <Button variant="link" className="w-auto self-start px-0" disabled={busy} onClick={() => setConfirmRevoke(true)}>
-              {FOLDER_TEXT.revokeLink}
-            </Button>
-          )}
-        </section>
-      )}
 
       <h2 className="text-xl font-semibold text-text-primary">{FOLDER_TEXT.pieces}</h2>
       <ul className="flex flex-col gap-2" aria-label={FOLDER_TEXT.pieces}>
@@ -259,18 +322,6 @@ export function DossierFiche(props: {
         </div>
       )}
 
-      {confirmRevoke && (
-        <div className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
-          <p className="text-base text-text-primary">{FOLDER_TEXT.revokeConfirm}</p>
-          <Button variant="secondary" disabled={busy} onClick={() => void act(() => props.api.revokeFolderLink(f.id), FOLDER_TEXT.linkRevoked).then(() => { setConfirmRevoke(false); setCopied(null); })}>
-            {FOLDER_TEXT.revokeYes}
-          </Button>
-          <Button variant="link" onClick={() => setConfirmRevoke(false)}>
-            {FOLDER_TEXT.back}
-          </Button>
-        </div>
-      )}
-
       {confirmArchive && (
         <div className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
           <p className="text-base text-text-primary">{FOLDER_TEXT.archiveConfirm}</p>
@@ -283,46 +334,6 @@ export function DossierFiche(props: {
         </div>
       )}
 
-      <BottomActions>
-        {canSend && (
-          <Button onClick={() => props.onSend(f)} disabled={busy}>
-            {FOLDER_TEXT.sendLink}
-          </Button>
-        )}
-        {canResend && (
-          <Button variant="secondary" onClick={() => props.onSend(f)} disabled={busy}>
-            {FOLDER_TEXT.resendLink}
-          </Button>
-        )}
-        {!f.archived && f.link !== null && !expired && (
-          <Button variant="secondary" onClick={() => void copy()} disabled={busy}>
-            {FOLDER_TEXT.copyLink}
-          </Button>
-        )}
-        {!f.archived && !confirmNewLink && (
-          <Button variant="secondary" onClick={() => (linkLive ? setConfirmNewLink(true) : void act(() => props.api.newFolderLink(f.id), FOLDER_TEXT.newLinkDone))} disabled={busy}>
-            {FOLDER_TEXT.newLink}
-          </Button>
-        )}
-        {!f.archived && !adding && pieces.length < FOLDER_LIMITS.piecesMax && (
-          <Button variant="secondary" onClick={() => setAdding({ label: "", instructions: "", accept: "LES_DEUX", checks: ["LISIBLE"] })} disabled={busy}>
-            {FOLDER_TEXT.addFolderPiece}
-          </Button>
-        )}
-        {props.canDownload !== false && f.pieces.some((p) => p.status !== "RETIREE" && p.files.some((x) => !x.erased && !x.setAside)) && (
-          <Button variant="secondary" onClick={() => void downloadZip()} disabled={busy}>
-            {FOLDER_TEXT.downloadZip}
-          </Button>
-        )}
-        {!f.archived && !confirmArchive && (
-          <Button variant="secondary" onClick={() => setConfirmArchive(true)} disabled={busy}>
-            {FOLDER_TEXT.archive}
-          </Button>
-        )}
-        <Button variant="secondary" onClick={props.onBack}>
-          {FOLDER_TEXT.back}
-        </Button>
-      </BottomActions>
-    </StepScreen>
+    </Page>
   );
 }

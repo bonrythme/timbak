@@ -5,6 +5,8 @@ import { Button } from "../../components/shadcn/button.js";
 import { Card } from "../../components/shadcn/card.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { Page } from "../../components/Page.js";
+import { useLayout } from "../../shell/layout.js";
 import { anonymizeRefusal, archiveConfirm, CLIENTS_TEXT, overviewLineText, pendingItems, sectionTitle } from "./clients-text.js";
 
 /** Jour de l'anonymisation, à l'heure de l'appareil (« 16/12/2026 »). */
@@ -27,6 +29,7 @@ export function FicheClient(props: {
   onDone: (text: string) => void;
   onBack: () => void;
 }) {
+  const layout = useLayout();
   const [o, setO] = useState<ClientOverviewDto | null>(null);
   const [full, setFull] = useState<Partial<Record<OverviewSection, OverviewLine[]>>>({});
   const [confirm, setConfirm] = useState<string[] | null>(null);
@@ -132,33 +135,66 @@ export function FicheClient(props: {
   const anonymized = c.anonymizedAt !== null;
   const contact = [c.email, c.phone, addressOf(c)].filter(Boolean).join(" · ");
   return (
-    <StepScreen step={null} title={c.name} wide>
-      {c.archived && (
-        <p role="status" className="rounded-[16px] border border-[var(--border-card)] px-4 py-3 text-base text-text-body">
-          {c.anonymizedAt ? CLIENTS_TEXT.anonymizedOn(localDay(c.anonymizedAt)) : CLIENTS_TEXT.archived}
-        </p>
-      )}
-      {!anonymized && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-base text-text-body">{contact || " "}</p>
-          <Button variant="secondary" className="w-auto" onClick={() => props.onEdit(c)}>
-            {CLIENTS_TEXT.edit}
+    <Page
+      title={c.name}
+      wide
+      primary={
+        anonymized ? undefined : c.archived ? (
+          <Button disabled={busy} onClick={() => void setArchived(false)}>
+            {CLIENTS_TEXT.restore}
           </Button>
-        </div>
-      )}
+        ) : (
+          <Button onClick={() => props.onNewQuote(c)}>{CLIENTS_TEXT.newQuote}</Button>
+        )
+      }
+      aside={
+        <>
+          {c.archived && (
+            <p role="status" className="rounded-[16px] border border-[var(--border-card)] px-4 py-3 text-base text-text-body">
+              {c.anonymizedAt ? CLIENTS_TEXT.anonymizedOn(localDay(c.anonymizedAt)) : CLIENTS_TEXT.archived}
+            </p>
+          )}
+          {!anonymized && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-base text-text-body">{contact || " "}</p>
+              <Button variant="secondary" className="w-auto" onClick={() => props.onEdit(c)}>
+                {CLIENTS_TEXT.edit}
+              </Button>
+            </div>
+          )}
+          <div className={`grid grid-cols-1 gap-3 ${layout === "shell" ? "" : "md:grid-cols-2"}`}>
+            <Card>
+              <p className="text-base text-text-muted">{CLIENTS_TEXT.invoicedThisYear(o.totals.year)}</p>
+              <p className="amount text-2xl font-semibold text-text-primary">{formatCents(o.totals.invoicedCents)}</p>
+              <p className="text-base text-text-muted">{CLIENTS_TEXT.invoicedHelp}</p>
+            </Card>
+            <Card>
+              <p className="text-base text-text-muted">{CLIENTS_TEXT.due}</p>
+              <p className={`amount text-2xl font-semibold ${o.totals.dueCents > 0 ? "text-status-pending" : "text-text-primary"}`}>{formatCents(o.totals.dueCents)}</p>
+              <p className="text-base text-text-muted">{CLIENTS_TEXT.dueHelp(o.totals.dueCount)}</p>
+            </Card>
+          </div>
+        </>
+      }
+      actions={
+        <>
+          {!c.archived && confirm === null && (
+            <Button variant="link" disabled={busy} onClick={() => void askArchive()}>
+              {CLIENTS_TEXT.archive}
+            </Button>
+          )}
+          {!anonymized && !confirmAnonymize && confirm === null && (
+            <Button variant="link" className="text-text-muted" disabled={busy} onClick={() => setConfirmAnonymize(true)}>
+              {CLIENTS_TEXT.anonymize}
+            </Button>
+          )}
+          <Button variant="secondary" onClick={props.onBack}>
+            {CLIENTS_TEXT.back}
+          </Button>
+        </>
+      }
+    >
       {error && <Message tone="warning">{error}</Message>}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <Card>
-          <p className="text-base text-text-muted">{CLIENTS_TEXT.invoicedThisYear(o.totals.year)}</p>
-          <p className="amount text-2xl font-semibold text-text-primary">{formatCents(o.totals.invoicedCents)}</p>
-          <p className="text-base text-text-muted">{CLIENTS_TEXT.invoicedHelp}</p>
-        </Card>
-        <Card>
-          <p className="text-base text-text-muted">{CLIENTS_TEXT.due}</p>
-          <p className={`amount text-2xl font-semibold ${o.totals.dueCents > 0 ? "text-status-pending" : "text-text-primary"}`}>{formatCents(o.totals.dueCents)}</p>
-          <p className="text-base text-text-muted">{CLIENTS_TEXT.dueHelp(o.totals.dueCount)}</p>
-        </Card>
-      </div>
       {o.sections.length === 0 && <p className="text-base text-text-body">{CLIENTS_TEXT.emptyCard}</p>}
       {o.sections.map((s) => {
         const lines = full[s.key] ?? s.lines;
@@ -215,28 +251,6 @@ export function FicheClient(props: {
           </div>
         </Card>
       )}
-      <BottomActions>
-        {anonymized ? null : c.archived ? (
-          <Button disabled={busy} onClick={() => void setArchived(false)}>
-            {CLIENTS_TEXT.restore}
-          </Button>
-        ) : (
-          <Button onClick={() => props.onNewQuote(c)}>{CLIENTS_TEXT.newQuote}</Button>
-        )}
-        {!c.archived && confirm === null && (
-          <Button variant="link" disabled={busy} onClick={() => void askArchive()}>
-            {CLIENTS_TEXT.archive}
-          </Button>
-        )}
-        {!anonymized && !confirmAnonymize && confirm === null && (
-          <Button variant="link" className="text-text-muted" disabled={busy} onClick={() => setConfirmAnonymize(true)}>
-            {CLIENTS_TEXT.anonymize}
-          </Button>
-        )}
-        <Button variant="secondary" onClick={props.onBack}>
-          {CLIENTS_TEXT.back}
-        </Button>
-      </BottomActions>
-    </StepScreen>
+    </Page>
   );
 }

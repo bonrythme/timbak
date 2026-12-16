@@ -3,7 +3,8 @@ import { useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
-import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { Page } from "../../components/Page.js";
+import { Message } from "../onboarding/common.js";
 import { frDate, frDateParis, frTimeParis, quoteStateLabel } from "./quote-label.js";
 import { QuoteBody } from "./QuoteBody.js";
 import { depositStateLabel } from "../invoices/invoice-label.js";
@@ -118,66 +119,138 @@ export function DevisSigne(props: {
   }
 
   const r = props.result;
+  // Bouton principal d'aujourd'hui (T4.4) : celui qui était déjà en style principal, à la même condition.
+  const sendIsPrimary = sendable && !props.sendPending && !(toInvoice || q.invoice);
+  const primary = depositFirst ? (
+    <Button disabled={busy} onClick={() => void invoice("deposit")}>
+      Demander l'acompte de {percentLabel(q.depositBp!)}
+    </Button>
+  ) : toInvoice ? (
+    <Button disabled={busy} onClick={() => void invoice()}>
+      {liveDeposits.length > 0 ? "Facturer le solde" : "Facturer ce devis"}
+    </Button>
+  ) : sendIsPrimary ? (
+    <Button disabled={busy} onClick={() => props.onSend(q)}>
+      Envoyer au client
+    </Button>
+  ) : null;
   return (
-    <StepScreen step={null} title={`Devis ${q.number ?? ""}`}>
-      <div className="flex flex-col gap-1">
-        {q.signedAt && (
-          <p className="amount text-base text-text-body">
-            Signé le {frDateParis(q.signedAt)}
-            {q.validUntil ? ` · valable jusqu'au ${frDate(q.validUntil)}` : ""}
-          </p>
-        )}
-        <p className={`text-base font-semibold ${TONE_CLASS[state.tone]}`}>{props.acceptPending ? "Accord en cours d'enregistrement…" : state.text}</p>
-        {props.sendPending ? (
-          <p className="text-base text-status-pending">Envoi au client en cours…</p>
-        ) : (
-          q.lastEmail && (
-            <p className="amount text-base text-status-success">
-              Envoyé le {frDateParis(q.lastEmail.at)} à {frTimeParis(q.lastEmail.at)} à {q.lastEmail.to}
-            </p>
-          )
-        )}
-      </div>
-      {q.invoice && (
-        <Button variant="link" className="w-auto justify-start" onClick={() => props.onOpenInvoice?.(q.invoice!.id)}>
-          {q.invoice.number ? `Facturé : ${q.invoice.number}` : "Facture en brouillon : la reprendre"}
-        </Button>
-      )}
-      {q.deposits.length > 0 && (
-        <section aria-label="Acomptes" className="flex flex-col gap-1">
-          {q.deposits.map((d) => {
-            const s = depositStateLabel(d.state);
-            return (
-              <Button key={d.id} variant="link" className="amount w-auto justify-start" onClick={() => props.onOpenInvoice?.(d.id)}>
-                {d.number ? `Acompte ${d.number} · ${formatCents(d.totalTtcCents ?? 0)} · ` : "Acompte en brouillon : le reprendre"}
-                {d.number && <span className={TONE_CLASS[s.tone]}>{s.text}</span>}
-              </Button>
-            );
-          })}
-        </section>
-      )}
-      {error && <Message tone="warning">{error}</Message>}
-      {r && !r.alreadyAccepted && (
-        <section aria-label="Stock" className="flex flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-4">
-          <p className="text-base font-semibold text-status-success">Devis accepté.</p>
-          {r.reserved.length > 0 && <p className="amount text-base text-text-body">Stock réservé : {r.reserved.map((x) => `${x.label} × ${formatQuantity(x.qtyMilli, x.unit)}`).join(", ")}.</p>}
-          {r.toOrder.map((x) => (
-            <p key={x.label} className="amount text-base font-semibold text-status-pending">
-              À commander : {x.label} × {formatQuantity(x.missingMilli, x.unit)}
-            </p>
-          ))}
-          {r.folderId && (
-            <p className="text-base text-text-body">
-              Dossier administratif ouvert.{" "}
-              {props.onOpenFolder && (
-                <Button variant="link" onClick={() => props.onOpenFolder?.(r.folderId!)}>
-                  Voir le dossier
-                </Button>
-              )}
-            </p>
+    <Page
+      title={`Devis ${q.number ?? ""}`}
+      primary={primary}
+      aside={
+        <>
+          <div className="flex flex-col gap-1">
+            {q.signedAt && (
+              <p className="amount text-base text-text-body">
+                Signé le {frDateParis(q.signedAt)}
+                {q.validUntil ? ` · valable jusqu'au ${frDate(q.validUntil)}` : ""}
+              </p>
+            )}
+            <p className={`text-base font-semibold ${TONE_CLASS[state.tone]}`}>{props.acceptPending ? "Accord en cours d'enregistrement…" : state.text}</p>
+            {props.sendPending ? (
+              <p className="text-base text-status-pending">Envoi au client en cours…</p>
+            ) : (
+              q.lastEmail && (
+                <p className="amount text-base text-status-success">
+                  Envoyé le {frDateParis(q.lastEmail.at)} à {frTimeParis(q.lastEmail.at)} à {q.lastEmail.to}
+                </p>
+              )
+            )}
+          </div>
+          {q.invoice && (
+            <Button variant="link" className="w-auto justify-start" onClick={() => props.onOpenInvoice?.(q.invoice!.id)}>
+              {q.invoice.number ? `Facturé : ${q.invoice.number}` : "Facture en brouillon : la reprendre"}
+            </Button>
           )}
-        </section>
-      )}
+          {q.deposits.length > 0 && (
+            <section aria-label="Acomptes" className="flex flex-col gap-1">
+              {q.deposits.map((d) => {
+                const s = depositStateLabel(d.state);
+                return (
+                  <Button key={d.id} variant="link" className="amount w-auto justify-start" onClick={() => props.onOpenInvoice?.(d.id)}>
+                    {d.number ? `Acompte ${d.number} · ${formatCents(d.totalTtcCents ?? 0)} · ` : "Acompte en brouillon : le reprendre"}
+                    {d.number && <span className={TONE_CLASS[s.tone]}>{s.text}</span>}
+                  </Button>
+                );
+              })}
+            </section>
+          )}
+          {r && !r.alreadyAccepted && (
+            <section aria-label="Stock" className="flex flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-4">
+              <p className="text-base font-semibold text-status-success">Devis accepté.</p>
+              {r.reserved.length > 0 && <p className="amount text-base text-text-body">Stock réservé : {r.reserved.map((x) => `${x.label} × ${formatQuantity(x.qtyMilli, x.unit)}`).join(", ")}.</p>}
+              {r.toOrder.map((x) => (
+                <p key={x.label} className="amount text-base font-semibold text-status-pending">
+                  À commander : {x.label} × {formatQuantity(x.missingMilli, x.unit)}
+                </p>
+              ))}
+              {r.folderId && (
+                <p className="text-base text-text-body">
+                  Dossier administratif ouvert.{" "}
+                  {props.onOpenFolder && (
+                    <Button variant="link" onClick={() => props.onOpenFolder?.(r.folderId!)}>
+                      Voir le dossier
+                    </Button>
+                  )}
+                </p>
+              )}
+            </section>
+          )}
+        </>
+      }
+      actions={
+        <>
+          {toInvoice && depositFirst && (
+            <Button variant="link" disabled={busy} onClick={() => void invoice()}>
+              {liveDeposits.length > 0 ? "Facturer le solde" : "Facturer ce devis"}
+            </Button>
+          )}
+          {canDeposit && !depositFirst && (
+            <Button variant="link" disabled={busy} onClick={() => void invoice("deposit")}>
+              {liveDeposits.length > 0 ? "Demander un autre acompte" : "Demander un acompte"}
+            </Button>
+          )}
+          {sendable && !props.sendPending && !sendIsPrimary && (
+            <Button variant="secondary" disabled={busy} onClick={() => props.onSend(q)}>
+              Envoyer au client
+            </Button>
+          )}
+          {props.canDownload && (
+            <Button variant="secondary" onClick={() => void download()}>
+              Télécharger le PDF
+            </Button>
+          )}
+          {waiting && !props.acceptPending && (
+            <>
+              <Button variant="secondary" disabled={busy} onClick={() => (q.displayState === "EXPIRE" ? setConfirm("accept-expired") : props.onAccept(q))}>
+                Le client a accepté
+              </Button>
+              <Button variant="link" disabled={busy} onClick={() => setConfirm("refuse")}>
+                Le client a refusé
+              </Button>
+              <Button variant="link" disabled={busy} onClick={() => setConfirm("correct")}>
+                Corriger ce devis
+              </Button>
+            </>
+          )}
+          {q.status === "ACCEPTE" && props.onMission && (
+            <Button variant="secondary" disabled={busy} onClick={() => void mission()}>
+              {props.missionLabel ?? "Créer la mission"}
+            </Button>
+          )}
+          {q.status === "ACCEPTE" && !q.invoice && liveDeposits.length === 0 && (
+            <Button variant="link" disabled={busy} onClick={() => setConfirm("cancel")}>
+              Annuler ce devis
+            </Button>
+          )}
+          <Button variant="secondary" onClick={props.onBack}>
+            {props.backLabel ?? "Retour à mes devis"}
+          </Button>
+        </>
+      }
+    >
+      {error && <Message tone="warning">{error}</Message>}
       {q.status === "REMPLACE" && <p className="text-base text-text-muted">Ce devis a été remplacé par une version corrigée.</p>}
       <QuoteBody q={q} />
       {confirm && (
@@ -191,59 +264,6 @@ export function DevisSigne(props: {
           </Button>
         </section>
       )}
-      <BottomActions>
-        {depositFirst && (
-          <Button disabled={busy} onClick={() => void invoice("deposit")}>
-            Demander l'acompte de {percentLabel(q.depositBp!)}
-          </Button>
-        )}
-        {toInvoice && (
-          <Button variant={depositFirst ? "link" : "primary"} disabled={busy} onClick={() => void invoice()}>
-            {liveDeposits.length > 0 ? "Facturer le solde" : "Facturer ce devis"}
-          </Button>
-        )}
-        {canDeposit && !depositFirst && (
-          <Button variant="link" disabled={busy} onClick={() => void invoice("deposit")}>
-            {liveDeposits.length > 0 ? "Demander un autre acompte" : "Demander un acompte"}
-          </Button>
-        )}
-        {sendable && !props.sendPending && (
-          <Button variant={toInvoice || q.invoice ? "secondary" : "primary"} disabled={busy} onClick={() => props.onSend(q)}>
-            Envoyer au client
-          </Button>
-        )}
-        {props.canDownload && (
-          <Button variant="secondary" onClick={() => void download()}>
-            Télécharger le PDF
-          </Button>
-        )}
-        {waiting && !props.acceptPending && (
-          <>
-            <Button variant="secondary" disabled={busy} onClick={() => (q.displayState === "EXPIRE" ? setConfirm("accept-expired") : props.onAccept(q))}>
-              Le client a accepté
-            </Button>
-            <Button variant="link" disabled={busy} onClick={() => setConfirm("refuse")}>
-              Le client a refusé
-            </Button>
-            <Button variant="link" disabled={busy} onClick={() => setConfirm("correct")}>
-              Corriger ce devis
-            </Button>
-          </>
-        )}
-        {q.status === "ACCEPTE" && props.onMission && (
-          <Button variant="secondary" disabled={busy} onClick={() => void mission()}>
-            {props.missionLabel ?? "Créer la mission"}
-          </Button>
-        )}
-        {q.status === "ACCEPTE" && !q.invoice && liveDeposits.length === 0 && (
-          <Button variant="link" disabled={busy} onClick={() => setConfirm("cancel")}>
-            Annuler ce devis
-          </Button>
-        )}
-        <Button variant="secondary" onClick={props.onBack}>
-          {props.backLabel ?? "Retour à mes devis"}
-        </Button>
-      </BottomActions>
-    </StepScreen>
+    </Page>
   );
 }

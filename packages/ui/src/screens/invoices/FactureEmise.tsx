@@ -4,7 +4,8 @@ import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { A_VERIFIER_HINT, emailActions, needsCorrection, OUTGOING_TONE_CLASS, outgoingStatusText } from "../einvoice/outgoing-label.js";
-import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { Page } from "../../components/Page.js";
+import { Message } from "../onboarding/common.js";
 import { frDate, frDateParis, frTimeParis } from "../quotes/quote-label.js";
 import { InvoiceBody } from "./FactureApercu.js";
 import { documentTitle, invoiceLabel, PAYMENT_METHOD_LABELS } from "./invoice-label.js";
@@ -113,8 +114,24 @@ export function FactureEmise(props: {
     }
   }
 
+  // Bouton principal d'aujourd'hui (T4.4) : celui qui était déjà en style principal, à la même condition.
+  const emailIsPrimary = !correctFirst && i.hasPdf && !props.pending && acts.emailPrimary;
+  const primary =
+    correctFirst && !props.pending ? (
+      <Button disabled={busy} onClick={() => setConfirm({ kind: "correct" })}>
+        Corrigez-la
+      </Button>
+    ) : emailIsPrimary ? (
+      <Button disabled={busy} onClick={() => props.onSend(i)}>
+        {acts.emailButton}
+      </Button>
+    ) : null;
   return (
-    <StepScreen step={null} title={`${word} ${i.number ?? ""}`}>
+    <Page
+      title={`${word} ${i.number ?? ""}`}
+      primary={primary}
+      aside={
+        <>
       <div className="flex flex-col gap-1">
         <p className="amount text-base text-text-body">
           {word} émis{isInvoice ? "e" : ""} le {i.issuedOn ? frDate(i.issuedOn) : ""}
@@ -133,10 +150,7 @@ export function FactureEmise(props: {
         )}
         {i.correctsInvoice && <p className="amount text-base text-text-muted">Remplace la facture {i.correctsInvoice.number}.</p>}
       </div>
-      {error && <Message tone="warning">{error}</Message>}
       {i.einvoice && <PlatformStatus i={i} busy={busy || !!props.pending} canCorrect={creditable} onSend={() => void sendByPlatform()} onRefresh={() => void refresh()} />}
-      <InvoiceBody i={i} />
-
       <section aria-label="Historique" className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
         <p className="text-base font-semibold text-text-primary">Historique</p>
         {i.lastEmail ? (
@@ -182,6 +196,45 @@ export function FactureEmise(props: {
         )}
       </section>
 
+        </>
+      }
+      actions={
+        <>
+          {i.hasPdf && !props.pending && !emailIsPrimary && (
+            <Button variant="secondary" disabled={busy} onClick={() => props.onSend(i)}>
+              {acts.emailButton}
+            </Button>
+          )}
+          {props.canDownload && i.hasPdf && (
+            <Button variant="secondary" onClick={() => void download()}>
+              Télécharger le PDF
+            </Button>
+          )}
+          {isInvoice && i.balanceCents > 0 && !props.pending && (
+            <Button variant="secondary" disabled={busy} onClick={() => props.onPaid(i)}>
+              Le client a payé
+            </Button>
+          )}
+          {creditable && !props.pending && (
+            <>
+              <Button variant="link" disabled={busy} onClick={() => props.onCredit(i)}>
+                Faire un avoir
+              </Button>
+              {!correctFirst && (
+                <Button variant="link" disabled={busy} onClick={() => setConfirm({ kind: "correct" })}>
+                  Corriger cette facture
+                </Button>
+              )}
+            </>
+          )}
+          <Button variant="secondary" onClick={props.onBack}>
+            Retour à mes factures
+          </Button>
+        </>
+      }
+    >
+      {error && <Message tone="warning">{error}</Message>}
+      <InvoiceBody i={i} />
       {confirm && (
         <section aria-label="Confirmation" className="flex flex-col gap-2 rounded-[16px] border border-status-pending/40 p-4">
           <p className="text-base text-text-body">
@@ -207,44 +260,7 @@ export function FactureEmise(props: {
         </section>
       )}
 
-      <BottomActions>
-        {correctFirst && !props.pending && (
-          <Button disabled={busy} onClick={() => setConfirm({ kind: "correct" })}>
-            Corrigez-la
-          </Button>
-        )}
-        {i.hasPdf && !props.pending && (
-          <Button variant={acts.emailPrimary ? "primary" : "secondary"} disabled={busy} onClick={() => props.onSend(i)}>
-            {acts.emailButton}
-          </Button>
-        )}
-        {props.canDownload && i.hasPdf && (
-          <Button variant="secondary" onClick={() => void download()}>
-            Télécharger le PDF
-          </Button>
-        )}
-        {isInvoice && i.balanceCents > 0 && !props.pending && (
-          <Button variant="secondary" disabled={busy} onClick={() => props.onPaid(i)}>
-            Le client a payé
-          </Button>
-        )}
-        {creditable && !props.pending && (
-          <>
-            <Button variant="link" disabled={busy} onClick={() => props.onCredit(i)}>
-              Faire un avoir
-            </Button>
-            {!correctFirst && (
-              <Button variant="link" disabled={busy} onClick={() => setConfirm({ kind: "correct" })}>
-                Corriger cette facture
-              </Button>
-            )}
-          </>
-        )}
-        <Button variant="secondary" onClick={props.onBack}>
-          Retour à mes factures
-        </Button>
-      </BottomActions>
-    </StepScreen>
+    </Page>
   );
 }
 

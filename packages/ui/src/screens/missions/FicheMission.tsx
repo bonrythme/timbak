@@ -6,6 +6,9 @@ import { offlineBanner, readThrough, useRefreshWhenOnline, type OfflineSession }
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { Page } from "../../components/Page.js";
+import { VoicePlayer } from "../../components/VoicePlayer.js";
+import { useLayout } from "../../shell/layout.js";
 import { adminWhen } from "../planning/planning-text.js";
 import { durationLabel, missionStatusLabel, missionTexts, scheduledLabel } from "./missions-label.js";
 import { prefilledQuoteText, suggestionTag, undoLabel } from "./report-text.js";
@@ -21,10 +24,10 @@ const dayOf = (iso: string) => new Date(iso).toLocaleDateString("fr-FR", { weekd
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
 /** Vignette ou lecteur d'une remontée : fichier lu avec la session, jamais par une adresse publique. */
-function ReportMedia(props: { api: ApiClient; missionId: string; report: AdminReportDTO }) {
+function ReportMedia(props: { api: ApiClient; missionId: string; report: AdminReportDTO; big: boolean; onBig: (big: boolean) => void }) {
   const [url, setUrl] = useState<string | null>(null);
   const [gone, setGone] = useState(props.report.purged);
-  const [big, setBig] = useState(false);
+  const big = props.big;
   useEffect(() => {
     if (props.report.purged) return;
     let alive = true;
@@ -46,10 +49,11 @@ function ReportMedia(props: { api: ApiClient; missionId: string; report: AdminRe
   // Vocal effacé à 90 jours avec son texte gardé : la mention vient sous le texte (« Vocal effacé (90 jours), texte gardé »).
   if (gone) return props.report.kind === "VOCAL" && props.report.transcript?.status === "FAITE" ? null : <p className="text-base text-text-muted">Fichier effacé</p>;
   if (!url) return <p className="text-base text-text-muted">Chargement…</p>;
-  if (props.report.kind === "VOCAL") return <audio controls src={url} className="w-full" aria-label={`Vocal de ${props.report.authorName}`} />;
+  // T4.4 : lecteur soigné (onde, compteur), durée tirée de la remontée.
+  if (props.report.kind === "VOCAL") return <VoicePlayer src={url} label={`Vocal de ${props.report.authorName}`} durationMs={props.report.durationMs} />;
   return (
-    <button type="button" onClick={() => setBig(!big)} aria-label={big ? "Réduire la photo" : "Agrandir la photo"} className="block">
-      <img src={url} alt={`Photo de ${props.report.authorName}`} className={big ? "w-full rounded-[12px]" : "h-28 w-28 rounded-[12px] object-cover"} />
+    <button type="button" onClick={() => props.onBig(!big)} aria-label={big ? "Réduire la photo" : "Agrandir la photo"} className="block w-full">
+      <img src={url} alt={`Photo de ${props.report.authorName}`} className={`w-full rounded-[12px] border border-line ${big ? "" : "aspect-[4/3] object-cover"}`} />
     </button>
   );
 }
@@ -103,6 +107,8 @@ export function FicheMission(props: {
   const [polls, setPolls] = useState(0);
   const [targets, setTargets] = useState<PhotoTarget[]>([]);
   const [filed, setFiled] = useState(0);
+  const [bigPhoto, setBigPhoto] = useState<string | null>(null);
+  const layout = useLayout();
 
   useEffect(() => {
     let alive = true;
@@ -267,10 +273,44 @@ export function FicheMission(props: {
   }
   const e = t.feminine ? "e" : "";
 
+  // Bouton principal d'aujourd'hui (T4.4) : celui qui était déjà en style principal, à la même condition.
+  const invoiceNow = invoiceable && !!m.quoteId && !!props.onInvoice;
+  const prepareInvoice = () => {
+    const q = m.quoteId;
+    if (!q || !props.onInvoice) return;
+    setBusy(true);
+    props.onInvoice(q).catch((e: unknown) => {
+      setError(errorMessage(e, "facture"));
+      setBusy(false);
+    });
+  };
+  const primary =
+    m.status === "A_FAIRE" ? (
+      <Button disabled={busy} onClick={() => void go("COMMENCEE")}>
+        Marquer commencé{e}
+      </Button>
+    ) : m.status === "COMMENCEE" ? (
+      <Button disabled={busy} onClick={() => void go("TERMINEE")}>
+        Marquer terminé{e}
+      </Button>
+    ) : invoiceNow ? (
+      // Mission terminée, devis accepté non facturé : « Préparer la facture » principal, « Rouvrir » secondaire (Nicolas, 15/12).
+      <Button disabled={busy} onClick={prepareInvoice}>
+        Préparer la facture
+      </Button>
+    ) : reopen ? (
+      <Button disabled={busy} onClick={() => void go(reopen)}>
+        Rouvrir
+      </Button>
+    ) : null;
+  // Photos en grille (3 par ligne sur ordinateur, 2 sur téléphone) ; vocal et grande photo sur toute la largeur.
+  const gridCols = layout === "shell" ? "grid-cols-3" : "grid-cols-2";
+
   return (
-    <StepScreen step={null} title={m.title}>
-      {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt)}</Message>}
-      {cachedAt !== null && <p className="text-base text-text-body">Il faut du réseau pour voir les envois.</p>}
+    <Page
+      title={m.title}
+      primary={primary}
+      aside={<>
       <p className={`text-base font-semibold ${TONE_CLASS[st.tone]}`}>{st.text}</p>
       <dl className="flex flex-col gap-2 text-base">
         {m.clientName && <Info label="Client" value={m.clientName} />}
@@ -293,24 +333,68 @@ export function FicheMission(props: {
       )}
       {m.instructions && <Info label="Consignes" value={m.instructions} />}
       {open && props.capture?.(m)}
+      </>}
+      actions={
+        <>
+          {m.status === "A_FAIRE" && (
+            <Button variant="secondary" disabled={busy} onClick={() => void go("TERMINEE")}>
+              Marquer terminé{e}
+            </Button>
+          )}
+          {reopen && invoiceNow && (
+            <Button variant="secondary" disabled={busy} onClick={() => void go(reopen)}>
+              Rouvrir
+            </Button>
+          )}
+          {m.clientId && props.onOpenFolder && (
+            <Button variant="secondary" disabled={busy} onClick={() => props.onOpenFolder?.(m)}>
+              Ouvrir un dossier administratif
+            </Button>
+          )}
+          {open && (
+            <Button variant="secondary" onClick={() => props.onEdit(m)}>
+              Modifier
+            </Button>
+          )}
+          {open && !confirmCancel && (
+            <Button variant="link" disabled={busy} onClick={() => setConfirmCancel(true)}>
+              Annuler {t.feminine ? "cette" : "ce"} {t.singular.toLowerCase()}
+            </Button>
+          )}
+          {confirmCancel && (
+            <>
+              <p className="text-base text-text-body">Les salariés ne pourront plus rien y envoyer. Vous pourrez {t.feminine ? "la" : "le"} rouvrir.</p>
+              <Button variant="secondary" disabled={busy} onClick={() => void go("ANNULEE")}>
+                Oui, annuler
+              </Button>
+              <Button variant="link" onClick={() => setConfirmCancel(false)}>
+                Non, garder
+              </Button>
+            </>
+          )}
+          <Button variant="secondary" onClick={props.onBack}>
+            Retour à {t.list.toLowerCase()}
+          </Button>
+        </>
+      }
+    >
+      {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt)}</Message>}
+      {cachedAt !== null && <p className="text-base text-text-body">Il faut du réseau pour voir les envois.</p>}
       <section className="flex flex-col gap-3" aria-label="Remontées">
         <h2 className="text-base font-semibold text-text-primary">Remontées</h2>
         {reports.length === 0 && <p className="text-base text-text-muted">Aucune photo ni aucun vocal pour l'instant.</p>}
         {days.map((d) => (
           <div key={d.day} className="flex flex-col gap-2">
             <h3 className="text-base text-text-muted first-letter:uppercase">{d.day}</h3>
-            <ul className="flex flex-col gap-3">
+            <ul className={`grid ${gridCols} gap-3`}>
               {d.items.map((r) => (
-                <li key={r.id} className="flex flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-3">
+                <li key={r.id} data-report={r.kind} className={`flex min-w-0 flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-3 ${r.kind === "VOCAL" || bigPhoto === r.id ? "col-span-full" : ""}`}>
                   <span className="text-base text-text-body">
                     {r.kind === "PHOTO" ? "Photo" : <>Vocal <span className="amount">{durationLabel(r.durationMs)}</span></>} · {r.authorName} · <span className="amount">{timeOf(r.capturedAt)}</span>
                   </span>
-                  <ReportMedia api={props.api} missionId={m.id} report={r} />
+                  <ReportMedia api={props.api} missionId={m.id} report={r} big={bigPhoto === r.id} onBig={(on) => setBigPhoto(on ? r.id : null)} />
                   {r.kind === "PHOTO" && !r.purged && <RangerPhoto api={props.api} missionId={m.id} reportId={r.id} targets={targets} onFiled={() => setFiled((n) => n + 1)} />}
-                  <ReportText
-                    report={r}
-                    onRetry={() => void retry(r.id)}
-                  />
+                  <ReportText report={r} onRetry={() => void retry(r.id)} />
                   {r.suggestion && suggestionTag(r.suggestion) && <span className="self-start rounded-full border border-status-success/50 px-3 text-base text-status-success">{suggestionTag(r.suggestion)}</span>}
                   {r.suggestion?.state === "PROPOSEE" && !scheduled.some((x) => x.sid === r.suggestion?.id) && (
                     <SuggestionCard
@@ -330,74 +414,6 @@ export function FicheMission(props: {
         ))}
       </section>
       {error && <Message tone="warning">{error}</Message>}
-      <BottomActions>
-        {m.status === "A_FAIRE" && (
-          <Button disabled={busy} onClick={() => void go("COMMENCEE")}>
-            Marquer commencé{e}
-          </Button>
-        )}
-        {m.status === "COMMENCEE" && (
-          <Button disabled={busy} onClick={() => void go("TERMINEE")}>
-            Marquer terminé{e}
-          </Button>
-        )}
-        {m.status === "A_FAIRE" && (
-          <Button variant="secondary" disabled={busy} onClick={() => void go("TERMINEE")}>
-            Marquer terminé{e}
-          </Button>
-        )}
-        {/* Mission terminée, devis accepté non facturé : « Préparer la facture » principal, « Rouvrir » secondaire (Nicolas, 15/12). */}
-        {invoiceable && m.quoteId && props.onInvoice && (
-          <Button
-            disabled={busy}
-            onClick={() => {
-              const q = m.quoteId;
-              if (!q || !props.onInvoice) return;
-              setBusy(true);
-              props.onInvoice(q).catch((e: unknown) => {
-                setError(errorMessage(e, "facture"));
-                setBusy(false);
-              });
-            }}
-          >
-            Préparer la facture
-          </Button>
-        )}
-        {reopen && (
-          <Button variant={invoiceable && m.quoteId && props.onInvoice ? "secondary" : "primary"} disabled={busy} onClick={() => void go(reopen)}>
-            Rouvrir
-          </Button>
-        )}
-        {m.clientId && props.onOpenFolder && (
-          <Button variant="secondary" disabled={busy} onClick={() => props.onOpenFolder?.(m)}>
-            Ouvrir un dossier administratif
-          </Button>
-        )}
-        {open && (
-          <Button variant="secondary" onClick={() => props.onEdit(m)}>
-            Modifier
-          </Button>
-        )}
-        {open && !confirmCancel && (
-          <Button variant="link" disabled={busy} onClick={() => setConfirmCancel(true)}>
-            Annuler {t.feminine ? "cette" : "ce"} {t.singular.toLowerCase()}
-          </Button>
-        )}
-        {confirmCancel && (
-          <>
-            <p className="text-base text-text-body">Les salariés ne pourront plus rien y envoyer. Vous pourrez {t.feminine ? "la" : "le"} rouvrir.</p>
-            <Button variant="secondary" disabled={busy} onClick={() => void go("ANNULEE")}>
-              Oui, annuler
-            </Button>
-            <Button variant="link" onClick={() => setConfirmCancel(false)}>
-              Non, garder
-            </Button>
-          </>
-        )}
-        <Button variant="secondary" onClick={props.onBack}>
-          Retour à {t.list.toLowerCase()}
-        </Button>
-      </BottomActions>
       <BandeauAnnuler
         scheduled={scheduled}
         message={null}
@@ -410,7 +426,7 @@ export function FicheMission(props: {
           void apply(job.sid, job.to === "TERMINEE" ? "MARQUER_TERMINEE" : "MARQUER_COMMENCEE");
         }}
       />
-    </StepScreen>
+    </Page>
   );
 }
 
@@ -421,10 +437,10 @@ function ReportText(props: { report: AdminReportDTO; onRetry: () => void }) {
   return (
     <div className="flex flex-col gap-1">
       {line.kind === "texte" ? (
-        <>
+        <blockquote className="flex flex-col gap-1 rounded-r-[var(--radius-sm)] border-l-2 border-accent bg-elevated px-4 py-3">
           <p className="text-base text-text-muted">{spokenBy(props.report.authorName).heading}</p>
           <p className="whitespace-pre-line text-base text-text-primary">{line.text}</p>
-        </>
+        </blockquote>
       ) : (
         <p className="text-base text-text-body">{line.text}</p>
       )}

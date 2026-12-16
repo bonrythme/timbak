@@ -4,6 +4,7 @@ import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { Page } from "../../components/Page.js";
 import { frDateIn } from "../quotes/quote-label.js";
 import { REQUEST_TEXT, requestBadge, requestErrorText } from "./requests-text.js";
 
@@ -69,7 +70,45 @@ export function Demandes(props: { api: ApiClient; onOpen: (id: string) => void; 
   const spam = list?.filter((r) => r.readingState === "INDESIRABLE") ?? [];
   const main = list?.filter((r) => r.readingState !== "INDESIRABLE") ?? [];
   return (
-    <StepScreen step={null} title={ignored ? REQUEST_TEXT.ignoredTitle : REQUEST_TEXT.listTitle}>
+    <Page
+      title={ignored ? REQUEST_TEXT.ignoredTitle : REQUEST_TEXT.listTitle}
+      primary={
+        pasting ? (
+          <Button type="submit" form="coller" disabled={busy || text.trim() === ""}>
+            {REQUEST_TEXT.pasteSubmit}
+          </Button>
+        ) : undefined
+      }
+      actions={
+        pasting ? (
+          <>
+            <Button variant="secondary" onClick={() => setPasting(false)}>
+              {REQUEST_TEXT.cancel}
+            </Button>
+          </>
+        ) : (
+          <>
+            {!ignored && (
+              <Button variant="secondary" onClick={() => setPasting(true)}>
+                {REQUEST_TEXT.paste}
+              </Button>
+            )}
+            <Button variant="secondary" onClick={props.onLink}>
+              {REQUEST_TEXT.myLink}
+            </Button>
+            <Button variant="secondary" onClick={props.onInbound}>
+              {REQUEST_TEXT.myInbound}
+            </Button>
+            <Button variant="link" onClick={() => setIgnored((v) => !v)}>
+              {ignored ? REQUEST_TEXT.showCurrent : REQUEST_TEXT.showIgnored}
+            </Button>
+            <Button variant="secondary" onClick={props.onBack}>
+              {REQUEST_TEXT.backHome}
+            </Button>
+          </>
+        )
+      }
+    >
       {error && <Message tone="warning">{error}</Message>}
       {pasting ? (
         <form id="coller" onSubmit={(e) => void paste(e)} className="flex flex-col gap-3">
@@ -107,38 +146,6 @@ export function Demandes(props: { api: ApiClient; onOpen: (id: string) => void; 
           )}
         </>
       )}
-      <BottomActions>
-        {pasting ? (
-          <>
-            <Button type="submit" form="coller" disabled={busy || text.trim() === ""}>
-              {REQUEST_TEXT.pasteSubmit}
-            </Button>
-            <Button variant="secondary" onClick={() => setPasting(false)}>
-              {REQUEST_TEXT.cancel}
-            </Button>
-          </>
-        ) : (
-          <>
-            {!ignored && (
-              <Button variant="secondary" onClick={() => setPasting(true)}>
-                {REQUEST_TEXT.paste}
-              </Button>
-            )}
-            <Button variant="secondary" onClick={props.onLink}>
-              {REQUEST_TEXT.myLink}
-            </Button>
-            <Button variant="secondary" onClick={props.onInbound}>
-              {REQUEST_TEXT.myInbound}
-            </Button>
-            <Button variant="link" onClick={() => setIgnored((v) => !v)}>
-              {ignored ? REQUEST_TEXT.showCurrent : REQUEST_TEXT.showIgnored}
-            </Button>
-            <Button variant="secondary" onClick={props.onBack}>
-              {REQUEST_TEXT.backHome}
-            </Button>
-          </>
-        )}
-      </BottomActions>
-    </StepScreen>
+    </Page>
   );
 }
