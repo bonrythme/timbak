@@ -10,7 +10,10 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@capacitor/android": "9.2.0",
     "@capacitor/core": "9.2.0",
+    "@capacitor/ios": "9.2.0",
+    "@capacitor/preferences": "9.0.2",
     "@timbak/ui": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1"
