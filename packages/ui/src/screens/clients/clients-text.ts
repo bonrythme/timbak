@@ -40,7 +40,22 @@ export const CLIENTS_TEXT = {
   searchTitle: "Chercher",
   searchHint: "Tapez au moins 2 lettres, ou un chiffre.",
   accountant: "Pour mon comptable",
+  anonymize: "Anonymiser ce client",
+  anonymizeTitle: "Anonymiser ce client ?",
+  anonymizeText: "Son nom, ses coordonnées et ses demandes seront effacés. Ses factures et devis signés restent tels quels. Ce geste est définitif.",
+  anonymizeYes: "Anonymiser",
+  anonymizeNo: "Annuler",
+  anonymizedDone: "Client anonymisé.",
+  anonymizedOn: (day: string) => `Client anonymisé le ${day}`,
 } as const;
+
+/** Refus de l'anonymisation (ADR-048, D1) en mots simples ; `null` = autre erreur, message général. */
+export function anonymizeRefusal(code: string, pack: TradePack | null): string | null {
+  if (code === "FACTURE_EN_COURS") return "Réglez ou annulez d'abord ses factures en cours.";
+  if (code === "MISSION_EN_COURS") return `Terminez ou annulez d'abord ses ${missionTexts(pack).plural.toLowerCase()} en cours.`;
+  if (code === "ACTION_EN_COURS") return "Un envoi à ce client part en ce moment. Réessayez dans une minute.";
+  return null;
+}
 
 const SECTION: Record<Exclude<OverviewSection, "MISSIONS">, string> = { QUOTES: "Devis", INVOICES: "Factures", FOLDERS: "Dossiers administratifs", DOCUMENTS: "Documents signés" };
 const GROUP: Record<Exclude<SearchGroup, "MISSIONS">, string> = { CLIENTS: "Clients", QUOTES: "Devis", INVOICES: "Factures", RECEIVED: "Factures reçues", FOLDERS: "Dossiers administratifs", DOCUMENTS: "Documents signés" };

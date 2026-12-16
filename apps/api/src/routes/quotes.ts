@@ -1,4 +1,7 @@
 import {
+  anonymizeClient,
+  getClient,
+  orgTradePack,
   acceptQuote,
   clientSummaries,
   cancelQuote,
@@ -67,6 +70,10 @@ export interface QuoteDeps {
 
 const STATUS: Record<string, number> = {
   INTROUVABLE: 404,
+  CLIENT_ANONYMISE: 409,
+  FACTURE_EN_COURS: 409,
+  MISSION_EN_COURS: 409,
+  ACTION_EN_COURS: 409,
   CLIENT_INTROUVABLE: 400,
   ARTICLE_INTROUVABLE: 400,
   TOTAL_TROP_GRAND: 400,
@@ -126,7 +133,12 @@ export function quoteRoutes(app: FastifyInstance, deps: QuoteDeps): void {
     if (!id) return reply;
     const body = clientInputSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
-    const c = await run(authOf(request), (tx) => updateClient(tx, id, body.data));
+    const c = await run(authOf(request), async (tx) => {
+      // Client anonymisé (ADR-048) : plus jamais modifiable ni ressorti des archives.
+      if ((await getClient(tx, id))?.anonymizedAt) return "CLIENT_ANONYMISE" as const;
+      return updateClient(tx, id, body.data);
+    });
+    if (c === "CLIENT_ANONYMISE") return fail(reply, c);
     return c ? clientDtoSchema.parse(c) : fail(reply, "INTROUVABLE");
   });
 
@@ -137,10 +149,27 @@ export function quoteRoutes(app: FastifyInstance, deps: QuoteDeps): void {
     app.post(`/clients/:id/${path}`, { config: ADMIN_ONLY }, async (request, reply) => {
       const id = idOf(request.params, reply);
       if (!id) return reply;
-      const c = await run(authOf(request), (tx) => setClientArchived(tx, id, archived));
+      const c = await run(authOf(request), async (tx) => {
+        if (!archived && (await getClient(tx, id))?.anonymizedAt) return "CLIENT_ANONYMISE" as const;
+        return setClientArchived(tx, id, archived);
+      });
+      if (c === "CLIENT_ANONYMISE") return fail(reply, c);
       return c ? clientDtoSchema.parse(c) : fail(reply, "INTROUVABLE");
     });
   }
+
+  // Anonymiser un client (T4.3 1b, ADR-048) : geste du dirigeant, après confirmation à l'écran.
+  app.post("/clients/:id/anonymize", { config: ADMIN_ONLY }, async (request, reply) => {
+    const id = idOf(request.params, reply);
+    if (!id) return reply;
+    const auth = authOf(request);
+    const r = await run(auth, async (tx) => {
+      const out = await anonymizeClient(tx, id, { userId: auth.userId, now: deps.now(), pack: await orgTradePack(tx) });
+      return "error" in out ? out : { client: await getClient(tx, id) };
+    });
+    if ("error" in r) return fail(reply, r.error);
+    return clientDtoSchema.parse(r.client);
+  });
 
   // ------------------------------------------------------------ Réglages des devis
 

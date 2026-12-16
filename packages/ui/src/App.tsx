@@ -11,6 +11,7 @@ import { Accueil, type MissingEmailHome, type RefusedHome } from "./screens/Accu
 import { homeRefreshDelay, homeView, refreshedView } from "./screens/home/home-cards.js";
 import { HOME_TEXT } from "./screens/home/HomeCard.js";
 import { MesPoints } from "./screens/home/MesPoints.js";
+import { AEffacer } from "./screens/conservation/AEffacer.js";
 import { subjectsOf } from "@timbak/shared";
 import { Screen } from "./components/ui.js";
 import { ClientRapide } from "./screens/quotes/ClientRapide.js";
@@ -120,6 +121,7 @@ type View =
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
   | AccueilView
   | { name: "mes-points"; from: AccueilView }
+  | { name: "a-effacer" }
   | { name: "client-fiche"; client: ClientDto; back?: View }
   | { name: "clients"; archived: boolean }
   | { name: "client"; id: string }
@@ -822,6 +824,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           return setView({ name: "dossiers" });
         case "dossier":
           return setView({ name: "dossier", id: t.id });
+        case "a-effacer":
+          return setView({ name: "a-effacer" });
         case "prevenir": {
           // Au clic seulement : un brouillon à valider ; celui du jour déjà validé n'est jamais rouvert.
           const r = await api.delayNotice(t.missionId);
@@ -1038,6 +1042,15 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
         />
       );
     }
+    case "a-effacer":
+      return (
+        <AEffacer
+          api={api}
+          pack={pack}
+          onOpen={(l) => setView(l.kind === "DOSSIER" ? { name: "dossier", id: l.id } : l.kind === "DOCUMENT" ? { name: "document", id: l.id } : { name: "mission", id: l.id })}
+          onBack={() => void enter()}
+        />
+      );
     case "equipe":
       return <Equipe api={api} onBack={() => void enter()} />;
     case "terrain":

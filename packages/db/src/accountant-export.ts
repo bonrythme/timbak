@@ -1,3 +1,4 @@
+import { einvoiceOutgoingFileStore, invoicePdfs, receivedInvoiceFileStore } from "./file-stores/index.js";
 import { sql } from "drizzle-orm";
 import type { Tx } from "./org-context.js";
 
@@ -64,11 +65,11 @@ export async function exportSales(tx: Tx, range: { start: string; end: string })
     select i.id, i.number, i.kind::text as kind, i.issued_on::text as issued_on, i.client_snapshot->>'name' as client_name,
       coalesce(i.total_ht_cents, 0)::text as ht, coalesce(i.total_vat_cents, 0)::text as vat, coalesce(i.total_ttc_cents, 0)::text as ttc,
       octet_length(d.pdf) as pdf_size, d.sha256 as pdf_sha,
-      e.id as e_id, octet_length(e.content) as e_size, e.sha256 as e_sha, substring(e.content from 1 for 5) = '%PDF-'::bytea as e_pdf
+      e.id as e_id, e.size as e_size, e.sha256 as e_sha, e.is_pdf as e_pdf
     from invoices i
     left join invoice_documents d on d.invoice_id = i.id and d.organization_id = ${ORG}
     left join lateral (
-      select f.id, f.content, f.sha256 from einvoice_outgoing o join einvoice_outgoing_files f on f.outgoing_id = o.id
+      select f.id, octet_length(f.content) as size, f.sha256, substring(f.content from 1 for 5) = '%PDF-'::bytea as is_pdf from einvoice_outgoing o join einvoice_outgoing_files f on f.outgoing_id = o.id
       where o.invoice_id = i.id and o.state = 'DEPOSEE' and o.organization_id = ${ORG} order by o.settled_at desc nulls last limit 1
     ) e on true
     where i.organization_id = ${ORG} and i.status = 'EMISE' and i.issued_on between ${range.start} and ${range.end}
@@ -155,12 +156,5 @@ export type ExportFileKind = "INVOICE_PDF" | "EINVOICE_FILE" | "RECEIVED_FILE" |
 
 /** Octets d'un fichier de l'export (un seul à la fois) ; `null` s'il n'existe plus. */
 export async function readExportFile(tx: Tx, kind: ExportFileKind, id: string): Promise<Buffer | null> {
-  const q =
-    kind === "INVOICE_PDF"
-      ? sql`select pdf as b from invoice_documents where invoice_id = ${id} and organization_id = ${ORG}`
-      : kind === "EINVOICE_FILE"
-        ? sql`select content as b from einvoice_outgoing_files where id = ${id} and organization_id = ${ORG}`
-        : sql`select content as b from received_invoice_files where id = ${id} and organization_id = ${ORG}`;
-  const [r] = await tx.execute<{ b: Buffer | Uint8Array | null }>(q);
-  return r?.b ? Buffer.from(r.b) : null;
+  return kind === "INVOICE_PDF" ? invoicePdfs.get(tx, id) : kind === "EINVOICE_FILE" ? einvoiceOutgoingFileStore.getById(tx, id) : receivedInvoiceFileStore.getById(tx, id);
 }

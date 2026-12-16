@@ -1,3 +1,4 @@
+import { receivedInvoiceFileStore } from "./file-stores/index.js";
 import { createHash } from "node:crypto";
 import { activationDecision, stateFromEvents, statusAllowed, statusCodeFor, type ActivationRefusal, type ReceivedInvoiceFields, type ReceivedInvoiceState, type StatusKind } from "@timbak/shared";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -8,7 +9,6 @@ import {
   einvoiceConnections,
   einvoiceEvents,
   einvoiceStatusRequests,
-  receivedInvoiceFiles,
   receivedInvoices,
   receivedInvoiceVat,
   users,
@@ -334,14 +334,11 @@ export async function ingestReceived(db: Db, orgId: string, items: IncomingItem[
 async function insertFiles(tx: Tx, invoiceId: string, original: IncomingFile, readable: IncomingFile): Promise<void> {
   const originalHash = sha256(original.bytes);
   const readableHash = sha256(readable.bytes);
-  await tx
-    .insert(receivedInvoiceFiles)
-    .values([
-      { organizationId: ORG, invoiceId, kind: "ORIGINAL", content: Buffer.from(original.bytes), mediaType: original.mediaType, sha256: originalHash },
-      // PDF lisible identique au fichier d'origine : pas recopié, l'origine sert de lisible.
-      { organizationId: ORG, invoiceId, kind: "LISIBLE", content: readableHash === originalHash ? null : Buffer.from(readable.bytes), mediaType: readable.mediaType, sha256: readableHash },
-    ])
-    .onConflictDoNothing();
+  await receivedInvoiceFileStore.put(tx, invoiceId, [
+    { kind: "ORIGINAL", content: Buffer.from(original.bytes), mediaType: original.mediaType, sha256: originalHash },
+    // PDF lisible identique au fichier d'origine : pas recopié, l'origine sert de lisible.
+    { kind: "LISIBLE", content: readableHash === originalHash ? null : Buffer.from(readable.bytes), mediaType: readable.mediaType, sha256: readableHash },
+  ]);
 }
 
 /** Factures gardées sans leur document (plateforme en panne ou refus) : reprises à chaque lecture, les plus anciennes d'abord. */
@@ -490,7 +487,7 @@ export async function getReceived(tx: Tx, id: string): Promise<ReceivedDetail | 
 /** Fichier gardé ; le lisible non recopié (identique à l'origine) rend le fichier d'origine. */
 export async function getReceivedFile(tx: Tx, id: string, kind: "ORIGINAL" | "LISIBLE"): Promise<IncomingFile | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  const files = await tx.select().from(receivedInvoiceFiles).where(eq(receivedInvoiceFiles.invoiceId, id));
+  const files = await receivedInvoiceFileStore.list(tx, id);
   const wanted = files.find((f) => f.kind === kind);
   const src = wanted?.content ? wanted : files.find((f) => f.kind === "ORIGINAL");
   if (!wanted || !src?.content) return null;

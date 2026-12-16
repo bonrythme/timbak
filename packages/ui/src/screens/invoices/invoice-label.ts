@@ -68,6 +68,7 @@ export function invoiceLabel(i: Pick<InvoiceListItemDto, "kind" | "status" | "st
 /** Ce qui empêche d'émettre, et où aller pour le régler. */
 export type BlockerFix = "CLIENT" | "SETTINGS" | "TAXES" | "EDIT" | "IDENTITY";
 export const ISSUE_BLOCKER_TEXT: Record<IssueBlocker, { text: string; fix: BlockerFix | null; action?: string }> = {
+  CLIENT_ANONYMISE: { text: "Ce client a été anonymisé : choisissez un autre client.", fix: "EDIT", action: "Modifier la facture" },
   CLIENT_INCOMPLET: { text: "La fiche du client est incomplète : adresse, et particulier ou professionnel.", fix: "CLIENT", action: "Compléter la fiche du client" },
   TVA_NUMERO_MANQUANT: { text: "Votre numéro de TVA doit figurer sur la facture.", fix: "SETTINGS", action: "Ajouter mon numéro de TVA" },
   CAPITAL_MANQUANT: { text: "Le capital de votre société doit figurer sur la facture.", fix: "SETTINGS", action: "Ajouter mon capital" },

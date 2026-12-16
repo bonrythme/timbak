@@ -6,7 +6,7 @@ import {
   getDocumentEmailDraft,
   prepareDocumentEmail,
   getExternalDocument,
-  leaderSignatures,
+  signatureImages,
   listExternalDocuments,
   organizations,
   orgTerritory,
@@ -17,7 +17,6 @@ import {
   type Role,
 } from "@timbak/db";
 import { documentEmailDraftSchema, documentFileName, documentEmailRequestSchema, documentEmailResponseSchema, documentSignRequestSchema, EXTERNAL_DOC_LIMITS, externalDocumentDtoSchema, externalDocumentListItemDtoSchema, localDate } from "@timbak/shared";
-import { isNull } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { authOf, type AuthContext } from "../auth/plugin.js";
@@ -131,7 +130,7 @@ export function documentRoutes(app: FastifyInstance, deps: DocumentDeps): void {
       if (!doc) return { status: 404, error: "INTROUVABLE" };
       if (body.data.placements.some((p) => p.page > doc.pageCount)) return { status: 400, error: "PAGE_INCONNUE" };
       // Signature actuelle, lue au moment de l'incrustation (la RLS ne la montre qu'au dirigeant).
-      const [sig] = await tx.select({ png: leaderSignatures.imagePng }).from(leaderSignatures).where(isNull(leaderSignatures.replacedAt));
+      const sig = await signatureImages.current(tx);
       if (!sig) return { status: 412, error: "SIGNATURE_MANQUANTE" };
       const [org] = await tx.select().from(organizations);
       const needsStamp = body.data.placements.some((p) => p.kind === "COMPLET");
@@ -149,7 +148,7 @@ export function documentRoutes(app: FastifyInstance, deps: DocumentDeps): void {
         now,
         // Relue une fois les verrous pris : une signature remplacée pendant l'attente est bien celle posée.
         sign: async (basePdf) => {
-          const [current] = await tx.select({ png: leaderSignatures.imagePng }).from(leaderSignatures).where(isNull(leaderSignatures.replacedAt));
+          const current = await signatureImages.current(tx);
           const used = current ? Buffer.from(current.png) : png;
           return {
             pdf: await signExternalPdf({ pdf: basePdf, placements: body.data.placements, signaturePng: used, stamp, signedOn }),
@@ -168,7 +167,7 @@ export function documentRoutes(app: FastifyInstance, deps: DocumentDeps): void {
     return r;
   });
 
-  const EMAIL_STATUS = { INTROUVABLE: 404, DOCUMENT_CHANGE: 409, FICHIER_PURGE: 409, ENVOI_EN_COURS: 409 } as const;
+  const EMAIL_STATUS = { INTROUVABLE: 404, DOCUMENT_CHANGE: 409, FICHIER_PURGE: 409, ENVOI_EN_COURS: 409, CLIENT_ANONYMISE: 409 } as const;
 
   /** Envoi au client : texte d'un modèle fixe, adresse de la fiche du client relié, dernière version (l'original si rien n'est signé). */
   app.get<{ Params: { id: string } }>("/documents/:id/email-draft", { config: ADMIN_ONLY }, async (req, reply) => {

@@ -204,6 +204,7 @@ describe("droits sur les fonctions", () => {
              has_function_privilege('timbak_app', p.oid, 'execute') as app
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'auth_private'`);
     expect(rows.map((r) => r.fn).sort()).toEqual([
+      "purge_unconfirmed_accounts",
       "redeem_pairing_code",
       "request_login_code",
       "resolve_session",

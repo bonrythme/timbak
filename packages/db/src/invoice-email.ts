@@ -4,13 +4,14 @@ import { getInvoice, getInvoicePdf } from "./invoices.js";
 import type { Tx } from "./org-context.js";
 import { createPendingAction, rejectPendingAction } from "./pending-actions.js";
 import { auditLogs, clients, invoices, organizations, pendingActions, users } from "./schema/index.js";
+import { isClientAnonymized } from "./anonymize.js";
 
 /**
  * Envoi d'une facture ou d'un avoir émis au client (T2.3, ADR-028), copie de l'envoi du devis (ADR-027). Le dirigeant
  * prépare l'envoi ; il part seulement par le moteur d'actions (validation par un ADMIN, délai d'annulation de 5 s).
  * Le PDF n'est jamais recopié dans l'action : seule son empreinte l'est, revérifiée par l'exécuteur à l'envoi.
  */
-export type InvoiceEmailError = "INTROUVABLE" | "PAS_ENVOYABLE" | "ENVOI_EN_COURS";
+export type InvoiceEmailError = "INTROUVABLE" | "PAS_ENVOYABLE" | "ENVOI_EN_COURS" | "CLIENT_ANONYMISE";
 const ORG = sql`nullif(current_setting('app.org_id', true), '')::uuid`;
 
 export async function getInvoiceEmailDraft(tx: Tx, id: string, today: string, userId: string): Promise<InvoiceEmailDraft | { error: InvoiceEmailError }> {
@@ -59,6 +60,7 @@ export async function prepareInvoiceEmail(
     .for("update");
   if (!inv) return { error: "INTROUVABLE" };
   if (inv.status !== "EMISE" || !inv.number || inv.total === null) return { error: "PAS_ENVOYABLE" };
+  if (await isClientAnonymized(tx, inv.clientId)) return { error: "CLIENT_ANONYMISE" };
   const previous = await tx
     .select({ id: pendingActions.id, status: pendingActions.status })
     .from(pendingActions)

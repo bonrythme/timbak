@@ -5,18 +5,19 @@ import { createPendingAction, rejectPendingAction } from "./pending-actions.js";
 import { externalDocumentFiles, externalDocumentVersions, externalDocuments } from "./schema/external-documents.js";
 import { clients, organizations, pendingActions, users } from "./schema/index.js";
 import { auditLogs } from "./schema/quotes.js";
+import { isClientAnonymized } from "./anonymize.js";
 
 /*
  * Envoi par email d'un document importé puis signé (T3.3 étape 1, ADR-041). Niveau 2 : préparé par le dirigeant,
  * parti seulement par le moteur d'actions. Le PDF n'est jamais recopié dans l'action : seule son empreinte l'est,
  * revérifiée par l'exécuteur au moment de l'envoi.
  */
-export type DocumentEmailError = "INTROUVABLE" | "DOCUMENT_CHANGE" | "FICHIER_PURGE" | "ENVOI_EN_COURS";
+export type DocumentEmailError = "INTROUVABLE" | "DOCUMENT_CHANGE" | "FICHIER_PURGE" | "ENVOI_EN_COURS" | "CLIENT_ANONYMISE";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function versionOf(tx: Tx, documentId: string, seq: number | "latest") {
   const [v] = await tx
-    .select({ seq: externalDocumentVersions.seq, sha256: externalDocumentVersions.sha256, byteSize: externalDocumentVersions.byteSize, purged: sql<boolean>`${externalDocumentFiles.content} IS NULL` })
+    .select({ seq: externalDocumentVersions.seq, sha256: externalDocumentVersions.sha256, byteSize: externalDocumentVersions.byteSize, purged: sql<boolean>`${externalDocumentFiles.purgedAt} IS NOT NULL` })
     .from(externalDocumentVersions)
     .innerJoin(externalDocumentFiles, eq(externalDocumentFiles.versionId, externalDocumentVersions.id))
     .where(and(eq(externalDocumentVersions.documentId, documentId), seq === "latest" ? undefined : eq(externalDocumentVersions.seq, seq)))
@@ -42,6 +43,7 @@ export async function getDocumentEmailDraft(tx: Tx, id: string, userId: string):
   const v = await versionOf(tx, id, "latest");
   if (!v) return { error: "INTROUVABLE" };
   if (v.purged) return { error: "FICHIER_PURGE" };
+  if (await isClientAnonymized(tx, doc.clientId)) return { error: "CLIENT_ANONYMISE" };
   const [org] = await tx.select({ name: organizations.name, legalName: organizations.legalName }).from(organizations);
   const [me] = await tx.select({ displayName: users.displayName }).from(users).where(eq(users.id, userId));
   const [c] = doc.clientId ? await tx.select({ email: clients.email, name: clients.name }).from(clients).where(eq(clients.id, doc.clientId)) : [];

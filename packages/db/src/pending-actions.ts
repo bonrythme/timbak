@@ -241,3 +241,15 @@ export async function openRequestReplies(tx: Tx, requestId: string): Promise<Pen
     )
     .orderBy(asc(pendingActions.createdAt));
 }
+
+/**
+ * Anonymisation d'un client (ADR-048) : le contenu d'une action encore à valider est vidé (nouvelle empreinte), puis
+ * l'action est mise à l'écart comme `withdrawPendingAction`. Rien ne part, plus aucune donnée du client n'y reste.
+ */
+export async function eraseAndWithdrawPendingAction(tx: Tx, id: string): Promise<boolean> {
+  const row = await lockAction(tx, id);
+  if (!row || row.status !== "PENDING_APPROVAL") return false;
+  const payload = { efface: true };
+  await tx.update(pendingActions).set({ payload, payloadSha256: payloadSha256(row.kind, payload), updatedAt: sql`now()` }).where(eq(pendingActions.id, row.id));
+  return withdrawPendingAction(tx, id);
+}

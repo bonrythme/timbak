@@ -432,3 +432,24 @@ export function seedRequest(adminEmail: string, contactName: string): void {
   SELECT organization_id, 'COLLE', '${n}', 'Pose de parquet', current_date, current_date + 30, 'NOUVELLE', 'LUE' FROM users WHERE email = '${e}';`;
   execFileSync("psql", [url, "-v", "ON_ERROR_STOP=1", "-q", "-c", script], { encoding: "utf8" });
 }
+
+/** Avis de conservation ouvert (T4.3 1b) : une commande close il y a 3 ans, ses photos et son vocal, effacés dans 30 jours. */
+export function seedConservationNotice(adminEmail: string, missionTitle: string): void {
+  const url = process.env["DATABASE_URL"] ?? "postgres://timbak:timbak@localhost:5432/timbak";
+  const e = adminEmail.replace(/'/g, "''");
+  const t = missionTitle.replace(/'/g, "''");
+  const script = `DO $$
+DECLARE o uuid; u uuid; m uuid;
+BEGIN
+  SELECT organization_id, id INTO o, u FROM users WHERE email = '${e}';
+  INSERT INTO missions (organization_id, title, status, started_at, created_by) VALUES (o, '${t}', 'COMMENCEE', now() - interval '3 years 1 month', u) RETURNING id INTO m;
+  INSERT INTO field_reports (id, organization_id, mission_id, author_id, kind, mime, byte_size, duration_ms, sha256, captured_at, received_at)
+    SELECT gen_random_uuid(), o, m, u, k::field_report_kind, CASE WHEN k = 'PHOTO' THEN 'image/jpeg' ELSE 'audio/webm' END, 1000, CASE WHEN k = 'VOCAL' THEN 3000 END, decode(repeat('01', 32), 'hex'), now() - interval '3 years 1 month', now() - interval '3 years 1 month'
+    FROM unnest(ARRAY['PHOTO', 'PHOTO', 'PHOTO', 'VOCAL']) AS k;
+  UPDATE missions SET status = 'TERMINEE', closed_at = now() - interval '3 years' + interval '10 days' WHERE id = m;
+  INSERT INTO conservation_notices (organization_id, created_on, purge_on, items) VALUES (o, current_date, current_date + 30, jsonb_build_array(
+    jsonb_build_object('kind', 'PHOTOS', 'id', m, 'count', 3, 'dueOn', (current_date + 10)::text),
+    jsonb_build_object('kind', 'VOCAUX', 'id', m, 'count', 1, 'dueOn', (current_date + 10)::text)));
+END $$;`;
+  execFileSync("psql", [url, "-v", "ON_ERROR_STOP=1", "-q", "-c", script], { encoding: "utf8" });
+}

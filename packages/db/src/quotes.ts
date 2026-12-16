@@ -1,3 +1,4 @@
+import { quotePdfs, signatureImages } from "./file-stores/index.js";
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import {
@@ -78,6 +79,7 @@ export const toClientDto = (r: ClientRow): ClientDto => ({
   siren: r.siren,
   country: r.country,
   archived: r.archivedAt !== null,
+  anonymizedAt: r.anonymizedAt ? r.anonymizedAt.toISOString() : null,
 });
 
 /** 500 fiches au plus, ordre alphabétique. */
@@ -432,6 +434,10 @@ async function signBlockers(tx: Tx, q: QuoteRow, lines: LineRow[], vat: VatConte
   if (!vat.settings) out.push("TAUX_A_CONFIRMER");
   else if (vat.settings.chargesVat && lines.some((l) => !vat.rates.has(l.vatCategory))) out.push("TVA_INDISPONIBLE");
   if (!q.clientId) out.push("SANS_CLIENT");
+  else {
+    const [cl] = await tx.select({ a: clients.anonymizedAt }).from(clients).where(eq(clients.id, q.clientId));
+    if (cl?.a) out.push("CLIENT_ANONYMISE");
+  }
   if (lines.length === 0) out.push("SANS_LIGNE");
   const [org] = await tx.select({ legalName: organizations.legalName, a: organizations.addressLine1, p: organizations.postalCode, c: organizations.city }).from(organizations);
   if (!org?.legalName || !org.a || !org.p || !org.c) out.push("IDENTITE_MANQUANTE");
@@ -575,7 +581,7 @@ export async function signQuote(tx: Tx, id: string, deps: SignDeps): Promise<{ n
   const blockers = await signBlockers(tx, q, lines, vat);
   if (blockers.length > 0) return { error: blockers[0]! };
 
-  const [sig] = await tx.select({ id: leaderSignatures.id, png: leaderSignatures.imagePng }).from(leaderSignatures).where(isNull(leaderSignatures.replacedAt));
+  const sig = await signatureImages.current(tx);
   const [org] = await tx.select().from(organizations);
   const client = await getClient(tx, q.clientId!);
   const settings = await getQuoteSettings(tx);
@@ -658,7 +664,7 @@ export async function signQuote(tx: Tx, id: string, deps: SignDeps): Promise<{ n
   }
   const pdf = Buffer.from(await deps.buildPdf(frozen, new Uint8Array(sig.png)));
   const sha256 = createHash("sha256").update(pdf).digest("hex");
-  await tx.insert(quoteDocuments).values({ organizationId: ORG, quoteId: id, pdf, sha256 });
+  await quotePdfs.put(tx, id, pdf, sha256);
   await tx.insert(auditLogs).values({ organizationId: ORG, userId: USER, action: "QUOTE_SIGNED", entityType: "QUOTE", entityId: id, sha256 });
   await tx
     .update(quotes)
@@ -686,11 +692,13 @@ export async function signQuote(tx: Tx, id: string, deps: SignDeps): Promise<{ n
 
 export async function getQuotePdf(tx: Tx, id: string): Promise<{ number: string; status: QuoteStatus; pdf: Buffer; sha256: string } | null> {
   const [r] = await tx
-    .select({ number: quotes.number, status: quotes.status, pdf: quoteDocuments.pdf, sha256: quoteDocuments.sha256 })
+    .select({ number: quotes.number, status: quotes.status, sha256: quoteDocuments.sha256 })
     .from(quoteDocuments)
     .innerJoin(quotes, eq(quotes.id, quoteDocuments.quoteId))
     .where(eq(quoteDocuments.quoteId, id));
-  return r && r.number ? { number: r.number, status: r.status, pdf: r.pdf, sha256: r.sha256 } : null;
+  if (!r || !r.number) return null;
+  const pdf = await quotePdfs.get(tx, id);
+  return pdf ? { number: r.number, status: r.status, pdf, sha256: r.sha256 } : null;
 }
 
 /**

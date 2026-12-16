@@ -1,6 +1,7 @@
 import {
   actionsCandidate,
   briefingLine,
+  conservationCandidates,
   formatIsoDate,
   pickHomeCards,
   type AiBudgetDto,
@@ -169,14 +170,14 @@ export function agendaCandidate(s: { label: string; since: string } | null): Hom
   return s ? [{ ...base, family: "AGENDA", subjects: [], title: [agendaStaleLabel(s)], action: { label: "Voir mon planning", to: { screen: "planning" } } }] : [];
 }
 
-/** Tous les candidats : radar d'abord (R1 donne le titre de la famille des demandes), puis agenda, puis l'existant. */
-export function homeCandidates(x: ExistingFacts, home: HomeDto | null): HomeCandidate[] {
-  return [...(home?.radarCandidates ?? []), ...agendaCandidate(home?.agendaStale ?? null), ...existingCandidates(x, home)];
+/** Tous les candidats : radar d'abord (R1 donne le titre de la famille des demandes), puis agenda, l'existant, les avis de conservation. */
+export function homeCandidates(x: ExistingFacts, home: HomeDto | null, pack: TradePack | null = null): HomeCandidate[] {
+  return [...(home?.radarCandidates ?? []), ...agendaCandidate(home?.agendaStale ?? null), ...existingCandidates(x, home), ...conservationCandidates(home?.conservation ?? [], pack)];
 }
 
 /** Cartes de l'accueil et ligne du briefing (avant masquage, même ligne pour tous les dirigeants). */
 export function homeView(x: ExistingFacts, home: HomeDto | null, pack: TradePack | null, limit = 3): { cards: HomeCandidate[]; more: HomeCandidate[]; line: string | null } {
-  const all = homeCandidates(x, home);
+  const all = homeCandidates(x, home, pack);
   const picked = pickHomeCards(all, home?.hidden ?? [], limit);
   return { ...picked, line: home?.briefing ? briefingLine(all, home.missionsToday, pack) : null };
 }

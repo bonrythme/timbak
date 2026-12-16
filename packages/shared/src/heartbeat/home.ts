@@ -25,6 +25,7 @@ export const HOME_FAMILY_ORDER = [
   "RECUES",
   "VIREMENTS",
   "TAUX",
+  "CONSERVATION",
   "URSSAF",
   "SEUIL_TVA",
   "BUDGET",
@@ -65,7 +66,8 @@ export type HomeTarget =
   | { screen: "devis"; id: string }
   | { screen: "facturer"; missionId: string; quoteId: string }
   | { screen: "dossiers" }
-  | { screen: "dossier"; id: string };
+  | { screen: "dossier"; id: string }
+  | { screen: "a-effacer" };
 
 export type HomeAction = { label: string; to: HomeTarget } | { label: "Compris"; dismissBudget: true };
 
