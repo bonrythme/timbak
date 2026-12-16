@@ -21,7 +21,7 @@ sha256sum ….dump.age                              # doit égaler dumpSha256 du
 
 # 2. Base vide, utilisateur administrateur nommé postgres.
 createdb -U postgres timbak
-psql -U postgres -d timbak -v ON_ERROR_STOP=1 -f deploy/roles.sql
+psql -U postgres -d timbak -v ON_ERROR_STOP=1 -f deploy/roles.sql   # rejouable
 
 # 3. Restaurer en flux (rien en clair sur le disque).
 age -d -i cle-nicolas.txt ….dump.age | pg_restore --exit-on-error -U postgres -d timbak
@@ -34,18 +34,33 @@ Effacez ensuite la base de recette (`dropdb -U postgres timbak`).
 
 ## Restauration réelle (sinistre)
 
-L'ordre compte : sans les rôles, `pg_restore` perdrait les règles de séparation entre entreprises.
+Principe : on restaure **à côté** (base `timbak_restaure`), on vérifie, puis on échange les noms. La base abîmée n'est jamais effacée avant que la copie soit prouvée bonne. Même procédure sur le serveur actuel ou sur un serveur neuf (sur un serveur neuf, déployez d'abord normalement : le service `migrate` crée une base vide et les rôles, sans gêner la suite).
 
-1. Arrêtez `api` et `worker` dans Coolify (la base doit être vide de tout trafic).
-2. Base neuve : service `postgres` recréé (volume vide), ou `DROP DATABASE timbak; CREATE DATABASE timbak;` en tant que `postgres`.
-3. Rôles : `psql -U postgres -d timbak -v ON_ERROR_STOP=1 -f deploy/roles.sql` (crée les 9 rôles sans connexion).
-4. Restauration : `age -d -i cle-nicolas.txt <fichier>.dump.age | pg_restore --exit-on-error -U postgres -d timbak`. Une seule erreur arrête tout : corrigez la cause et recommencez depuis l'étape 2.
-5. Mot de passe de l'application (la sauvegarde ne contient aucun mot de passe) :
-   ```sql
-   ALTER ROLE timbak_app LOGIN PASSWORD '<même valeur que dans APP_DATABASE_URL>';
+Votre clé privée ne va sur aucun serveur : le déchiffrement se fait **sur votre ordinateur**, la copie en clair passe seulement par le tuyau SSH. Notez le nom du conteneur PostgreSQL (`ssh vps docker ps`, nom qui contient `postgres`) : `<pg>` ci-dessous.
+
+1. **Avant tout, mesurez ce qui sera perdu.** La copie date de 03:30 : tout ce qui a été fait depuis disparaît. En particulier, une facture émise depuis aurait son numéro réattribué à une autre (trou ou doublon interdits) et les actions validées depuis (emails, relances) peuvent repartir. Notez, depuis Brevo et SuperPDP, les factures et les envois de la journée avant de continuer.
+2. Dans Coolify, **arrêtez `api` et `worker`** (laissez `postgres` tourner).
+3. Base à côté et rôles (`deploy/roles.sql` se rejoue sans erreur : les rôles existants sont gardés) :
+   ```sh
+   ssh vps docker exec <pg> createdb -U postgres timbak_restaure
+   ssh vps docker exec -i <pg> psql -U postgres -d timbak_restaure -v ON_ERROR_STOP=1 < deploy/roles.sql
    ```
-6. Démarrez `api`, vérifiez `https://api.timbak.app/health`, puis démarrez `worker`.
-7. Ne lancez **pas** `migrate` avant la restauration : il recréerait des tables et `pg_restore` échouerait. Après la restauration, un déploiement normal le relance sans rien changer (migrations déjà appliquées).
+4. Restauration en flux, depuis votre ordinateur (rien en clair sur aucun disque) :
+   ```sh
+   age -d -i cle-nicolas.txt <fichier>.dump.age | ssh vps docker exec -i <pg> pg_restore --exit-on-error -U postgres -d timbak_restaure
+   ```
+   Une seule erreur arrête tout : `dropdb -U postgres timbak_restaure` puis recommencez à l'étape 3 après avoir corrigé la cause.
+5. Comparez aux comptes du manifeste (`age -d -i cle-nicolas.txt <fichier>.manifest.age`) :
+   ```sh
+   ssh vps docker exec <pg> psql -U postgres -d timbak_restaure -c "SELECT (SELECT count(*) FROM organizations), (SELECT count(*) FROM invoices), (SELECT count(*) FROM pg_policies)"
+   ```
+6. Échange des noms (aucune connexion ouverte sur les deux bases) :
+   ```sh
+   ssh vps docker exec <pg> psql -U postgres -d postgres -c "ALTER DATABASE timbak RENAME TO timbak_abimee" -c "ALTER DATABASE timbak_restaure RENAME TO timbak"
+   ```
+7. Serveur neuf seulement : `timbak_app` a déjà son mot de passe si `migrate` et l'étape 4.6 de `docs/ops-deploiement.md` ont été faites ; sinon, `ALTER ROLE timbak_app LOGIN;` puis `\password timbak_app` (même valeur que dans `APP_DATABASE_URL`).
+8. Démarrez `api`, vérifiez `https://api.timbak.app/health`. **Avant de démarrer `worker`**, reprenez la liste de l'étape 1 : actions validées qui repartiraient, factures à refaire. Puis démarrez `worker`. Un redéploiement relance `migrate` sans rien changer (la copie contient la liste des migrations appliquées).
+9. Gardez `timbak_abimee` quelques jours, puis `dropdb -U postgres timbak_abimee`.
 
 Redis n'est pas sauvegardé : un Redis vide ne perd aucun envoi (le filet de sécurité replanifie les actions validées en moins de 2 minutes, ADR-022).
 

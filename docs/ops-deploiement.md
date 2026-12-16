@@ -29,7 +29,7 @@ Le compartiment garde chaque sauvegarde **30 jours sans que personne puisse l'ef
      --object-lock-configuration '{"ObjectLockEnabled":"Enabled","Rule":{"DefaultRetention":{"Mode":"COMPLIANCE","Days":1}}}'
    ```
    (1 jour pour l'essai ; 30 jours pour le vrai compartiment.)
-4. Cycle de vie : les versions courantes expirent après **30 jours** (1 jour pour l'essai), les anciennes versions **1 jour** après être devenues anciennes.
+4. Cycle de vie : les versions courantes expirent après **30 jours** (1 jour pour l'essai), les anciennes versions **1 jour** après être devenues anciennes, et les « marqueurs de suppression » orphelins sont nettoyés (règle « expired object delete markers »), sinon ils s'accumulent.
 5. Envoyez un fichier, puis essayez de le supprimer et de l'écraser : la suppression doit seulement créer un « marqueur » et l'ancienne version doit rester lisible et non supprimable pendant la rétention.
 6. Revenez 2 à 3 jours plus tard : le fichier a-t-il disparu ? **[à vérifier]** Notez la durée réelle de vie d'une sauvegarde dans ADR-047 (attendu : 30 à 31 jours pour le vrai compartiment).
 
@@ -76,12 +76,12 @@ age-keygen -o cle-test.txt      # affiche « Public key: age1… »
 
 1. Installez Coolify sur `timbak-prod` et réglez le **fuseau du serveur sur `Europe/Paris`** (les tâches planifiées suivent ce fuseau).
 2. Proxy : recopiez le réglage de `deploy/traefik-proxy.md` (aucun journal d'accès : il garderait les jetons des liens publics).
-3. Nouvelle ressource **Docker Compose** depuis le dépôt GitHub, fichier `deploy/compose.prod.yml`. Domaine `https://api.timbak.app` sur le service `api` (port 3000).
-4. Variables (onglet « Environment Variables », toutes marquées secrètes sauf les adresses publiques) :
+3. Nouvelle ressource **Docker Compose** depuis le dépôt GitHub : **Base Directory = `/deploy`**, **Docker Compose Location = `/compose.prod.yml`** (Coolify lance compose depuis le Base Directory ; avec `/`, le chemin `..` des images sortirait du dépôt et le déploiement échouerait). Domaine `https://api.timbak.app` sur le service `api` (port 3000).
+4. Variables (onglet « Environment Variables », toutes marquées secrètes sauf les adresses publiques). Pour **chaque** variable, **décochez « Build Variable »** (disponible à la construction) : aucune n'est utile à la construction, et cochée elle resterait lisible dans l'historique de l'image. Coolify donne toutes les variables à tous les services : `compose.prod.yml` vide les accès d'exploitation pour l'API et le worker, qui refusent de démarrer s'ils les reçoivent quand même.
 
 | Variable | Valeur |
 |---|---|
-| `POSTGRES_ADMIN_PASSWORD` | 40 caractères aléatoires |
+| `POSTGRES_ADMIN_PASSWORD` | `openssl rand -hex 20` (lettres et chiffres seulement : un `@`, `/` ou `#` casserait l'adresse ci-dessous) |
 | `ADMIN_DATABASE_URL` | `postgres://postgres:<POSTGRES_ADMIN_PASSWORD>@postgres:5432/timbak` (l'utilisateur doit s'appeler **`postgres`** : la restauration de contrôle recrée la base sous ce nom) |
 | `APP_DATABASE_URL` | `postgres://timbak_app:<mot de passe de l'étape 4.6>@postgres:5432/timbak` |
 | `REDIS_URL` | `redis://redis:6379` |
@@ -99,15 +99,16 @@ age-keygen -o cle-test.txt      # affiche « Public key: age1… »
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | clé de `timbak-sauvegarde-ecriture` |
 | `OPS_EMAIL` | votre adresse (alertes de sauvegarde) |
 
-Chaque clé « 64 caractères » est différente des autres (`openssl rand -hex 32`). Ne mettez **jamais** `EMAIL_MODE`, `SIRENE_MODE`, `MISTRAL_MODE`, `GLADIA_MODE` ni `CALENDAR_MODE` : vides, ce sont les vrais fournisseurs ; l'API refuse de démarrer avec un mode de test en production.
+Chaque clé « 64 caractères » est différente des autres (`openssl rand -hex 32`), y compris le mot de passe de `timbak_app` (`openssl rand -hex 20`). Ne mettez **jamais** `EMAIL_MODE`, `SIRENE_MODE`, `MISTRAL_MODE`, `GLADIA_MODE` ni `CALENDAR_MODE` : vides, ce sont les vrais fournisseurs ; l'API refuse de démarrer avec un mode de test en production.
 
 5. Premier déploiement : le service `migrate` crée tables, rôles et règles de séparation, puis s'arrête (normal) ; `api` et `worker` attendent qu'il ait réussi.
-6. Mot de passe de l'application (une fois, terminal du service `postgres` dans Coolify) :
-   ```sql
-   ALTER ROLE timbak_app LOGIN PASSWORD '<40 caractères aléatoires>';
+6. Mot de passe de l'application (une fois, terminal du service `postgres` dans Coolify, `psql -U postgres -d timbak`) :
    ```
-   Mettez la même valeur dans `APP_DATABASE_URL`, puis redéployez. L'API et le worker utilisent **tous les deux** `timbak_app` (voir `docs/ops-roles-postgres.md`).
-7. Tâche planifiée Coolify : service **`ops`**, commande `timbak-ops backup`, tous les jours à **03:30** (`30 3 * * *`).
+   ALTER ROLE timbak_app LOGIN;
+   \password timbak_app
+   ```
+   (`\password` demande la valeur sans l'écrire dans l'historique ni dans les journaux.) Mettez la même valeur dans `APP_DATABASE_URL`, puis redéployez. L'API et le worker utilisent **tous les deux** `timbak_app` (voir `docs/ops-roles-postgres.md`).
+7. Tâche planifiée Coolify : service **`ops`**, commande `timbak-ops backup`, tous les jours à **03:30** (`30 3 * * *`), **délai (timeout) 14400 s** : le délai par défaut (300 s) tuerait la sauvegarde dès que la base pèse quelques Go, sans email d'échec (seule l'alerte des 26 h le verrait le lendemain).
 8. Lancez une première sauvegarde à la main (même commande, terminal du service `ops`) et vérifiez qu'elle sort sans erreur.
 
 ---
@@ -123,7 +124,7 @@ Elle est **aussi sensible que la production** : avec la clé de test, elle peut 
    sudo mkdir -p /etc/timbak && sudo cp cle-test.txt /etc/timbak/cle-test.txt
    sudo chown 999:999 /etc/timbak/cle-test.txt && sudo chmod 600 /etc/timbak/cle-test.txt
    ```
-4. Fichier `/opt/timbak/deploy/.env` (droits 600) :
+4. Fichier `/etc/timbak/controle.env` (droits 600, **hors du dépôt** : un fichier de réglages dans le dossier du dépôt finirait dans l'image construite) :
    ```
    S3_ENDPOINT=https://s3.fr-par.scw.cloud
    S3_REGION=fr-par
@@ -135,17 +136,17 @@ Elle est **aussi sensible que la production** : avec la clé de test, elle peut 
    OPS_EMAIL=<votre adresse>
    RESTORE_IDENTITY_HOST_PATH=/etc/timbak/cle-test.txt
    ```
-   Jamais `ADMIN_DATABASE_URL` ici (la commande refuse de tourner).
-5. Construisez l'image sur place : `cd /opt/timbak/deploy && docker compose -f compose.controle.yml build`.
-6. Heure de Paris pour la machine (cron suit l'heure du système) : `sudo timedatectl set-timezone Europe/Paris`, puis `crontab -e` :
+   Jamais `ADMIN_DATABASE_URL` ici (la commande refuse de tourner). Effacez ensuite la copie de `cle-test.txt` déposée sur la machine pour l'installer (`shred -u ~/cle-test.txt`).
+5. Construisez l'image sur place : `cd /opt/timbak/deploy && docker compose --env-file /etc/timbak/controle.env -f compose.controle.yml build`.
+6. Heure de Paris pour la machine (cron suit l'heure du système) : `sudo timedatectl set-timezone Europe/Paris && sudo systemctl restart cron`, puis `crontab -e` :
    ```
-   0 9 * * *  cd /opt/timbak/deploy && docker compose -f compose.controle.yml run --rm ops watch
-   0 5 1 * *  cd /opt/timbak/deploy && docker compose -f compose.controle.yml run --rm ops restore-check
+   0 9 * * *  cd /opt/timbak/deploy && docker compose --env-file /etc/timbak/controle.env -f compose.controle.yml run --rm -T ops watch >> /var/log/timbak-controle.log 2>&1
+   0 5 1 * *  cd /opt/timbak/deploy && docker compose --env-file /etc/timbak/controle.env -f compose.controle.yml run --rm -T ops restore-check >> /var/log/timbak-controle.log 2>&1
    ```
-   Après chaque mise à jour du dépôt : `git pull` puis l'étape 5.
+   (créez d'abord `/var/log/timbak-controle.log` appartenant à votre utilisateur). Le journal garde la trace d'un échec de Docker lui-même (image effacée, disque plein), qui n'enverrait aucun email. Après chaque mise à jour du dépôt : `git pull` puis l'étape 5.
 7. Si votre compte Brevo limite les clés d'API par adresse IP, ajoutez l'adresse de cette machine.
 
-Ce que vous recevez : rien les jours normaux ; « Sauvegardes Timbak : tout va bien » **chaque lundi** (s'il manque, la machine de contrôle est arrêtée) ; une alerte si aucune sauvegarde complète depuis plus de 26 h ou si le stockage est illisible ; « Restauration Timbak : OK » (ou « échec ») le 1er du mois, avec les comptes et la taille de la base. Au-delà de 5 Go, l'email le dit : c'est le moment de passer les fichiers au stockage S3 (arbitrage A).
+Ce que vous recevez : rien les jours normaux ; « Sauvegardes Timbak : tout va bien » **chaque lundi** (s'il manque, la machine de contrôle est arrêtée) ; une alerte si aucune sauvegarde complète depuis plus de 26 h ou si le stockage est illisible ; « Restauration Timbak : OK » (ou « échec ») le 1er du mois, avec les comptes et la taille de la base : **si aucun email de restauration n'est arrivé le 1er au matin, regardez `/var/log/timbak-controle.log`** (rien d'autre ne le signale). Au-delà de 5 Go, l'email le dit : c'est le moment de passer les fichiers au stockage S3 (arbitrage A).
 
 ---
 
@@ -155,8 +156,9 @@ Ce que vous recevez : rien les jours normaux ; « Sauvegardes Timbak : tout va b
    - `docker logs coolify-proxy 2>&1 | grep <jeton>` → rien ;
    - `sudo grep -r <jeton> /data/coolify/proxy/` → rien (Coolify peut y écrire un journal d'accès) ;
    - journaux de l'API dans Coolify → rien.
-2. **Redis** : terminal du service `redis`, `redis-cli CONFIG GET maxmemory-policy` → `noeviction`.
-3. **Sauvegarde** : un fichier `daily/<date>/….dump.age` et son `….manifest.age` dans le compartiment le lendemain matin.
-4. **Contrôle** : `docker compose -f compose.controle.yml run --rm ops watch` à la main sur la machine de contrôle → sortie 0 ; le premier lundi, l'email « tout va bien ».
-5. **Restauration** : `… run --rm ops restore-check` à la main → email « Restauration Timbak : OK ».
-6. **Ce que le verrouillage permet vraiment** **[à vérifier]** : depuis le serveur, essayer de supprimer une sauvegarde avec la clé d'écriture doit échouer (ou ne laisser qu'un marqueur, l'ancienne version restant lisible).
+2. **Accès d'exploitation absents de l'API et du worker** : `docker exec <conteneur api> env | grep -E 'ADMIN_DATABASE_URL|POSTGRES_ADMIN_PASSWORD|S3_|BACKUP_RECIPIENTS'` (puis le même pour le worker) → seulement des valeurs vides. Et `docker history --no-trunc <image>` des images construites par Coolify → aucune valeur secrète.
+3. **Redis** : terminal du service `redis`, `redis-cli CONFIG GET maxmemory-policy` → `noeviction`.
+4. **Sauvegarde** : un fichier `daily/<date>/….dump.age` et son `….manifest.age` dans le compartiment le lendemain matin.
+5. **Contrôle** : `docker compose --env-file /etc/timbak/controle.env -f compose.controle.yml run --rm ops watch` à la main sur la machine de contrôle → sortie 0 ; le premier lundi, l'email « tout va bien ».
+6. **Restauration** : `… run --rm ops restore-check` à la main → email « Restauration Timbak : OK ».
+7. **Ce que le verrouillage permet vraiment** **[à vérifier]** : depuis le serveur, essayer de supprimer une sauvegarde avec la clé d'écriture doit échouer (ou ne laisser qu'un marqueur, l'ancienne version restant lisible).

@@ -1,5 +1,5 @@
 # Machine de contrôle (seconde instance Scaleway), autonome : aucun lien avec Coolify ni avec le VPS (T4.3 1a, ADR-047).
-# Lancée par le cron de l'hôte (TZ=Europe/Paris) : `docker compose -f deploy/compose.controle.yml run --rm ops watch`
+# Lancée par le cron de l'hôte (machine à l'heure de Paris) : `docker compose --env-file /etc/timbak/controle.env -f deploy/compose.controle.yml run --rm -T ops watch`
 # chaque jour à 09:00, et `… run --rm ops restore-check` le 1er du mois à 05:00. Procédure : docs/ops-deploiement.md.
 # Lecture seule sur le stockage ; la clé de test privée est montée en lecture seule depuis l'hôte (droits 600).
 

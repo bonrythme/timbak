@@ -12,9 +12,10 @@ L'isolation entre entreprises repose sur des rôles PostgreSQL (liste complète 
 ## Mise en place (une fois, sur le serveur PostgreSQL de Coolify)
 
 1. Les migrations tournent dans le service `migrate` (`timbak-ops migrate`, avec `ADMIN_DATABASE_URL`, utilisateur administrateur `postgres`) avant chaque démarrage de l'API et du worker (T4.3 1a, procédure complète : `docs/ops-deploiement.md`). C'est nécessaire : les migrations créent les rôles `timbak_app` et `timbak_auth`, fixent leurs attributs et transfèrent la propriété des fonctions. La migration crée `timbak_app` sans connexion.
-2. Donner un mot de passe fort à `timbak_app`, en dehors du dépôt :
-   ```sql
-   ALTER ROLE timbak_app LOGIN PASSWORD '<mot de passe généré, stocké dans les secrets Coolify>';
+2. Donner un mot de passe fort à `timbak_app`, en dehors du dépôt (dans `psql -U postgres -d timbak`, `\password` évite que la valeur reste dans l'historique ou les journaux) :
+   ```
+   ALTER ROLE timbak_app LOGIN;
+   \password timbak_app
    ```
 3. Dans Coolify, variables de l'API : `APP_DATABASE_URL` (avec `timbak_app`), `AUTH_SECRET` (64 caractères aléatoires), `BREVO_API_KEY`, `EMAIL_FROM`, `REDIS_URL`, `APP_ORIGINS`, `TRUST_PROXY=1` (un seul proxy devant l'API), `NODE_ENV=production`. Ne jamais définir `EMAIL_MODE=console` en production (l'API refuse de démarrer).
 4. Vérifier : `pnpm test:integration` sur une base de recette doit passer (garde-fou RLS compris).
