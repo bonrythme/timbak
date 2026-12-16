@@ -49,6 +49,10 @@ export default defineConfig({
         DEPOT_LINK_SECRET: "dev-uniquement-secret-des-liens-de-depot-32o",
         // Lien de demande des clients (T4.1 étape 2, ADR-045) : même adresse que la page de dépôt, secret distinct.
         REQUEST_LINK_SECRET: "dev-uniquement-secret-des-liens-de-demande-32o",
+        // Adresse de transfert (T4.1 PR 2b) : réception Brevo simulée par un appel avec ce jeton de développement.
+        INBOUND_DOMAIN: "demandes.timbak.test",
+        INBOUND_ADDRESS_KEY: "ZGV2LXVuaXF1ZW1lbnQtY2xlLWFkcmVzc2UtMzJvY3Q=",
+        BREVO_INBOUND_TOKEN: "dev-uniquement-jeton-brevo-entrant-32o",
         // Planning (T4.1) : agenda simulé (un rendez-vous demain 10 h–11 h), aucune sortie réseau.
         CALENDAR_MODE: "fake",
       },
