@@ -50,5 +50,8 @@ export function loadBackupConfig(env: Env): BackupConfig {
 
 export function loadControlConfig(env: Env): ControlConfig {
   if (env["ADMIN_DATABASE_URL"]?.trim()) throw new Error("La machine de contrôle ne doit pas avoir ADMIN_DATABASE_URL.");
-  return { ...loadCommon(env), identityFile: env["RESTORE_IDENTITY_FILE"]?.trim() || "/run/timbak/cle-test.txt", restoreTmpDir: env["RESTORE_TMP_DIR"]?.trim() || "/var/tmp/timbak-restore" };
+  const restoreTmpDir = env["RESTORE_TMP_DIR"]?.trim() || "/var/tmp/timbak-restore";
+  // Ce dossier est vidé à chaque passage : jamais un autre que celui réservé à la restauration.
+  if (!/^\/[^\0]*\/timbak-restore[^/]*$/.test(restoreTmpDir)) throw new Error("RESTORE_TMP_DIR doit être un dossier réservé nommé timbak-restore….");
+  return { ...loadCommon(env), identityFile: env["RESTORE_IDENTITY_FILE"]?.trim() || "/run/timbak/cle-test.txt", restoreTmpDir };
 }

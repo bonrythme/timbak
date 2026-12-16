@@ -95,6 +95,20 @@ describe("createS3 contre un faux stockage qui vérifie chaque signature", () =>
     const missing = await createS3({ endpoint: fake.endpoint, bucket: "sauvegardes", ...FAKE_S3_CRED }).get("absent", join(d, "g")).catch((e: Error) => e.message);
     expect(missing).toMatch(/stockage : lecture refusée \(404\)/);
   });
+  it("stockage qui ne répond plus : erreur « délai dépassé » au lieu d'une tâche bloquée", async () => {
+    fake = await startFakeS3("sauvegardes");
+    fake.hang = true;
+    const s3 = createS3({ endpoint: fake.endpoint, bucket: "sauvegardes", ...FAKE_S3_CRED, requestTimeoutMs: 200 });
+    await expect(s3.list("daily/")).rejects.toThrow("stockage : liste impossible (délai dépassé)");
+  });
+  it("date d'un objet illisible : erreur plutôt qu'une date de 1970", async () => {
+    fake = await startFakeS3("sauvegardes");
+    const d = dir();
+    writeFileSync(join(d, "f"), "x");
+    await s3For(fake).put("daily/f", join(d, "f"));
+    fake.objects.get("daily/f")!.lastModified = new Date(Number.NaN);
+    await expect(s3For(fake).list("daily/")).rejects.toThrow("stockage : liste illisible");
+  });
   it("refuse un fichier de plus de 5 Go en un seul envoi", async () => {
     fake = await startFakeS3("sauvegardes");
     const s3 = createS3({ endpoint: fake.endpoint, bucket: "sauvegardes", ...FAKE_S3_CRED, maxSingleUploadBytes: 4 });

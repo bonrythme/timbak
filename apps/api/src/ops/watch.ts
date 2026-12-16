@@ -15,7 +15,7 @@ export function latestComplete(objects: S3Object[]): { dump: string; manifest: s
   for (const o of objects) {
     if (!o.key.endsWith(".manifest.age")) continue;
     const dump = byKey.get(o.key.replace(/\.manifest\.age$/, ".dump.age"));
-    if (!dump) continue;
+    if (!dump || dump.size === 0) continue;
     if (!best || o.lastModified > best.at) best = { dump: dump.key, manifest: o.key, at: o.lastModified, size: dump.size };
   }
   return best;

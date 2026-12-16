@@ -95,21 +95,26 @@ async function fileHashes(file: string): Promise<{ sha256: string; md5: string }
 const unxml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 const tag = (s: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(s)?.[1];
 
-export function createS3(o: S3Credentials & { endpoint: string; bucket: string; fetchFn?: typeof fetch; now?: () => Date; maxSingleUploadBytes?: number }): S3 {
+/** Délais par requête : une liste est courte ; un envoi ou une lecture de copie peut prendre longtemps (plusieurs Go). */
+const LIST_TIMEOUT_MS = 2 * 60_000;
+const TRANSFER_TIMEOUT_MS = 3 * 3_600_000;
+
+export function createS3(o: S3Credentials & { endpoint: string; bucket: string; fetchFn?: typeof fetch; now?: () => Date; maxSingleUploadBytes?: number; requestTimeoutMs?: number }): S3 {
   const fetchFn = o.fetchFn ?? fetch;
   const now = o.now ?? (() => new Date());
   const max = o.maxSingleUploadBytes ?? FIVE_GB;
   const base = o.endpoint.replace(/\/+$/, "");
   const objectUrl = (key: string) => new URL(`${base}/${enc(o.bucket)}/${key.split("/").map(enc).join("/")}`);
 
-  async function send(method: string, url: URL, payloadSha256: string, init: { body?: RequestInit["body"]; headers?: Record<string, string> }, what: string) {
+  async function send(method: string, url: URL, payloadSha256: string, init: { body?: RequestInit["body"]; headers?: Record<string, string>; timeoutMs: number }, what: string) {
     const extra = init.headers ?? {};
     const signedHeaders = signV4({ method, url, headers: {}, payloadSha256 }, o, now());
+    const signal = AbortSignal.timeout(o.requestTimeoutMs ?? init.timeoutMs);
     let res: Response;
     try {
-      res = await fetchFn(url, { method, headers: { ...extra, ...signedHeaders }, ...(init.body ? { body: init.body, duplex: "half" } : {}) } as RequestInit);
+      res = await fetchFn(url, { method, signal, headers: { ...extra, ...signedHeaders }, ...(init.body ? { body: init.body, duplex: "half" } : {}) } as RequestInit);
     } catch {
-      throw new Error(`stockage : ${what} impossible (réseau)`);
+      throw new Error(`stockage : ${what} impossible (${signal.aborted ? "délai dépassé" : "réseau"})`);
     }
     if (!res.ok) {
       await res.body?.cancel();
@@ -124,7 +129,7 @@ export function createS3(o: S3Credentials & { endpoint: string; bucket: string; 
       if (size > max) throw new Error("stockage : fichier trop gros pour un seul envoi (prévoir l'envoi en plusieurs parties).");
       const digest = await fileHashes(file);
       const body = Readable.toWeb(createReadStream(file)) as unknown as RequestInit["body"];
-      const res = await send("PUT", objectUrl(key), digest.sha256, { body, headers: { "content-length": String(size), "content-md5": digest.md5 } }, "envoi");
+      const res = await send("PUT", objectUrl(key), digest.sha256, { body, headers: { "content-length": String(size), "content-md5": digest.md5 }, timeoutMs: TRANSFER_TIMEOUT_MS }, "envoi");
       await res.body?.cancel();
     },
     async list(prefix) {
@@ -135,10 +140,15 @@ export function createS3(o: S3Credentials & { endpoint: string; bucket: string; 
         url.searchParams.set("list-type", "2");
         url.searchParams.set("prefix", prefix);
         if (token) url.searchParams.set("continuation-token", token);
-        const text = await (await send("GET", url, EMPTY_SHA256, {}, "liste")).text();
+        const text = await (await send("GET", url, EMPTY_SHA256, { timeoutMs: LIST_TIMEOUT_MS }, "liste")).text();
         for (const m of text.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
           const c = m[1]!;
-          out.push({ key: unxml(tag(c, "Key") ?? ""), lastModified: new Date(tag(c, "LastModified") ?? 0), size: Number(tag(c, "Size") ?? 0) });
+          const key = tag(c, "Key");
+          const lastModified = new Date(tag(c, "LastModified") ?? "");
+          const size = Number(tag(c, "Size"));
+          // Une date ou une taille absente ne doit jamais devenir « 1970 » ou « 0 » en silence.
+          if (!key || Number.isNaN(lastModified.getTime()) || !Number.isFinite(size)) throw new Error("stockage : liste illisible");
+          out.push({ key: unxml(key), lastModified, size });
         }
         if (tag(text, "IsTruncated") !== "true") return out;
         token = unxml(tag(text, "NextContinuationToken") ?? "");
@@ -147,7 +157,7 @@ export function createS3(o: S3Credentials & { endpoint: string; bucket: string; 
       throw new Error("stockage : liste trop longue");
     },
     async get(key, toFile) {
-      const res = await send("GET", objectUrl(key), EMPTY_SHA256, {}, "lecture");
+      const res = await send("GET", objectUrl(key), EMPTY_SHA256, { timeoutMs: TRANSFER_TIMEOUT_MS }, "lecture");
       if (!res.body) throw new Error("stockage : lecture vide");
       await pipeline(Readable.fromWeb(res.body as unknown as NodeWebStream), createWriteStream(toFile, { mode: 0o600 }));
     },

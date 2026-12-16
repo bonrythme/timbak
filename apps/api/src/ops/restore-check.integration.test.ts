@@ -207,6 +207,27 @@ describe("runRestoreCheck", () => {
     expect(noServerLeft(tmp)).toBe(true);
   }, 120_000);
 
+  it("pg_restore introuvable : age arrêté, KO « restauration » (jamais bloqué), PostgreSQL arrêté", async () => {
+    const { deps, email, tmp } = await setup();
+    deps.bin = { ...deps.bin, pgRestore: "/inexistant/pg_restore" };
+    expect(await runRestoreCheck(deps)).toBe("KO");
+    expect(email.sentEmails[0]!.text).toContain("restauration");
+    expect(readdirSync(tmp)).toEqual([]);
+    expect(noServerLeft(tmp)).toBe(true);
+  }, 60_000);
+
+  it("manifeste avec une date illisible → KO avec email (jamais une sortie sans alerte)", async () => {
+    const { deps, email } = await setup({
+      tamper: (objects, manifestKey) => {
+        const m = JSON.parse(execFileSync("age", ["-d", "-i", test.identityFile], { input: objects.get(manifestKey)!.body }).toString()) as BackupManifest;
+        m.createdAt = "pas une date";
+        objects.set(manifestKey, { body: encrypt(test.recipient, JSON.stringify(m)), lastModified: objects.get(manifestKey)!.lastModified });
+      },
+    });
+    expect(await runRestoreCheck(deps)).toBe("KO");
+    expect(email.sentEmails[0]!.text).toContain("manifeste");
+  }, 60_000);
+
   it("aucune sauvegarde complète (fichier sans manifeste) → KO", async () => {
     const { deps, email } = await setup({ tamper: (objects, manifestKey) => objects.delete(manifestKey) });
     expect(await runRestoreCheck(deps)).toBe("KO");

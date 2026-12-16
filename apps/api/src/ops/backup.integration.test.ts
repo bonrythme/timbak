@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ownerDb, seedOrg } from "@timbak/db/testing";
@@ -106,6 +106,25 @@ describe("runBackup", () => {
     expect(email.sentEmails[0]!.text).toContain("chiffrement");
     expect(readdirSync(tmp)).toEqual([]);
   }, 30_000);
+
+  it("age introuvable : pg_dump arrêté, KO « chiffrement » (jamais bloqué)", async () => {
+    const { deps, email, tmp, fake: f } = await setup({ bin: { age: "/inexistant/age" } });
+    expect(await runBackup(deps)).toBe("KO");
+    await deps.source.close();
+    expect(f.objects.size).toBe(0);
+    expect(email.sentEmails[0]!.text).toContain("chiffrement");
+    expect(readdirSync(tmp)).toEqual([]);
+  }, 30_000);
+
+  it("reste d'une sauvegarde tuée (délai de Coolify) : effacé au passage suivant, rien d'autre n'est touché", async () => {
+    const { deps, tmp } = await setup();
+    mkdirSync(join(tmp, "sauvegarde-ancienne"));
+    writeFileSync(join(tmp, "sauvegarde-ancienne", "base.dump.age"), "reste");
+    writeFileSync(join(tmp, "autre-fichier"), "à garder");
+    expect(await runBackup(deps)).toBe("OK");
+    await deps.source.close();
+    expect(readdirSync(tmp)).toEqual(["autre-fichier"]);
+  }, 60_000);
 
   it("production et aucune entreprise dans la copie : KO et email", async () => {
     const empty: BackupSource = {

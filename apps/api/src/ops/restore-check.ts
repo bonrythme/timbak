@@ -35,6 +35,9 @@ const ROOT = join(import.meta.dirname, "../../../..");
 const FIVE_GB = 5 * 1024 ** 3;
 const DB_NAME = "timbak";
 const PORT = "5432";
+/** Délais de sûreté : un processus figé est arrêté et l'échec part par email. */
+const SHORT_TIMEOUT_MS = 10 * 60_000;
+const RESTORE_TIMEOUT_MS = 4 * 3_600_000;
 
 const LABELS: Record<keyof BackupCounts, string> = {
   organizations: "Entreprises",
@@ -57,9 +60,9 @@ const parisDay = (d: Date) => new Intl.DateTimeFormat("fr-FR", { timeZone: "Euro
 const basePath = () => process.env["PATH"] ?? "/usr/bin:/bin";
 
 /** Lance une commande sans shell ; aucune sortie gardée sauf `stdout` si demandé. */
-function exec(cmd: string, args: string[], o: { env?: Record<string, string>; capture?: boolean } = {}): Promise<{ code: number; out: string }> {
+function exec(cmd: string, args: string[], o: { env?: Record<string, string>; capture?: boolean; timeoutMs?: number } = {}): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { env: { PATH: basePath(), ...o.env }, stdio: ["ignore", o.capture ? "pipe" : "ignore", "ignore"] });
+    const child = spawn(cmd, args, { env: { PATH: basePath(), ...o.env }, stdio: ["ignore", o.capture ? "pipe" : "ignore", "ignore"], timeout: o.timeoutMs ?? SHORT_TIMEOUT_MS });
     let out = "";
     child.stdout?.on("data", (c: Buffer) => (out += c.toString()));
     child.on("error", () => resolve({ code: 127, out }));
@@ -70,10 +73,11 @@ function exec(cmd: string, args: string[], o: { env?: Record<string, string>; ca
 /** `age -d -i <clé> <fichier> | pg_restore --exit-on-error` : rien en clair sur le disque. */
 function decryptAndRestore(o: { age: string; pgRestore: string; identity: string; file: string; socket: string; superuser: string }): Promise<void> {
   return new Promise((resolve, reject) => {
-    const age = spawn(o.age, ["-d", "-i", o.identity, o.file], { env: { PATH: basePath() }, stdio: ["ignore", "pipe", "ignore"] });
+    const age = spawn(o.age, ["-d", "-i", o.identity, o.file], { env: { PATH: basePath() }, stdio: ["ignore", "pipe", "ignore"], timeout: RESTORE_TIMEOUT_MS });
     const restore = spawn(o.pgRestore, ["--exit-on-error", "--no-password", "-h", o.socket, "-p", PORT, "-U", o.superuser, "-d", DB_NAME], {
       env: { PATH: basePath() },
       stdio: ["pipe", "ignore", "ignore"],
+      timeout: RESTORE_TIMEOUT_MS,
     });
     age.stdout.pipe(restore.stdin);
     restore.stdin.on("error", () => {}); // pg_restore arrêté tôt : le code de sortie suffit.
@@ -86,18 +90,27 @@ function decryptAndRestore(o: { age: string; pgRestore: string; identity: string
       else if (codes.restore !== 0) reject(new StepError("restauration"));
       else resolve();
     };
-    age.on("error", () => ((codes.age = 127), done()));
-    restore.on("error", () => ((codes.restore = 127), done()));
-    age.on("close", (c) => ((codes.age = c ?? 1), done()));
-    restore.on("close", (c) => {
-      codes.restore = c ?? 1;
-      // pg_restore arrêté avant la fin : age resterait bloqué sur un tuyau plein.
-      if (codes.age === undefined && codes.restore !== 0) {
+    const ageEnded = (c: number) => {
+      if (codes.age !== undefined) return;
+      codes.age = c;
+      // age introuvable ou en échec : pg_restore attendrait la fin d'une entrée qui ne vient pas.
+      if (codes.restore === undefined && c !== 0) restore.kill("SIGTERM");
+      done();
+    };
+    const restoreEnded = (c: number) => {
+      if (codes.restore !== undefined) return;
+      codes.restore = c;
+      // pg_restore introuvable ou arrêté avant la fin : age resterait bloqué sur un tuyau plein.
+      if (codes.age === undefined && c !== 0) {
         ageStopped = true;
         age.kill("SIGTERM");
       }
       done();
-    });
+    };
+    age.on("error", () => ageEnded(127));
+    restore.on("error", () => restoreEnded(127));
+    age.on("close", (c) => ageEnded(c ?? 1));
+    restore.on("close", (c) => restoreEnded(c ?? 1));
   });
 }
 
@@ -110,6 +123,7 @@ function parseManifest(text: string, dumpKey: string): BackupManifest {
     typeof m.dumpSha256 === "string" &&
     typeof m.dumpBytes === "number" &&
     typeof m.createdAt === "string" &&
+    !Number.isNaN(new Date(m.createdAt).getTime()) &&
     c !== undefined &&
     (Object.keys(LABELS) as (keyof BackupCounts)[]).every((k) => Number.isInteger(c[k]));
   if (!ok) throw new StepError("manifeste", "manifeste illisible");

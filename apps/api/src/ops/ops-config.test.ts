@@ -20,6 +20,7 @@ describe("ops-config", () => {
     expect(c.s3.bucket).toBe("timbak-sauvegardes");
     expect(c.identityFile).toBe("/run/timbak/cle-test.txt");
     expect(c.restoreTmpDir).toBe("/var/tmp/timbak-restore");
+    for (const bad of ["/", "/home", "/var/tmp", "tmp/timbak-restore"]) expect(() => loadControlConfig({ ...common, RESTORE_TMP_DIR: bad }), bad).toThrow("RESTORE_TMP_DIR");
     expect(() => loadControlConfig({ ...common, ADMIN_DATABASE_URL: "postgres://x" })).toThrow("ne doit pas avoir ADMIN_DATABASE_URL");
   });
   it("stockage en https seulement (sauf adresse locale des tests)", () => {

@@ -15,6 +15,8 @@ export interface FakeS3 {
   pageSize: number;
   /** Comme un compartiment avec rétention : un envoi sans Content-MD5 est refusé. */
   objectLock: boolean;
+  /** Ne répond plus (stockage figé). */
+  hang: boolean;
   close(): Promise<void>;
 }
 
@@ -32,10 +34,11 @@ const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 export async function startFakeS3(bucket: string, now: () => Date = () => new Date()): Promise<FakeS3> {
   const objects = new Map<string, { body: Buffer; lastModified: Date }>();
   const requests: { method: string; url: string }[] = [];
-  const state = { pageSize: 1000, objectLock: false };
+  const state = { pageSize: 1000, objectLock: false, hang: false };
   const server: Server = createServer(async (req, res) => {
     const data = await body(req);
     requests.push({ method: req.method ?? "", url: req.url ?? "" });
+    if (state.hang) return; // aucune réponse : le client doit abandonner seul
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
     const auth = String(req.headers.authorization ?? "");
     const signed = /SignedHeaders=([^,]+)/.exec(auth)?.[1]?.split(";") ?? [];
@@ -80,7 +83,7 @@ export async function startFakeS3(bucket: string, now: () => Date = () => new Da
       const page = all.slice(start, start + state.pageSize);
       const more = start + state.pageSize < all.length;
       const contents = page
-        .map((k) => `<Contents><Key>${xml(k)}</Key><LastModified>${objects.get(k)!.lastModified.toISOString()}</LastModified><Size>${objects.get(k)!.body.length}</Size></Contents>`)
+        .map((k) => `<Contents><Key>${xml(k)}</Key><LastModified>${Number.isNaN(objects.get(k)!.lastModified.getTime()) ? "pas-une-date" : objects.get(k)!.lastModified.toISOString()}</LastModified><Size>${objects.get(k)!.body.length}</Size></Contents>`)
         .join("");
       res.writeHead(200, { "content-type": "application/xml" }).end(
         `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>${bucket}</Name><IsTruncated>${more}</IsTruncated>${contents}${more ? `<NextContinuationToken>tok+/=${start + state.pageSize}</NextContinuationToken>` : ""}</ListBucketResult>`,
@@ -110,12 +113,22 @@ export async function startFakeS3(bucket: string, now: () => Date = () => new Da
     set pageSize(n: number) {
       state.pageSize = n;
     },
+    get hang() {
+      return state.hang;
+    },
+    set hang(v: boolean) {
+      state.hang = v;
+    },
     get objectLock() {
       return state.objectLock;
     },
     set objectLock(v: boolean) {
       state.objectLock = v;
     },
-    close: () => new Promise((r) => server.close(() => r())),
+    close: () =>
+      new Promise((r) => {
+        server.close(() => r());
+        server.closeAllConnections();
+      }),
   };
 }

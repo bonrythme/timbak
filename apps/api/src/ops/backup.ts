@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createDb } from "@timbak/db";
 import { sql } from "drizzle-orm";
@@ -116,14 +116,18 @@ export async function fileDigest(file: string): Promise<{ sha256: string; bytes:
   return { sha256: h.digest("hex"), bytes: (await stat(file)).size };
 }
 
+/** 4 h : bien au-delà d'une copie normale, mais une tâche figée finit toujours par un email. */
+const PROCESS_TIMEOUT_MS = 4 * 3_600_000;
+
 const recipientArgs = (recipients: string[]) => recipients.flatMap((r) => ["-r", r]);
 
 /** `pg_dump -Fc --snapshot=<id>` → `age` → fichier ; échoue si l'un des deux échoue. Aucune sortie d'erreur gardée. */
 function dumpEncrypted(o: { pgDump: string; age: string; snapshot: string; pgEnv: Record<string, string>; recipients: string[]; out: string }): Promise<void> {
   return new Promise((resolve, reject) => {
     const env = { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...o.pgEnv };
-    const dump = spawn(o.pgDump, ["-Fc", `--snapshot=${o.snapshot}`, "--no-password"], { env, stdio: ["ignore", "pipe", "ignore"] });
-    const age = spawn(o.age, [...recipientArgs(o.recipients), "-o", o.out], { env: { PATH: env.PATH }, stdio: ["pipe", "ignore", "ignore"] });
+    // Délai de sûreté : un processus figé est arrêté et l'échec part par email (jamais une tâche bloquée).
+    const dump = spawn(o.pgDump, ["-Fc", `--snapshot=${o.snapshot}`, "--no-password"], { env, stdio: ["ignore", "pipe", "ignore"], timeout: PROCESS_TIMEOUT_MS });
+    const age = spawn(o.age, [...recipientArgs(o.recipients), "-o", o.out], { env: { PATH: env.PATH }, stdio: ["pipe", "ignore", "ignore"], timeout: PROCESS_TIMEOUT_MS });
     dump.stdout.pipe(age.stdin);
     const codes: { dump?: number; age?: number } = {};
     let dumpStopped = false;
@@ -135,25 +139,29 @@ function dumpEncrypted(o: { pgDump: string; age: string; snapshot: string; pgEnv
       else resolve();
     };
     dump.on("error", () => ((codes.dump = 127), done()));
-    age.on("error", () => ((codes.age = 127), done()));
     dump.on("exit", (c) => ((codes.dump = c ?? 1), done()));
-    age.on("exit", (c) => {
-      codes.age = c ?? 1;
+    const ageEnded = (c: number) => {
+      if (codes.age !== undefined) return;
+      codes.age = c;
       // age arrêté avant la fin : pg_dump resterait bloqué sur un tuyau plein.
       if (codes.dump === undefined && codes.age !== 0) {
         dumpStopped = true;
         dump.kill("SIGTERM");
       }
       done();
-    });
+    };
+    // age introuvable (« error ») ou arrêté : pg_dump ne doit pas rester bloqué sur un tuyau plein.
+    age.on("error", () => ageEnded(127));
+    age.on("exit", (c) => ageEnded(c ?? 1));
     age.stdin.on("error", () => {});
   });
 }
 
 function encryptText(o: { age: string; recipients: string[]; text: string; out: string }): Promise<void> {
   return new Promise((resolve, reject) => {
-    const age = spawn(o.age, [...recipientArgs(o.recipients), "-o", o.out], { env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" }, stdio: ["pipe", "ignore", "ignore"] });
+    const age = spawn(o.age, [...recipientArgs(o.recipients), "-o", o.out], { env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" }, stdio: ["pipe", "ignore", "ignore"], timeout: 60_000 });
     age.on("error", () => reject(new Error("chiffrement")));
+    age.stdin.on("error", () => {});
     age.on("exit", (c) => (c === 0 ? resolve() : reject(new Error("chiffrement"))));
     age.stdin.end(o.text);
   });
@@ -169,6 +177,8 @@ export async function runBackup(deps: BackupDeps): Promise<"OK" | "KO"> {
   const log = deps.log ?? (() => {});
   const bin = { pgDump: deps.bin?.pgDump ?? "pg_dump", age: deps.bin?.age ?? "age" };
   const started = deps.now();
+  // Reste d'une sauvegarde tuée (délai de la tâche planifiée) : effacé avant de commencer, sinon le disque se remplit.
+  for (const name of await readdir(deps.tmpDir)) if (name.startsWith("sauvegarde-")) await rm(join(deps.tmpDir, name), { recursive: true, force: true });
   const work = await mkdtemp(join(deps.tmpDir, "sauvegarde-"));
   let step = "préparation";
   try {

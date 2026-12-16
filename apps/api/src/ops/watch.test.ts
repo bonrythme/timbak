@@ -27,6 +27,11 @@ function run(objects: S3Object[] | Error, now = TUESDAY, failEmail = false) {
 }
 
 describe("latestComplete", () => {
+  it("une copie vide (0 octet) ne compte pas", () => {
+    const empty = pair("2026-12-15/vide", new Date(TUESDAY.getTime() - H), 0);
+    const good = pair("2026-12-14/ok", new Date(TUESDAY.getTime() - 20 * H));
+    expect(latestComplete([...good, ...empty])?.dump).toBe("daily/2026-12-14/ok.dump.age");
+  });
   it("une sauvegarde compte seulement si son manifeste existe", () => {
     const older = pair("2026-12-13/a", new Date(TUESDAY.getTime() - 30 * H));
     const lone = { key: "daily/2026-12-15/b.dump.age", lastModified: new Date(TUESDAY.getTime() - H), size: 10 };
