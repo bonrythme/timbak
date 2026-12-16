@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, checkContrast, checkReadable, createFieldUserViaApi, finishOnboardingViaApi, FORBIDDEN_WORDS, ownAddress, randomSiret, signupViaApi, watchErrors } from "./support.js";
+import { API, checkContrast, checkReadable, createFieldUserViaApi, finishOnboardingViaApi, FORBIDDEN_WORDS, ownAddress, randomSiret, signedQuoteViaApi, signupViaApi, watchErrors } from "./support.js";
 
 /* T4.4 (ADR-050) — barre latérale du dirigeant sur ordinateur, palette Ctrl+K, écran Réglages. */
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T4.4";
@@ -72,6 +72,14 @@ test("palette Ctrl+K : actions au clavier, Échap, clic à côté, recherche à 
   await expect(dialog.getByRole("combobox")).toBeFocused();
   await shot(page, "02-palette");
   expect(await checkContrast(page, 4.5, "[role='dialog']")).toEqual([]);
+  // Tab et Maj+Tab restent dans la fenêtre ; Échap ferme toujours.
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("combobox")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(dialog.getByRole("combobox")).toBeFocused();
+  // Quinze flèches vers le bas : l'option choisie reste visible dans la liste qui défile.
+  for (let i = 0; i < 15; i++) await page.keyboard.press("ArrowDown");
+  await expect(dialog.locator("[role='option'][aria-selected='true']")).toBeInViewport();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
@@ -173,6 +181,48 @@ test("serveur injoignable : seules les entrées utilisables hors ligne restent a
   await expect(page.getByText("La recherche demande du réseau.")).toBeVisible();
   await page.waitForTimeout(500);
   expect(calls.filter((u) => u.startsWith(API))).toEqual([]);
+  await page.keyboard.press("Escape");
+
+  // Le serveur revient sans évènement « réseau retrouvé » : la barre se réactive d'elle-même, sans clic sur Accueil.
+  await nav(page).getByRole("button", { name: "Mes devis" }).click();
+  await expect(page.getByRole("heading", { name: "Mes devis" })).toBeVisible();
+  await page.unroute(`${API}/**`);
+  await expect(nav(page).getByRole("button", { name: "Mes factures" })).toBeEnabled({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "Mes devis" })).toBeVisible();
+});
+
+test("réseau coupé sur l'appareil puis revenu ; recherche en échec dite en clair", async ({ page, request, context }) => {
+  test.setTimeout(90_000);
+  const errors = watchErrors(page);
+  await ready(page, request, "Lina");
+  // Recherche coupée en route : message clair, aucune erreur.
+  await page.route(`${API}/search?**`, (r) => r.abort());
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill("Martin");
+  await expect(page.getByText("Recherche impossible pour l'instant.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.unroute(`${API}/search?**`);
+  // Appareil hors réseau : seules les entrées hors ligne restent actives ; au retour, tout revient.
+  await context.setOffline(true);
+  await expect(nav(page).getByRole("button", { name: "Mes factures" })).toBeDisabled();
+  await expect(nav(page).getByRole("button", { name: "Mes devis" })).toBeEnabled();
+  await context.setOffline(false);
+  await expect(nav(page).getByRole("button", { name: "Mes factures" })).toBeEnabled({ timeout: 20_000 });
+  expect(errors.filter((e) => !/Failed to fetch|ERR_INTERNET_DISCONNECTED|ERR_FAILED|net::/.test(e))).toEqual([]);
+});
+
+test("mouvement réduit demandé : aucune transition dans la barre ni la palette", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await ready(page, request, "Noam");
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  const moving = await page.evaluate(() =>
+    [...document.querySelectorAll("aside *, [role='dialog'] *")]
+      .map((e) => getComputedStyle(e))
+      .filter((c) => (c.transitionDuration.split(",").some((d) => parseFloat(d) > 0) && c.transitionProperty !== "none") || c.animationName !== "none").length,
+  );
+  expect(moving).toBe(0);
 });
 
 test("Réglages : un réglage ouvert depuis Réglages y revient", async ({ page, request }) => {
@@ -233,4 +283,56 @@ test("écran de connexion : logo officiel centré, lisible et contrasté", async
   expect(await checkContrast(page)).toEqual([]);
   await shot(page, "00-connexion");
   expect(errors).toEqual([]);
+});
+
+test("un écran qui se met à jour pendant le chargement de l'accueil n'empêche pas l'accueil d'arriver", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  await signupViaApi(page, request, "Rose");
+  await finishOnboardingViaApi(page, request);
+  const q = await signedQuoteViaApi(page, request, { clientEmail: null });
+  await page.reload();
+  await nav(page).getByRole("button", { name: "Mes devis" }).click();
+  await page.getByRole("button", { name: new RegExp(q.number) }).click();
+  // Accord programmé (5 s) : il s'enregistre et met la fiche à jour sur place pendant que l'accueil, lent, se charge.
+  await page.getByRole("button", { name: "Le client a accepté" }).click();
+  await page.route(`${API}/home`, async (route) => {
+    await new Promise((r) => setTimeout(r, 7000));
+    await route.continue();
+  });
+  await nav(page).getByRole("button", { name: "Accueil" }).click();
+  await expect(page.getByText("Accord du client enregistré.")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("heading", { name: "Bonjour Rose" })).toBeVisible({ timeout: 15_000 });
+});
+
+test("pièce qui se charge puis clic dans la barre : l'écran choisi l'emporte", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  await signupViaApi(page, request, "Hana");
+  await finishOnboardingViaApi(page, request);
+  const q = await signedQuoteViaApi(page, request, { clientEmail: null });
+  await page.reload();
+  await expect(nav(page)).toBeVisible();
+  // Devis demandé depuis la palette (serveur lent), puis clic ailleurs avant qu'il n'arrive.
+  await page.route(`${API}/quotes/${q.id}`, async (route) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  });
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill(q.number);
+  await page.getByRole("option", { name: new RegExp(q.number) }).click();
+  await nav(page).getByRole("button", { name: "Mes factures" }).click();
+  await expect(page.getByRole("heading", { name: "Mes factures" })).toBeVisible();
+  await page.waitForTimeout(3000);
+  await expect(page.getByRole("heading", { name: "Mes factures" })).toBeVisible();
+});
+
+test("en sortant d'un réglage, la barre montre le nouveau nom de l'entreprise", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  await ready(page, request, "Tom");
+  await page.getByRole("button", { name: "Réglages" }).click();
+  const identity = { siret: randomSiret(), legalName: "Menuiserie des Hauts", addressLine1: "12 rue des Lilas", addressLine2: null, postalCode: "69001", city: "Lyon", legalFormCode: "1000", nafCode: null, nafNomenclature: null, source: "MANUAL" };
+  expect((await request.put(`${API}/company/identity`, { headers: await headersOf(page), data: identity })).ok()).toBe(true);
+  await page.getByRole("main").getByRole("button", { name: "Réglages des devis" }).click();
+  await page.getByRole("button", { name: /Retour/ }).first().click();
+  await expect(page.getByRole("heading", { name: "Réglages" })).toBeVisible();
+  await expect(sidebar(page).getByText("Menuiserie des Hauts", { exact: true })).toBeVisible();
 });

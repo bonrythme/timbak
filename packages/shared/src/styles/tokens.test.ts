@@ -98,6 +98,13 @@ describe("couleurs officielles (T4.4)", () => {
     for (const t of ["--text-primary", "--text-body"]) for (const b of ["--bg-app", "--bg-surface"]) expect(contrastRatio(terrain[t]!, terrain[b]!)).toBeGreaterThanOrEqual(7);
   });
 
+  it("en Mode Terrain, la barre de défilement de la page garde ses couleurs d'avant", () => {
+    const rule = (sel: string) => css.slice(css.indexOf(`${sel} {`), css.indexOf("}", css.indexOf(`${sel} {`)));
+    expect(rule(":root:has(.terrain-theme)::-webkit-scrollbar-track")).toContain("#131314");
+    expect(rule(":root:has(.terrain-theme)::-webkit-scrollbar-thumb")).toContain("#333537");
+    expect(rule(":root:has(.terrain-theme)::-webkit-scrollbar-thumb:hover")).toContain("#4A4D50");
+  });
+
   it("plus de comète violette ni de dégradé néon", () => {
     expect(css).not.toMatch(/chrome-ai-glow|#D96570|#9B72CB|conic-gradient/i);
   });

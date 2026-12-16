@@ -197,3 +197,13 @@ body:has(.terrain-theme) {
 ::-webkit-scrollbar-thumb:hover {
   background: #3A3E47;
 }
+/* Mode Terrain : la barre de défilement de la page garde ses couleurs d'avant. */
+:root:has(.terrain-theme)::-webkit-scrollbar-track {
+  background: #131314;
+}
+:root:has(.terrain-theme)::-webkit-scrollbar-thumb {
+  background: #333537;
+}
+:root:has(.terrain-theme)::-webkit-scrollbar-thumb:hover {
+  background: #4A4D50;
+}

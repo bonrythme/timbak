@@ -96,6 +96,7 @@ import { MesChantiersTerrain } from "./screens/terrain/MesChantiersTerrain.js";
 import { MissionTerrain } from "./screens/terrain/MissionTerrain.js";
 import { Reglages, type ReglageId } from "./screens/Reglages.js";
 import { CommandPalette } from "./shell/CommandPalette.js";
+import { einvoiceIsConnected, leavesSettings, microProfile, type MicroProfile } from "./shell/facts.js";
 import { LayoutContext, useWide, type Layout } from "./shell/layout.js";
 import { activeNav, navModel, type NavId } from "./shell/nav.js";
 import { quickActions, type QuickActionId } from "./shell/palette.js";
@@ -213,6 +214,8 @@ export interface AppProps {
 }
 
 /** Écrans d'entrée : logo centré, jamais de barre latérale (le parcours complet d'accueil en fait partie). */
+/** Hors connexion, réseau présent : délai entre deux vérifications que le serveur répond (T4.4). */
+const OFFLINE_RECHECK_MS = 15_000;
 const ENTRY_VIEWS = new Set<View["name"]>(["connexion", "inscription", "code-acces"]);
 /** Écrans sans barre latérale, même pour un dirigeant sur ordinateur. */
 const NO_SHELL_VIEWS = new Set<View["name"]>(["chargement", "connexion", "inscription", "code-acces", "terrain", "terrain-mission"]);
@@ -260,8 +263,9 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
   /** Compteur de navigations (T4.4) : un accueil encore en chargement ne recouvre pas un écran ouvert entre-temps. */
   const navSeq = useRef(0);
   const setView = (v: View | ((prev: View) => View)) => {
-    navSeq.current += 1;
     if (typeof v !== "function") {
+      // Seule une vraie navigation compte : une mise à jour sur place (relecture, stock…) ne change pas d'écran.
+      navSeq.current += 1;
       const settings = fromSettings.current;
       if (settings && settings.has(v.name)) {
         fromSettings.current = null;
@@ -276,6 +280,19 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
       if (v.name === "accueil" || v.name === "client" || v.name === "recherche" || v.name === "demandes") returnTo.current = null;
     }
     setViewState(v);
+  };
+  /**
+   * Navigation après un chargement (T4.4) : l'écran n'est ouvert que si la personne n'en a pas choisi un autre entre-temps
+   * (clic dans la barre ou la palette pendant l'attente du serveur).
+   */
+  const navLater = () => {
+    const seq = navSeq.current;
+    return {
+      stale: () => navSeq.current !== seq,
+      go: (v: View) => {
+        if (navSeq.current === seq) setView(v);
+      },
+    };
   };
   /** Personne connectée (T4.4) : barre latérale, rôle. Posée à l'ouverture et hors ligne, effacée à la déconnexion. */
   const [me, setMe] = useState<Me | null>(null);
@@ -292,7 +309,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
   const [message, setMessage] = useState<{ text: string; tone: "ok" | "info" } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   /** Profil micro-entrepreneur confirmé (T2.4) : TVA facturée, activité mixte, vente. Null sinon. */
-  const [micro, setMicro] = useState<{ chargesVat: boolean; mixed: boolean; sellsGoods: boolean; vatRates: number[] } | null>(null);
+  const [micro, setMicro] = useState<MicroProfile | null>(null);
   /** Métier choisi (T1.1) : libellé des missions, « Chantier », « Intervention »… (T3.1). */
   const [pack, setPack] = useState<TradePack | null>(null);
   const messageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -479,15 +496,17 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
   }
 
   async function newInvoice() {
+    const nav = navLater();
     const settings = await api.invoiceSettings();
     const invoice = await api.createInvoice({ clientId: null, site: null, operationDate: deviceToday(), purchaseOrder: null, paymentDays: settings.paymentDays, note: null, lines: [] });
-    setView({ name: "facture-brouillon", invoice });
+    nav.go({ name: "facture-brouillon", invoice });
   }
 
   async function openInvoice(id: string) {
+    const nav = navLater();
     try {
       const invoice = await api.invoice(id);
-      setView(invoice.status === "BROUILLON" ? draftView(invoice) : { name: "facture-emise", invoice });
+      nav.go(invoice.status === "BROUILLON" ? draftView(invoice) : { name: "facture-emise", invoice });
     } catch (e) {
       flash(errorMessage(e, "facture"), "info");
     }
@@ -495,6 +514,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
 
   /** T3.2 (§ 6) : un nouveau devis naît sur l'appareil, puis part au serveur (même hors ligne). */
   async function newQuote(clientId: string | null = null) {
+    const nav = navLater();
     const session = offlineRef.current;
     if (!session) throw new Error("Session pas prête.");
     const { value: settings } = await readThrough(session, "quote-settings", () => api.quoteSettings());
@@ -505,17 +525,18 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
     );
     session.notify();
     session.engine.kick();
-    setView({ name: "devis-brouillon", quote: null, local });
+    nav.go({ name: "devis-brouillon", quote: null, local });
   }
 
   async function openQuote(id: string) {
+    const nav = navLater();
     try {
       const session = offlineRef.current;
       const local = session ? ((await session.store.drafts.list()).find((d) => d.quoteId === id) ?? null) : null;
       // Sans réseau, un brouillon jamais ouvert en ligne n'a pas sa fiche en cache : celle de l'appareil suffit.
       const quote = session ? await readThrough(session, `quote:${id}`, () => api.quote(id)).then((r) => r.value, (e: unknown) => (local ? null : Promise.reject(e))) : await api.quote(id);
-      if (!quote) return setView({ name: "devis-brouillon", quote: null, local });
-      setView(quote.status === "BROUILLON" || local?.dirty ? { name: "devis-brouillon", quote, local } : { name: "devis-signe", quote });
+      if (!quote) return nav.go({ name: "devis-brouillon", quote: null, local });
+      nav.go(quote.status === "BROUILLON" || local?.dirty ? { name: "devis-brouillon", quote, local } : { name: "devis-signe", quote });
     } catch (e) {
       flash(errorMessage(e), "info");
     }
@@ -731,10 +752,11 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
 
   /** Fiche d'un client (carte « relance attend l'email du client », T2.5), y compris un client archivé. */
   async function openClient(id: string) {
+    const nav = navLater();
     try {
       const all = [...(await api.clients()), ...(await api.clients(true))];
       const client = all.find((c) => c.id === id);
-      if (client) setView({ name: "client-fiche", client });
+      if (client) nav.go({ name: "client-fiche", client });
       else flash("Ce client est introuvable.", "info");
     } catch (e) {
       flash(errorMessage(e), "info");
@@ -758,10 +780,12 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
     const session = offlineRef.current;
     offlineRef.current = null;
     setOffline(null);
-    setMe(null);
-    setOfflineSince(null);
     setPaletteOpen(false);
-    void onUnauthorized(backing, session).finally(() => setView({ name: "connexion" }));
+    void onUnauthorized(backing, session).finally(() => {
+      setMe(null);
+      setOfflineSince(null);
+      setView({ name: "connexion" });
+    });
   }
   // Un 401 reçu par n'importe quel écran ferme la session et verrouille la base (revue I6, § 4.2).
   const expiredRef = useRef(sessionExpired);
@@ -772,13 +796,31 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
   const offlineHome = view.name === "accueil" && view.offlineSince != null;
   useEffect(() => {
     if (online && offlineHome) return void enter();
-    // Ailleurs que sur l'accueil : au retour du réseau, on vérifie seulement que le serveur répond (barre latérale).
-    if (online && offlineSince !== null && view.name !== "accueil")
-      void api.me().then(
-        () => setOfflineSince(null),
-        () => undefined,
-      );
   }, [online]);
+  // Serveur injoignable alors que l'appareil se dit en ligne (T4.4) : aucun évènement « online » n'arrivera. Tant que
+  // l'app est hors connexion et le réseau présent, on revérifie que le serveur répond (toutes les 15 s et au retour au
+  // premier plan) ; dès qu'il répond, l'accueil complet revient, ou la barre se réactive ailleurs.
+  const offlineKnown = offlineSince !== null;
+  const recheckRef = useRef<() => void>(() => undefined);
+  recheckRef.current = () =>
+    void api.me().then(
+      () => {
+        if (view.name === "accueil" && view.offlineSince != null) void enter();
+        else setOfflineSince(null);
+      },
+      () => undefined,
+    );
+  useEffect(() => {
+    if (!online || !offlineKnown) return;
+    if (view.name !== "accueil") recheckRef.current();
+    const timer = window.setInterval(() => recheckRef.current(), OFFLINE_RECHECK_MS);
+    const onVisible = () => document.visibilityState === "visible" && recheckRef.current();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [online, offlineKnown]);
   // Accueil en ligne : relu au retour au premier plan et à la prochaine bascule (07 h 30 / 16 h 30), jamais hors ligne.
   const [homeTick, setHomeTick] = useState(0);
   /** Heure (appareil) de réception du dernier `home` : la minuterie retranche le temps déjà passé. */
@@ -798,15 +840,19 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
     };
   }, [onlineHome, homeData?.serverNow, homeTick]);
   /** Démarrage ou retour sans réseau : écrans réduits, sur ce qui est en cache. */
-  function goOffline(me: Me, fetchedAt: number | null) {
+  function goOffline(me: Me, fetchedAt: number | null, stay = false) {
     setPack(me.organization.tradePack);
     setMe(me);
     setOfflineSince(fetchedAt ?? Date.now());
+    // Écran choisi pendant le chargement (T4.4) : il reste, la barre passe seulement en mode hors connexion.
+    if (stay) return;
     if (me.role !== "ADMIN") return setView({ name: "terrain", me, autoOpen: true });
     setView({ name: "accueil", me, onboarding: null, actionsToApprove: 0, offlineSince: fetchedAt ?? Date.now() });
   }
   /** « Me déconnecter » : prévient si des envois ou des brouillons ne sont pas partis (ils seraient perdus). */
-  async function askLogout(back: View) {
+  async function askLogout(from: View) {
+    // Déjà sur la confirmation (« Me déconnecter » de la barre) : « Rester » ramène à l'écran d'avant, pas à elle-même.
+    const back = from.name === "deconnexion" ? from.back : from;
     const s = offlineRef.current;
     const pending = s ? (await s.store.outbox.countUnsent().catch(() => 0)) + (await s.store.drafts.list().catch(() => [])).filter((d) => d.dirty || d.state !== "SYNCHRONISE").length : 0;
     if (pending > 0) return setView({ name: "deconnexion", pending, back });
@@ -816,10 +862,11 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
     const session = offlineRef.current;
     offlineRef.current = null;
     setOffline(null);
-    setMe(null);
-    setOfflineSince(null);
     setPaletteOpen(false);
     await logoutEverywhere({ backing, api, session });
+    // La barre reste jusqu'à l'écran de connexion : l'écran courant ne repasse pas en colonne entre-temps.
+    setMe(null);
+    setOfflineSince(null);
     setView({ name: "connexion" });
   }
 
@@ -833,6 +880,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
   }
   /** Le geste d'une carte (liste fermée, ADR-046). */
   async function homeTarget(t: HomeTarget, v: AccueilView) {
+    const later = navLater();
     try {
       switch (t.screen) {
         case "actions":
@@ -870,9 +918,9 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
         case "devis":
           return void openQuote(t.id);
         case "envoyer-devis":
-          return setView({ name: "devis-envoi", quote: await api.quote(t.id), initial: null });
+          return later.go({ name: "devis-envoi", quote: await api.quote(t.id), initial: null });
         case "facturer":
-          return setView({ name: "facture-brouillon", invoice: await api.invoiceFromQuote(t.quoteId) });
+          return later.go({ name: "facture-brouillon", invoice: await api.invoiceFromQuote(t.quoteId) });
         case "dossiers":
           return setView({ name: "dossiers" });
         case "dossier":
@@ -882,7 +930,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
         case "prevenir": {
           // Au clic seulement : un brouillon à valider ; celui du jour déjà validé n'est jamais rouvert.
           const r = await api.delayNotice(t.missionId);
-          if (r.status === "PENDING_APPROVAL") return setView({ name: "verifier", id: r.actionId });
+          if (r.status === "PENDING_APPROVAL") return later.go({ name: "verifier", id: r.actionId });
           flash(r.status === "DONE" ? HOME_TEXT.noticeSent : HOME_TEXT.noticeScheduled, "info");
           return;
         }
@@ -917,7 +965,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
 
   async function enter() {
     // Barre latérale (T4.4) : un clic sur une autre entrée pendant le chargement de l'accueil l'emporte.
-    const seq = navSeq.current;
+    const nav = navLater();
     try {
       const me = await api.me();
       setPack(me.organization.tradePack);
@@ -926,24 +974,23 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
       const session = await ensureOffline(me);
       void prewarm(session, me);
       // Salarié (T3.1) : ses missions seulement, aucun autre écran n'est monté.
-      if (me.role !== "ADMIN") return setView({ name: "terrain", me, autoOpen: true });
+      if (me.role !== "ADMIN") return nav.go({ name: "terrain", me, autoOpen: true });
       const onboarding = await api.onboarding();
-      if (!onboarding.completed) return setView({ name: "parcours", me });
+      if (!onboarding.completed) return nav.go({ name: "parcours", me });
       const actions = await api.actions().catch(() => null);
       const actionsToApprove = actions?.toApprove.filter((a) => a.status === "PENDING_APPROVAL").length ?? 0;
       // Budget de l'assistant (dirigeant seul) : la carte ne s'affiche qu'à 80 % ou 100 %, sauf si « Compris » sur cet appareil.
       const budget = await api.aiBudget().catch(() => null);
       const visibleBudget = budget && budget.state !== "NORMAL" && !window.localStorage.getItem(budgetCardKey(budget)) ? budget : null;
       const a = onboarding.taxes?.answers;
-      // Taux de TVA confirmés (recette sans facture d'une entreprise qui facture la TVA, 3c), du plus fort au plus faible.
-      const vatRates = [...new Set((onboarding.taxes?.rates ?? []).filter((r) => r.tax === "TVA").map((r) => r.rateBp))].sort((x, y) => y - x);
-      const profile = a?.isMicro ? { chargesVat: a.chargesVat === "YES", mixed: a.secondMicroActivity !== null, sellsGoods: a.microActivity === "VENTE" || a.secondMicroActivity === "VENTE", vatRates: a.chargesVat === "YES" ? vatRates : [] } : null;
+      const profile = microProfile(onboarding);
       setMicro(profile);
       const microData = profile && a?.declarationPeriod ? await microHome() : null;
       const toMatch = (await api.bankAvailable().catch(() => null))?.toMatchCount ?? 0;
       const einvoice = await api.einvoiceStatus().catch(() => null);
       const toReview = einvoice?.toReview ?? 0;
-      setEinvoiceConnected(einvoice?.state === "ACTIF" || einvoice?.state === "A_RECONNECTER");
+      // Une lecture en échec ne retire pas « Mes déclarations » de la barre.
+      if (einvoice) setEinvoiceConnected(einvoiceIsConnected(einvoice.state));
       const newRequests = (await api.requestsCount().catch(() => null))?.nouvelles ?? 0;
       // Factures rejetées ou refusées par le client, pas encore annulées par un avoir : une carte (T2.4 étape 3b).
       const bad = ((await api.invoices().catch(() => null)) ?? []).filter((i) => needsCorrection(i.einvoice) && i.state !== "ANNULEE_PAR_AVOIR");
@@ -956,18 +1003,35 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
       const home = await api.home().catch(() => null);
       homeAt.current = Date.now();
       const fresh = await api.me();
-      if (navSeq.current !== seq) return;
+      if (nav.stale()) return;
       setView({ name: "accueil", me: fresh, onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, newRequests, refused, missingEmail, reports, home });
     } catch (e) {
       // Plus de réseau en cours de route : la personne déjà ouverte continue sur son cache (T3.2).
       const session = offlineRef.current;
       if (e instanceof ApiError && e.status === 0 && session) {
         const cached = await session.store.cache.get<Me>(ME_KEY).catch(() => null);
-        if (cached) return goOffline(cached.value, cached.fetchedAt);
+        if (cached) return goOffline(cached.value, cached.fetchedAt, nav.stale());
       }
       if (e instanceof ApiError && e.status === 401) return sessionExpired();
+      // Un autre écran a été choisi pendant le chargement : il reste affiché, avec un message.
+      if (nav.stale()) return flash(errorMessage(e), "info");
       setView({ name: "connexion" });
     }
+  }
+
+  /**
+   * Faits de la barre latérale relus après un réglage (T4.4) : nom de l'entreprise, métier, régime micro (« Mes
+   * chiffres »), plateforme de facture électronique (« Mes déclarations »). Une lecture en échec ne change rien.
+   */
+  async function refreshShellFacts() {
+    const fresh = await api.me().catch(() => null);
+    if (!fresh || fresh.role !== "ADMIN") return;
+    setMe(fresh);
+    setPack(fresh.organization.tradePack);
+    const onboarding = await api.onboarding().catch(() => null);
+    if (onboarding) setMicro(microProfile(onboarding));
+    const einvoice = await api.einvoiceStatus().catch(() => null);
+    if (einvoice) setEinvoiceConnected(einvoiceIsConnected(einvoice.state));
   }
 
   /** Cache de lecture rafraîchi en ligne (§ 5 et § 6.5) : ce dont la personne a besoin sans réseau. */
@@ -1018,6 +1082,17 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
   const shellOn = layout === "desktop" && wide && me?.role === "ADMIN" && !NO_SHELL_VIEWS.has(view.name) && !fullOnboarding;
   const layoutKind: Layout = shellOn ? "shell" : ENTRY_VIEWS.has(view.name) || fullOnboarding ? "entry" : "column";
   const nav = navModel(navCtx);
+  // La palette se ferme quand la barre disparaît (fenêtre étroite, déconnexion) : elle ne revient pas toute seule.
+  useEffect(() => {
+    if (!shellOn) setPaletteOpen(false);
+  }, [shellOn]);
+  // En sortant d'un réglage, la barre relit nom, régime et plateforme (« Mes chiffres », « Mes déclarations »).
+  const prevView = useRef(view.name);
+  useEffect(() => {
+    const prev = prevView.current;
+    prevView.current = view.name;
+    if (me?.role === "ADMIN" && offlineSince === null && leavesSettings(prev, view.name)) void refreshShellFacts();
+  }, [view.name]);
   return (
     <LayoutContext.Provider value={layoutKind}>
       <Shell

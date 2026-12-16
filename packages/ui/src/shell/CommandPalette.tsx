@@ -44,6 +44,7 @@ export function CommandPalette(props: {
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const before = useRef<Element | null>(null);
+  const dialog = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     before.current = document.activeElement;
@@ -84,7 +85,33 @@ export function CommandPalette(props: {
     }
     return out;
   }, [props.actions, q, result]);
-  useEffect(() => setActive(0), [q, result]);
+  // Les actions changent (réseau perdu ou revenu, palette ouverte) : la sélection repart de la première.
+  const actionsKey = props.actions.map((a) => a.id).join(",");
+  useEffect(() => setActive(0), [q, result, actionsKey]);
+  // L'option choisie au clavier reste visible dans la liste qui défile.
+  useEffect(() => {
+    const o = options[active];
+    if (o) document.getElementById(id(o))?.scrollIntoView({ block: "nearest" });
+  }, [active, options]);
+  // Échap ferme la palette même si le focus est ailleurs ; le focus ne sort pas de la fenêtre (un seul champ).
+  const { onClose } = props;
+  useEffect(() => {
+    const onWindowKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    const keepFocus = (e: FocusEvent) => {
+      if (e.target instanceof Node && !dialog.current?.contains(e.target)) input.current?.focus();
+    };
+    window.addEventListener("keydown", onWindowKey);
+    document.addEventListener("focusin", keepFocus);
+    return () => {
+      window.removeEventListener("keydown", onWindowKey);
+      document.removeEventListener("focusin", keepFocus);
+    };
+  }, [onClose]);
 
   function choose(o: Option | undefined) {
     if (!o) return;
@@ -95,9 +122,9 @@ export function CommandPalette(props: {
   }
 
   function onKey(e: React.KeyboardEvent) {
-    if (e.key === "Escape") {
+    if (e.key === "Tab") {
+      // Un seul champ dans la fenêtre : Tab et Maj+Tab restent dessus.
       e.preventDefault();
-      props.onClose();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       setActive((i) => Math.min(i + 1, options.length - 1));
@@ -137,7 +164,7 @@ export function CommandPalette(props: {
         if (e.target === e.currentTarget) props.onClose();
       }}
     >
-      <div role="dialog" aria-modal="true" aria-label={PALETTE_TEXT.title} onKeyDown={onKey} className="flex max-h-[70vh] w-full max-w-[640px] flex-col overflow-hidden rounded-[var(--radius-lg)] border border-line bg-elevated shadow-[0_16px_40px_rgba(0,0,0,0.45)]">
+      <div ref={dialog} role="dialog" aria-modal="true" aria-label={PALETTE_TEXT.title} onKeyDown={onKey} className="flex max-h-[70vh] w-full max-w-[640px] flex-col overflow-hidden rounded-[var(--radius-lg)] border border-line bg-elevated shadow-[0_16px_40px_rgba(0,0,0,0.45)]">
         <div className="flex items-center gap-3 border-b border-line-subtle px-4">
           <Icon name="recherche" className="text-secondary" />
           <input
