@@ -31,7 +31,7 @@ const entry = (name: ToolName, level: 1 | 2, plannedIn?: string): Readonly<ToolE
   Object.freeze(plannedIn ? { name, level, status: "PREVU" as const, plannedIn } : { name, level, status: "BRANCHE" as const });
 
 export const AI_TOOLS: readonly Readonly<ToolEntry>[] = Object.freeze([
-  entry("get_available_slots", 1, "T4.1"),
+  entry("get_available_slots", 1),
   entry("get_sellable_stock", 1),
   entry("calculate_invoice_totals", 1, "T2.3"),
   entry("classify_expense", 1, "T2.4"),
@@ -43,7 +43,15 @@ export const AI_TOOLS: readonly Readonly<ToolEntry>[] = Object.freeze([
 ]);
 
 /** Arguments des outils branchés, validés par le serveur avant toute exécution. */
+const realDate = z.iso.date();
+const DAY_MS = 86_400_000;
+
 export const toolArgsSchemas = {
+  /** Lecture seule (T4.1, ADR-044) : créneaux libres calculés par le code, 31 jours au plus. */
+  get_available_slots: z
+    .object({ from: realDate, to: realDate, durationMinutes: z.number().int().min(15).max(1440) })
+    .strict()
+    .refine((a) => a.from <= a.to && Date.parse(`${a.to}T00:00:00Z`) - Date.parse(`${a.from}T00:00:00Z`) <= 31 * DAY_MS, "31 jours au plus"),
   /** Lecture seule (T2.1, ADR-025) : articles dont le nom contient la recherche. Jamais de prix en sortie. */
   get_sellable_stock: z.object({ query: z.string().trim().min(1).max(80) }).strict(),
   create_draft_email: emailPayloadSchema,

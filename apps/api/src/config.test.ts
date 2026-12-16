@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, einvoicePlatformFor, llmFor, loadConfig, transcriberFor } from "./config.js";
+import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, einvoicePlatformFor, llmFor, loadAgenda, loadConfig, transcriberFor } from "./config.js";
 
 const base = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", EMAIL_MODE: "console" };
-const prod = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", NODE_ENV: "production" };
+const prod = {
+  APP_DATABASE_URL: "postgres://x",
+  REDIS_URL: "redis://localhost:6379",
+  AUTH_SECRET: "a".repeat(32),
+  EMAIL_FROM: "no-reply@timbak.fr",
+  NODE_ENV: "production",
+  CALENDAR_URL_KEY: Buffer.alloc(32, 1).toString("base64"),
+  AGENDA_FEED_SECRET: "f".repeat(32),
+};
 
 describe("configuration", () => {
   it("REDIS_URL est obligatoire (file des actions validées)", () => {
@@ -166,5 +174,38 @@ describe("lien de dépôt des dossiers (T3.3, ADR-042)", () => {
     expect(() => loadConfig({ ...okProd, DEPOT_PUBLIC_URL: "http://api.timbak.fr", DEPOT_LINK_SECRET: "s".repeat(32), TRUST_PROXY: "1" })).toThrow();
     expect(() => loadConfig({ ...okProd, DEPOT_PUBLIC_URL: "https://api.timbak.fr", DEPOT_LINK_SECRET: "s".repeat(32) })).toThrow();
     expect(loadConfig({ ...okProd, DEPOT_PUBLIC_URL: "https://api.timbak.fr", DEPOT_LINK_SECRET: "s".repeat(32), TRUST_PROXY: "1" }).depot?.publicUrl).toBe("https://api.timbak.fr");
+  });
+});
+
+describe("agendas (T4.1, ADR-044)", () => {
+  it("développement : clés de développement, distinctes ; lien du flux indisponible sans adresse publique", () => {
+    const a = loadAgenda({}, false);
+    expect(a.urlKey.length).toBe(32);
+    expect(a.feedSecret.length).toBeGreaterThanOrEqual(32);
+    expect(a.urlKey.equals(a.feedSecret.subarray(0, 32))).toBe(false);
+    expect(a.publicUrl).toBeNull();
+    expect(a.fake).toBe(false);
+    expect(loadAgenda({ CALENDAR_MODE: "fake", DEPOT_PUBLIC_URL: "http://localhost:3000/" }, false)).toMatchObject({ fake: true, publicUrl: "http://localhost:3000" });
+  });
+  it("production : les deux clés obligatoires, tailles vérifiées, mode simulé et adresse http refusés", () => {
+    const k = { CALENDAR_URL_KEY: Buffer.alloc(32, 1).toString("base64"), AGENDA_FEED_SECRET: "f".repeat(32) };
+    expect(() => loadAgenda({}, true)).toThrow(/obligatoires/);
+    expect(() => loadAgenda({ AGENDA_FEED_SECRET: k.AGENDA_FEED_SECRET }, true)).toThrow();
+    expect(() => loadAgenda({ ...k, CALENDAR_URL_KEY: Buffer.alloc(16).toString("base64") }, true)).toThrow(/32 octets/);
+    expect(() => loadAgenda({ ...k, AGENDA_FEED_SECRET: "court" }, true)).toThrow(/32 octets/);
+    expect(() => loadAgenda({ ...k, AGENDA_FEED_SECRET: Buffer.alloc(32, 1).toString("latin1") }, true)).toThrow(/différents/);
+    const same = Buffer.alloc(32, 7).toString("base64");
+    expect(() => loadAgenda({ CALENDAR_URL_KEY: same, AGENDA_FEED_SECRET: same }, true)).toThrow(/différents/);
+    expect(() => loadAgenda({ ...k, CALENDAR_MODE: "fake" }, true)).toThrow(/interdit/);
+    expect(() => loadAgenda({ ...k, CALENDAR_MODE: "autre" }, false)).toThrow();
+    expect(() => loadAgenda({ ...k, AGENDA_PUBLIC_URL: "http://api.timbak.fr" }, true)).toThrow(/https/);
+    expect(loadAgenda({ ...k, AGENDA_PUBLIC_URL: "https://api.timbak.fr/" }, true).publicUrl).toBe("https://api.timbak.fr");
+  });
+  it("le message d'erreur ne contient pas la clé", () => {
+    try {
+      loadAgenda({ CALENDAR_URL_KEY: "c2VjcmV0LWNvdXJ0", AGENDA_FEED_SECRET: "f".repeat(32) }, true);
+    } catch (e) {
+      expect(String(e)).not.toContain("c2VjcmV0LWNvdXJ0");
+    }
   });
 });

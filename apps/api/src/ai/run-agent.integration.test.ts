@@ -69,7 +69,7 @@ describe("exécuteur d'agent borné", () => {
     const noTools: AiTask = { ...DEMO_DRAFT_EMAIL, name: "sans_outil", allowedTools: [] };
     const cases: [AiTask, unknown][] = [
       [DEMO_DRAFT_EMAIL, { step: { kind: "tool", tool: "pay_invoice", args: {} } }],
-      [DEMO_DRAFT_EMAIL, { step: { kind: "tool", tool: "get_available_slots", args: {} } }],
+      [DEMO_DRAFT_EMAIL, { step: { kind: "tool", tool: "create_promise", args: {} } }],
       [DEMO_DRAFT_EMAIL, { step: { kind: "tool", tool: "get_sellable_stock", args: { query: "colle" } } }],
       [noTools, draftStep()],
     ];

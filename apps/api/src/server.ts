@@ -17,6 +17,10 @@ import { quoteRoutes } from "./routes/quotes.js";
 import { documentRoutes } from "./routes/documents.js";
 import { folderRoutes } from "./routes/folders.js";
 import { DEPOT_CSP, depotRoutes } from "./routes/depot.js";
+import { agendaFeedRoutes } from "./routes/agenda-feed.js";
+import { planningRoutes } from "./routes/planning.js";
+import type { CalendarEnqueue } from "./calendar/bull-calendar.js";
+import { fakeFetcher, liveFetcher, refreshCalendar } from "./calendar/refresh.js";
 import type { FolderEnqueue } from "./folders/jobs.js";
 import type { DepotLinkConfig } from "./folders/depot-link.js";
 import { quoteDictationRoutes } from "./routes/quote-dictation.js";
@@ -25,7 +29,7 @@ import type { Transcriber } from "./providers/transcriber.js";
 import type { FieldEnqueue } from "./field-ai/jobs.js";
 import { aiBudgetRoutes } from "./routes/ai-budget.js";
 import { registerAuth } from "./auth/plugin.js";
-import type { Config } from "./config.js";
+import { loadAgenda, type AgendaConfig, type Config } from "./config.js";
 import type { DocumentReader } from "./providers/document-reader.js";
 import type { EmailSender } from "./providers/email.js";
 import type { CompanyDirectory } from "./providers/sirene.js";
@@ -61,6 +65,10 @@ export interface ServerDeps {
   einvoice?: { platform: EInvoicePlatform | null; tokenKey: Buffer; dailyActivations: number; queue?: EinvoiceQueue | null };
   /** Lien de dépôt des dossiers (T3.3, ADR-042) : absent = lien indisponible. */
   depot?: DepotLinkConfig | null;
+  /** Planning (T4.1, ADR-044) : clés des agendas, adresse publique du flux. Absent : clés de développement. */
+  agenda?: AgendaConfig;
+  /** Lecture d'un agenda en file (BullMQ). Absent : lecture faite sur place, sans attendre (tests). */
+  calendarEnqueue?: CalendarEnqueue | null;
   /** Avis automatique sur les pièces déposées (T3.3, ADR-042) : absent = pas d'avis. */
   folderEnqueue?: FolderEnqueue | null;
   /** Plafond du ZIP « Pour mon comptable » (ADR-043), 300 Mo par défaut ; réglable pour les tests. */
@@ -122,7 +130,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     // Photo ou vocal au-delà du plafond de son type (T3.1).
     if (status === 413 && /^\/missions\/[^/]+\/reports/.test(request.url)) return reply.code(413).send({ error: "TROP_GROS" });
     // Page de dépôt (T3.3 étape 2) : mêmes en-têtes que la page, réponses simples.
-    if (request.url.startsWith("/depot")) {
+    if (request.url.startsWith("/depot") || request.url.startsWith("/agenda/")) {
       void reply
         .header("x-robots-tag", "noindex, nofollow")
         .header("referrer-policy", "no-referrer")
@@ -139,7 +147,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   // Adresse inconnue : 404 sans journaliser l'adresse (un jeton peut s'y trouver).
   app.setNotFoundHandler((request, reply) => {
-    if (request.url.startsWith("/depot")) {
+    if (request.url.startsWith("/depot") || request.url.startsWith("/agenda/")) {
       void reply
         .header("x-robots-tag", "noindex, nofollow")
         .header("referrer-policy", "no-referrer")
@@ -189,6 +197,13 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   documentRoutes(app, { db: deps.db, now });
   folderRoutes(app, { db: deps.db, now, depot: deps.depot ?? null, folderEnqueue: deps.folderEnqueue ?? null });
   depotRoutes(app, { db: deps.db, now, depot: deps.depot ?? null, folderEnqueue: deps.folderEnqueue ?? null });
+  const agenda = deps.agenda ?? loadAgenda({}, false);
+  agendaFeedRoutes(app, { db: deps.db, now, agenda });
+  const inlineRefresh: CalendarEnqueue = async (orgId, sourceId) => {
+    const fetcher = agenda.fake ? fakeFetcher(now) : liveFetcher();
+    void refreshCalendar({ db: deps.db, urlKey: agenda.urlKey, fetcher, now }, orgId, sourceId).catch(() => app.log.warn("agenda_lecture_erreur"));
+  };
+  planningRoutes(app, { db: deps.db, now, agenda, calendarEnqueue: deps.calendarEnqueue ?? inlineRefresh });
   quoteDictationRoutes(app, { db: deps.db, now, llm: deps.llm ?? null, transcriber: deps.transcriber ?? null });
 
   return app;

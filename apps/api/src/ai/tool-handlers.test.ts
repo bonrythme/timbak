@@ -5,6 +5,7 @@ import { toolHandlers, type ToolCapabilities } from "./tool-handlers.js";
 const caps = (rows: Awaited<ReturnType<ToolCapabilities["readSellableStock"]>>): ToolCapabilities => ({
   draftAction: async () => ({ actionId: "x" }),
   readSellableStock: async () => rows,
+  readFreeSlots: async () => ({ territory: "REUNION", slots: [] }),
 });
 
 describe("get_sellable_stock", () => {
@@ -27,5 +28,22 @@ describe("get_sellable_stock", () => {
 
   it("aucune tâche existante ne l'autorise encore (la dictée de devis le fera en T2.2)", () => {
     for (const t of [DEMO_DRAFT_EMAIL]) expect(t.allowedTools).not.toContain("get_sellable_stock");
+  });
+});
+
+describe("get_available_slots", () => {
+  it("créneaux en heure locale (fuseau du territoire), lecture seule, arguments revalidés", async () => {
+    const seen: unknown[] = [];
+    const c: ToolCapabilities = {
+      ...caps([]),
+      readFreeSlots: async (q) => {
+        seen.push(q);
+        return { territory: "REUNION", slots: [{ start: new Date("2026-12-17T04:30:00Z"), end: new Date("2026-12-17T06:00:00Z") }] };
+      },
+    };
+    expect(await toolHandlers.get_available_slots!({ from: "2026-12-15", to: "2026-12-20", durationMinutes: 90 }, c)).toEqual({ creneaux: [{ date: "2026-12-17", debut: "08:30", fin: "10:00" }] });
+    expect(seen).toEqual([{ from: "2026-12-15", to: "2026-12-20", durationMinutes: 90 }]);
+    await expect(toolHandlers.get_available_slots!({ from: "2026-12-15", to: "2027-03-01", durationMinutes: 90 }, c)).rejects.toThrow();
+    expect(seen).toHaveLength(1);
   });
 });

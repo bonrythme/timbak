@@ -76,6 +76,10 @@ import type {
   TradePack,
   AdminMissionDTO,
   AdminReportDTO,
+  AgendaFeedView,
+  CalendarSourceView,
+  PlanningSettings,
+  PlanningWeek,
   SuggestionDTO,
   FieldMissionDTO,
   FieldReportDTO,
@@ -295,6 +299,18 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     retryTranscript: (missionId: string, reportId: string) => call<{ status: "RELANCE" }>("POST", `/missions/${missionId}/reports/${reportId}/transcript/retry`, {}),
     /** Fichier d'une remontée ; null si absent ou effacé. */
     reportContent: (missionId: string, reportId: string) => blob(`/missions/${missionId}/reports/${reportId}/content`).catch((e: unknown) => (e instanceof ApiError && e.status === 410 ? null : Promise.reject(e))),
+    // Planning (T4.1) : dirigeant.
+    planningWeek: (start: string) => call<PlanningWeek>("GET", `/planning/week?start=${start}`),
+    planningSettings: () => call<PlanningSettings>("GET", "/planning/settings"),
+    savePlanningSettings: (s: PlanningSettings) => call<PlanningSettings>("PUT", "/planning/settings", s),
+    calendars: () => call<CalendarSourceView[]>("GET", "/planning/calendars"),
+    addCalendar: (url: string, label: string | null) => call<CalendarSourceView>("POST", "/planning/calendars", { url, label }),
+    removeCalendar: (id: string) => call<void>("POST", `/planning/calendars/${id}/remove`, {}),
+    refreshCalendar: (id: string) => call<{ ok: true }>("POST", `/planning/calendars/${id}/refresh`, {}),
+    agendaFeed: () => call<AgendaFeedView>("GET", "/agenda/feed"),
+    renewAgendaFeed: () => call<AgendaFeedView>("POST", "/agenda/feed/renew", {}),
+    revokeAgendaFeed: () => call<AgendaFeedView>("POST", "/agenda/feed/revoke", {}),
+    setAgendaFeedTitles: (showTitles: boolean) => call<AgendaFeedView>("PUT", "/agenda/feed", { showTitles }),
     // Mode Terrain (T3.1) : salarié.
     fieldMissions: () => call<FieldMissionDTO[]>("GET", "/field/missions"),
     fieldMission: (id: string) => call<FieldMissionDTO>("GET", `/field/missions/${id}`),
@@ -650,9 +666,18 @@ const EINVOICE_MESSAGES: Record<string, string> = {
   TROP_TARD: "Trop tard, c'est déjà parti.",
 };
 
+/** Planning (T4.1) : un message par refus, sans mot technique. */
+const PLANNING_MESSAGES: Record<string, string> = {
+  ADRESSE_REFUSEE: "Cette adresse n'est pas une adresse d'agenda Google ou Outlook. Copiez l'adresse secrète donnée par votre agenda.",
+  TROP_D_AGENDAS: "Vous avez déjà 3 agendas. Retirez-en un pour en ajouter un autre.",
+  TROP_TOT: "Déjà actualisé il y a moins d'une minute.",
+  INTROUVABLE: "Cet agenda a déjà été retiré. Rechargez la page.",
+};
+
 /** Message simple pour le dirigeant ou le salarié, sans jargon. */
-export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" | "chiffres" | "banque" | "recues" | "frais" | "missions" = "general"): string {
+export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" | "chiffres" | "banque" | "recues" | "frais" | "missions" | "planning" = "general"): string {
   if (!(error instanceof ApiError)) return "Une erreur est survenue. Réessayez.";
+  if (context === "planning" && PLANNING_MESSAGES[error.code]) return PLANNING_MESSAGES[error.code]!;
   if (context === "missions" && MISSION_MESSAGES[error.code]) return MISSION_MESSAGES[error.code]!;
   if (context === "frais" && EXPENSE_MESSAGES[error.code]) return EXPENSE_MESSAGES[error.code]!;
   if (context === "recues" && EINVOICE_MESSAGES[error.code]) return EINVOICE_MESSAGES[error.code]!;

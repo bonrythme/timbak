@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FOLD_FROM, FOLD_TO, foldText, likePattern, parseSearchQuery } from "./search.js";
+import { FOLD_FROM, FOLD_TO, foldText, likePattern, parseSearchQuery, searchWords } from "./search.js";
 
 describe("recherche", () => {
   it("les deux tables d'accents ont exactement la même longueur (remplacements 1 pour 1)", () => {
@@ -39,5 +39,13 @@ describe("recherche", () => {
   });
   it("motif LIKE : % _ et \\ pris comme du texte", () => {
     expect(likePattern("50%_a\\b")).toBe("%50\\%\\_a\\\\b%");
+  });
+  it("mots dans le désordre : repliés, 5 au plus, doublons et vides retirés, aucun mot court retiré (T4.1)", () => {
+    expect(searchWords("Grondin  Hélène")).toEqual(["grondin", "helene"]);
+    expect(searchWords("un deux trois quatre cinq six sept")).toEqual(["un", "deux", "trois", "quatre", "cinq"]);
+    expect(searchWords("De La Tour")).toEqual(["de", "la", "tour"]);
+    expect(searchWords("dupont DUPONT Dupont")).toEqual(["dupont"]);
+    expect(searchWords("   ")).toEqual([]);
+    expect(searchWords("l'atelier 50%")).toEqual(["l'atelier", "50%"]);
   });
 });

@@ -42,6 +42,47 @@ export interface Config {
     | { mode: "sandbox" | "production"; clientId: string; clientSecret: string; redirectUri: string; tokenKey: Buffer; dailyActivations: number };
   /** Lien de dépôt des dossiers administratifs (T3.3, ADR-042) : absent = dossiers utilisables, lien indisponible. */
   depot: DepotLinkConfig | null;
+  /** Planning (T4.1, ADR-044) : agendas lus et flux publié. */
+  agenda: AgendaConfig;
+}
+
+/**
+ * Agendas (T4.1, ADR-044) : deux clés **séparées** (ajustement 1 de Nicolas). `urlKey` chiffre les adresses privées
+ * des agendas (AES-256-GCM) ; `feedSecret` signe les jetons du flux publié (HMAC). Jamais journalisées.
+ */
+export interface AgendaConfig {
+  urlKey: Buffer;
+  feedSecret: Buffer;
+  /** Adresse publique de l'API pour le lien du flux ; absente = lien du flux indisponible. */
+  publicUrl: string | null;
+  /** `CALENDAR_MODE=fake` (développement, tests de bout en bout) : agenda simulé, aucune sortie réseau. */
+  fake: boolean;
+}
+
+/** Clés de développement seulement (aucune donnée réelle n'est chiffrée avec) ; refusées en production. */
+const DEV_CALENDAR_URL_KEY = Buffer.alloc(32, 0x3c);
+const DEV_AGENDA_FEED_SECRET = Buffer.from("dev-uniquement-flux-agenda-timbak-32o", "utf8");
+
+/**
+ * `CALENDAR_URL_KEY` (32 octets en base64) et `AGENDA_FEED_SECRET` (32 octets au moins) : obligatoires et distincts
+ * en production ; clés de développement sinon. `AGENDA_PUBLIC_URL` (sinon `DEPOT_PUBLIC_URL`) : https en production.
+ */
+export function loadAgenda(env: NodeJS.ProcessEnv, isProduction: boolean): AgendaConfig {
+  const mode = env["CALENDAR_MODE"]?.trim() || "";
+  if (mode !== "" && mode !== "fake") throw new Error("CALENDAR_MODE : seul « fake » est permis (développement).");
+  if (mode === "fake" && isProduction) throw new Error("CALENDAR_MODE=fake est interdit en production.");
+  const keyB64 = env["CALENDAR_URL_KEY"]?.trim() || "";
+  const secret = env["AGENDA_FEED_SECRET"] ?? "";
+  if (isProduction && (!keyB64 || !secret)) throw new Error("CALENDAR_URL_KEY et AGENDA_FEED_SECRET sont obligatoires en production.");
+  const urlKey = keyB64 ? Buffer.from(keyB64, "base64") : DEV_CALENDAR_URL_KEY;
+  if (urlKey.length !== 32) throw new Error("CALENDAR_URL_KEY doit faire 32 octets (en base64).");
+  const feedSecret = secret ? Buffer.from(secret, "utf8") : DEV_AGENDA_FEED_SECRET;
+  if (feedSecret.length < 32) throw new Error("AGENDA_FEED_SECRET doit faire au moins 32 octets.");
+  // Même texte recopié dans les deux variables, ou mêmes octets : refusé.
+  if ((keyB64 !== "" && secret.trim() === keyB64) || (urlKey.equals(feedSecret.subarray(0, 32)) && feedSecret.length === 32)) throw new Error("CALENDAR_URL_KEY et AGENDA_FEED_SECRET doivent être différents.");
+  const url = (env["AGENDA_PUBLIC_URL"]?.trim() || env["DEPOT_PUBLIC_URL"]?.trim() || "").replace(/\/+$/, "");
+  if (url && isProduction && !/^https:\/\/[^\s#?]+$/.test(url)) throw new Error("AGENDA_PUBLIC_URL doit être une adresse https.");
+  return { urlKey, feedSecret, publicUrl: url || null, fake: mode === "fake" };
 }
 
 /**
@@ -137,6 +178,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   return {
     einvoice,
     depot: loadDepot(env, isProduction),
+    agenda: loadAgenda(env, isProduction),
     sirene,
     ai: { llm, transcriber, documents },
     appDatabaseUrl,

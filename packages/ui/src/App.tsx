@@ -72,6 +72,8 @@ import { FacturesRecues } from "./screens/einvoice/FacturesRecues.js";
 import { MesDeclarations } from "./screens/einvoice/MesDeclarations.js";
 import { FicheMission } from "./screens/missions/FicheMission.js";
 import { MesMissions } from "./screens/missions/MesMissions.js";
+import { MonPlanning, type SlotPick } from "./screens/planning/MonPlanning.js";
+import { ReglagesPlanning } from "./screens/planning/ReglagesPlanning.js";
 import { NouvelleMission } from "./screens/missions/NouvelleMission.js";
 import { missionTexts } from "./screens/missions/missions-label.js";
 import { createIndexedDbOfflineStore } from "./offline/indexeddb-store.js";
@@ -139,6 +141,8 @@ type View =
   | { name: "deconnexion"; pending: number; back: View }
   | { name: "terrain-mission"; me: Me; id: string }
   | { name: "missions" }
+  | { name: "planning" }
+  | { name: "planning-reglages" }
   | { name: "mission"; id: string }
   | { name: "documents" }
   | { name: "document-signer"; id: string | null; base: SignBase; fromFolder?: string }
@@ -150,7 +154,7 @@ type View =
   | { name: "dossier-piece"; folder: FolderDto; pieceId: string }
   | { name: "dossier-envoi"; folder: FolderDto; initial: QuoteEmailForm | null }
   | { name: "listes-pieces"; back: View }
-  | { name: "mission-form"; draft?: MissionDraft | null; mission?: AdminMissionDTO | null; back: View };
+  | { name: "mission-form"; draft?: MissionDraft | null; mission?: AdminMissionDTO | null; slot?: SlotPick | null; back: View };
 
 export interface AppProps {
   apiUrl: string;
@@ -868,6 +872,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           onExpenses={() => setView({ name: "frais" })}
           missionsLabel={missionTexts(pack).list}
           onMissions={() => setView({ name: "missions" })}
+          onPlanning={() => setView({ name: "planning" })}
           onDocuments={() => setView({ name: "document-signer", id: null, base: "latest" })}
           onFolders={() => setView({ name: "dossiers" })}
           onSearch={(q) => setView({ name: "recherche", q })}
@@ -907,6 +912,19 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       );
     case "missions":
       return <MesMissions api={api} offline={offline} pack={pack} refreshKey={refreshKey} onOpen={(id) => setView({ name: "mission", id })} onCreate={() => setView({ name: "mission-form", back: { name: "missions" } })} onBack={() => void enter()} />;
+    case "planning":
+      return (
+        <MonPlanning
+          api={api}
+          pack={pack}
+          onNew={(slot) => setView({ name: "mission-form", slot, back: { name: "planning" } })}
+          onOpen={(id) => setView({ name: "mission", id })}
+          onSettings={() => setView({ name: "planning-reglages" })}
+          onBack={() => void enter()}
+        />
+      );
+    case "planning-reglages":
+      return <ReglagesPlanning api={api} pack={pack} onBack={() => setView({ name: "planning" })} />;
     case "mission":
       return (
         <FicheMission
@@ -944,6 +962,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           pack={pack}
           draft={view.draft ?? null}
           mission={view.mission ?? null}
+          slot={view.slot ?? null}
           onSaved={(id) => {
             flash("Enregistré.", "ok");
             setView({ name: "mission", id });

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { insertReport, PostgresMediaStore, purgeReportContent, withOrgContext } from "@timbak/db";
 import { appDb, ownerDb, seedSignedQuote } from "@timbak/db/testing";
 import { adminMissionSchema, adminReportSchema } from "@timbak/shared";
+import { sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { outgoingServer, readyOrg, req, type OutT } from "../einvoice/outgoing-test-support.js";
 
@@ -51,6 +52,43 @@ describe("Missions : routes du dirigeant", () => {
     const no = await req(t, "POST", `/missions/${id}/status`, token, { to: "ANNULEE" });
     expect([no.statusCode, no.json().error]).toEqual([409, "TRANSITION_INTERDITE"]);
     expect((await req(t, "POST", `/missions/${id}/status`, token, { to: "COMMENCEE" })).json().status).toBe("COMMENCEE");
+  });
+
+  it("heure et durée (T4.1) : instant calculé au fuseau du territoire ; date changée sans heure : heure gardée", async () => {
+    const { t, token, orgId, field: f } = await setup();
+    // Métropole en juillet (UTC+2) : 08:30 → 06:30Z.
+    const p = (await req(t, "POST", "/missions", token, { title: "Été", steps: [], scheduledOn: "2026-07-15", startTime: "08:30", durationMinutes: 90, assignees: [f.userId] })).json().id as string;
+    expect(adminMissionSchema.parse((await req(t, "GET", `/missions/${p}`, token)).json())).toMatchObject({ startsAt: "2026-07-15T06:30:00.000Z", startTime: "08:30", durationMinutes: 90, endsOn: null });
+    // Date changée sans heure : 08:30 gardé, en hiver (UTC+1) → 07:30Z ; `null` retire l'heure.
+    const moved = (await req(t, "PUT", `/missions/${p}`, token, { title: "Été", steps: [], scheduledOn: "2026-12-17" })).json();
+    expect(moved).toMatchObject({ startsAt: "2026-12-17T07:30:00.000Z", startTime: "08:30", durationMinutes: 90 });
+    const cleared = (await req(t, "PUT", `/missions/${p}`, token, { title: "Été", steps: [], scheduledOn: "2026-12-17", startTime: null, endsOn: "2026-12-19" })).json();
+    expect(cleared).toMatchObject({ startsAt: null, startTime: null, durationMinutes: null, endsOn: "2026-12-19" });
+    // Dernier jour envoyé sans heure (heure absente) : l'heure posée part, le dernier jour est gardé.
+    await req(t, "PUT", `/missions/${p}`, token, { title: "Été", steps: [], scheduledOn: "2026-12-17", startTime: "08:30", durationMinutes: 60 });
+    const spanned = (await req(t, "PUT", `/missions/${p}`, token, { title: "Été", steps: [], scheduledOn: "2026-12-17", endsOn: "2026-12-18" })).json();
+    expect(spanned).toMatchObject({ startsAt: null, startTime: null, durationMinutes: null, endsOn: "2026-12-18" });
+    await req(t, "PUT", `/missions/${p}`, token, { title: "Été", steps: [], scheduledOn: "2026-12-17", endsOn: "2026-12-19" });
+    // La Réunion (UTC+4) : 08:30 → 04:30Z.
+    await owner.db.execute(sql`insert into organization_tax_settings (organization_id, territory, is_micro, micro_activity, cfp_category, vl_option, activity_start, charges_vat, declaration_period, confirmed_rates, confirmed_by, confirmed_at)
+      select organization_id, 'REUNION', is_micro, micro_activity, cfp_category, vl_option, activity_start, charges_vat, declaration_period, confirmed_rates, confirmed_by, now() + interval '1 second'
+      from organization_tax_settings where organization_id = ${orgId}`);
+    const r = (await req(t, "POST", "/missions", token, { title: "Réunion", steps: [], scheduledOn: "2026-12-17", startTime: "08:30" })).json().id as string;
+    expect((await req(t, "GET", `/missions/${r}`, token)).json()).toMatchObject({ startsAt: "2026-12-17T04:30:00.000Z", startTime: "08:30", durationMinutes: null });
+    // Le salarié reçoit l'heure de sa mission, pas celle d'une autre.
+    const mine = (await t.server.inject({ method: "GET", url: `/field/missions/${p}`, headers: { authorization: `Bearer ${f.token}` } })).json();
+    expect(mine).toMatchObject({ startsAt: null, durationMinutes: null, endsOn: "2026-12-19" });
+    expect((await t.server.inject({ method: "GET", url: `/field/missions/${r}`, headers: { authorization: `Bearer ${f.token}` } })).statusCode).toBe(404);
+  });
+
+  it("heure et durée refusées : heure sans date, dernier jour avec heure, durée hors limites", async () => {
+    const { t, token } = await setup();
+    const bad = async (b: object) => (await req(t, "POST", "/missions", token, { title: "X", steps: [], ...b })).statusCode;
+    expect(await bad({ startTime: "08:30" })).toBe(400);
+    expect(await bad({ scheduledOn: "2026-12-17", startTime: "08:30", endsOn: "2026-12-18" })).toBe(400);
+    expect(await bad({ scheduledOn: "2026-12-17", startTime: "08:30", durationMinutes: 5 })).toBe(400);
+    expect(await bad({ scheduledOn: "2026-12-17", durationMinutes: 60 })).toBe(400);
+    expect(await bad({ scheduledOn: "2026-12-17", startsAt: "2026-12-17T04:30:00Z" })).toBe(400);
   });
 
   it("entrées refusées : titre vide, clé inconnue, salarié invalide, identifiant mal formé", async () => {

@@ -104,6 +104,18 @@ describe("recherche globale", () => {
     expect(ids(r, "CLIENTS")).toEqual(["Hélène Grondin"]);
   });
 
+  it("mots dans le désordre, chacun dans le même champ (T4.1)", async () => {
+    expect(ids(await search(A, "Grondin Hélène"), "CLIENTS")).toEqual(["Hélène Grondin"]);
+    expect(ids(await search(A, "grondin  HELENE"), "CLIENTS")).toEqual(["Hélène Grondin"]);
+    expect(ids(await search(A, "Grondin Martin"), "CLIENTS")).toEqual([]);
+    expect(ids(await search(A, "radiateur pose"), "MISSIONS")).toEqual(["Pose radiateur"]);
+    // Un mot dans le nom du client et l'autre dans le titre : pas le même champ, rien.
+    expect(ids(await search(A, "pose helene"), "MISSIONS")).toEqual([]);
+    expect(ids(await search(A, "sud l'atelier du"), "CLIENTS")).toEqual(["L'Atelier du Sud"]);
+    expect(ids(await search(A, "50% remise"), "CLIENTS")).toEqual(["Remise 50% Sarl"]);
+    expect(ids(await search(A, "remise 5_%"), "CLIENTS")).toEqual([]);
+  });
+
   it("% et apostrophe pris comme du texte", async () => {
     expect(ids(await search(A, "50%"), "CLIENTS")).toEqual(["Remise 50% Sarl"]);
     expect(ids(await search(A, "l'atelier"), "CLIENTS")).toEqual(["L'Atelier du Sud"]);

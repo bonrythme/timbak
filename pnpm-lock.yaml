@@ -41,6 +41,9 @@ importers:
       fastify:
         specifier: 5.12.9
         version: 5.12.9
+      ical.js:
+        specifier: 2.2.1
+        version: 2.2.1
       ioredis:
         specifier: 6.1.1
         version: 6.1.1
@@ -1861,6 +1864,9 @@ packages:
   html-entities@2.6.0:
     resolution: {integrity: sha512-kig+rMn/QOVRvr7c86gQ8lWXq+Hkv6CbAH1hLu+RG338StTpE8Z0b44SDVaqVu7HGKf27frdmUYEs9hTUX/cLQ==}
 
+  ical.js@2.2.1:
+    resolution: {integrity: sha512-yK/UlPbEs316igb/tjRgbFA8ZV75rCsBJp/hWOatpyaPNlgw0dGDmU+FoicOcwX4xXkeXOkYiOmCqNPFpNPkQg==}
+
   inherits@2.0.4:
     resolution: {integrity: sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==}
 
@@ -3680,6 +3686,8 @@ snapshots:
   graceful-fs@4.2.12: {}
 
   html-entities@2.6.0: {}
+
+  ical.js@2.2.1: {}
 
   inherits@2.0.4: {}
 

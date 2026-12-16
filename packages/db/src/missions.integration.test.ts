@@ -78,7 +78,7 @@ describe("missions en base (T3.1)", () => {
     const mine = await as(A, "FIELD", (tx) => listFieldMissions(tx, A.fieldId, "Chantier"));
     expect(mine.map((x) => x.id)).toContain(id);
     const f = await as(A, "FIELD", (tx) => getFieldMission(tx, id, A.fieldId, "Chantier"));
-    expect(Object.keys(f!).sort()).toEqual(["contactName", "contactPhone", "id", "instructions", "label", "myReports", "place", "scheduledOn", "status", "steps", "title"]);
+    expect(Object.keys(f!).sort()).toEqual(["contactName", "contactPhone", "durationMinutes", "endsOn", "id", "instructions", "label", "myReports", "place", "scheduledOn", "startsAt", "status", "steps", "title"]);
     expect(await as(A, "FIELD", (tx) => getFieldMission(tx, id, A2, "Chantier"), A2)).toBeNull();
     expect(await as(B, "ADMIN", (tx) => getMission(tx, id))).toBeNull();
   });

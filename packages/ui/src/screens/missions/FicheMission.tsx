@@ -6,6 +6,7 @@ import { offlineBanner, readThrough, useRefreshWhenOnline, type OfflineSession }
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { adminWhen } from "../planning/planning-text.js";
 import { durationLabel, missionStatusLabel, missionTexts, scheduledLabel } from "./missions-label.js";
 import { prefilledQuoteText, suggestionTag, undoLabel } from "./report-text.js";
 import { SuggestionCard } from "./SuggestionCard.js";
@@ -277,6 +278,7 @@ export function FicheMission(props: {
         {m.place && <Info label="Lieu" value={m.place} />}
         {(m.contactName || m.contactPhone) && <Info label="Contact" value={[m.contactName, m.contactPhone].filter(Boolean).join(" · ")} />}
         <Info label="Date prévue" value={scheduledLabel(m.scheduledOn)} />
+        {adminWhen(m) && <Info label="Horaire" value={adminWhen(m)!} />}
         <Info label="Salariés" value={m.assignees.map((a) => a.name).join(", ") || "Personne d'assigné"} />
       </dl>
       {m.steps.length > 0 && (

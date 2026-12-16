@@ -42,8 +42,8 @@ describe("registre des outils (CLAUDE.md §6)", () => {
     for (const t of AI_TOOLS) expect(Object.isFrozen(t)).toBe(true);
   });
 
-  it("branchés : get_sellable_stock (T2.1) et create_draft_email ; les autres indiquent leur tranche", () => {
-    expect(connectedTools()).toEqual(["get_sellable_stock", "create_draft_email"]);
+  it("branchés : get_available_slots (T4.1), get_sellable_stock (T2.1) et create_draft_email ; les autres indiquent leur tranche", () => {
+    expect(connectedTools()).toEqual(["get_available_slots", "get_sellable_stock", "create_draft_email"]);
     for (const t of AI_TOOLS.filter((x) => x.status === "PREVU")) expect(t.plannedIn).toMatch(/^T\d\.\d$/);
   });
 });
@@ -57,7 +57,7 @@ describe("schéma d'étape envoyé à l'assistant", () => {
   });
 
   it("refuse de construire un schéma avec un outil non branché", () => {
-    expect(() => buildStepSchema(["get_available_slots"], finalSchema)).toThrow();
+    expect(() => buildStepSchema(["create_promise"], finalSchema)).toThrow();
   });
 });
 
@@ -71,6 +71,17 @@ describe("get_sellable_stock", () => {
   });
 });
 
+describe("get_available_slots (T4.1)", () => {
+  it("arguments : deux dates (31 jours au plus) et une durée de 15 min à 24 h, rien d'autre", () => {
+    const allowed: ToolName[] = ["get_available_slots"];
+    const ok = { from: "2026-12-15", to: "2026-12-31", durationMinutes: 90 };
+    expect(parseStep({ step: { kind: "tool", tool: "get_available_slots", args: ok } }, allowed, finalZod)).toEqual({ kind: "tool", tool: "get_available_slots", args: ok });
+    for (const bad of [{}, { ...ok, to: "2026-12-14" }, { ...ok, to: "2027-01-16" }, { ...ok, durationMinutes: 10 }, { ...ok, durationMinutes: 1441 }, { ...ok, from: "15/12/2026" }, { ...ok, from: "2026-02-30", to: "2026-03-01" }, { ...ok, client: "x" }]) {
+      expect(parseStep({ step: { kind: "tool", tool: "get_available_slots", args: bad } }, allowed, finalZod).kind).toBe("invalide");
+    }
+  });
+});
+
 describe("lecture d'une étape", () => {
   const allowed: ToolName[] = ["create_draft_email"];
   it("accepte un appel d'outil valide et une réponse finale", () => {
@@ -79,7 +90,7 @@ describe("lecture d'une étape", () => {
   });
   it("refuse un outil hors liste, un outil prévu, des arguments invalides, une clé en trop", () => {
     expect(parseStep({ step: { kind: "tool", tool: "pay_invoice", args: {} } }, allowed, finalZod).kind).toBe("invalide");
-    expect(parseStep({ step: { kind: "tool", tool: "get_available_slots", args: {} } }, ["get_available_slots" as ToolName], finalZod).kind).toBe("invalide");
+    expect(parseStep({ step: { kind: "tool", tool: "create_promise", args: {} } }, ["create_promise" as ToolName], finalZod).kind).toBe("invalide");
     expect(parseStep({ step: { kind: "tool", tool: "create_draft_email", args: { ...email, to: "pas-une-adresse" } } }, allowed, finalZod).kind).toBe("invalide");
     expect(parseStep({ step: { kind: "tool", tool: "create_draft_email", args: { ...email, bcc: "x@y.fr" } } }, allowed, finalZod).kind).toBe("invalide");
     expect(parseStep({ step: { kind: "final", final: { resume: "ok", extra: 1 } } }, allowed, finalZod).kind).toBe("invalide");

@@ -1,5 +1,5 @@
-import { createPendingAction, searchStockArticles, withOrgContext, type Db } from "@timbak/db";
-import { buildStepSchema, connectedTools, MAX_DRAFTS_PER_RUN, MAX_STEPS, parseStep, toolLevel, UNTRUSTED_RULES, wrapUntrusted, type ToolName, type UntrustedOrigin } from "@timbak/shared";
+import { busyBetween, createPendingAction, getPlanningRules, getWorkTime, orgTerritory, planningMissions, searchStockArticles, withOrgContext, type Db } from "@timbak/db";
+import { addDays, buildStepSchema, connectedTools, dayBounds, freeSlots, missionBusy, MAX_DRAFTS_PER_RUN, MAX_STEPS, parseStep, toolLevel, UNTRUSTED_RULES, wrapUntrusted, type ToolName, type UntrustedOrigin } from "@timbak/shared";
 import type { Llm, LlmMessage } from "../providers/llm.js";
 import { meteredLlm } from "./metered.js";
 import type { AiTask } from "./tasks.js";
@@ -60,6 +60,20 @@ export async function runAgent(deps: AgentDeps, input: AgentInput): Promise<Agen
     async readSellableStock(query) {
       const rows = await withOrgContext(deps.db, { orgId, role: "SYSTEM" }, (tx) => searchStockArticles(tx, query));
       return rows.flatMap((r) => (r.level ? [{ label: r.label, unit: r.unit, level: r.level }] : []));
+    },
+    async readFreeSlots(q) {
+      return withOrgContext(deps.db, { orgId, role: "SYSTEM" }, async (tx) => {
+        const territory = await orgTerritory(tx);
+        const rules = await getPlanningRules(tx);
+        const work = await getWorkTime(tx);
+        const from = dayBounds(q.from, territory).start;
+        const to = dayBounds(q.to, territory).end;
+        const missions = await planningMissions(tx, addDays(q.from, -1), addDays(q.to, 1));
+        const agenda = await busyBetween(tx, from, to);
+        const busy = [...missions.flatMap((m) => missionBusy(m, rules, territory)), ...agenda.map((b) => ({ start: b.start, end: b.end, kind: "AGENDA" as const }))];
+        const slots = freeSlots({ workDays: work.workDays, workHours: work.workHours, rules, busy, from, to, durationMinutes: q.durationMinutes, now: deps.now(), territory });
+        return { territory, slots };
+      });
     },
   };
 
