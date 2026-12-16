@@ -186,7 +186,7 @@ describe("garde-fou RLS", () => {
     }
   });
 
-  it("le nom et le métier pour le salarié : fonction de timbak_field_profile, qui ne lit que 2 colonnes (T3.1, ADR-038)", async () => {
+  it("le nom, le métier et le territoire pour le salarié : fonction de timbak_field_profile, qui ne lit que ces colonnes (T3.1 ADR-038, T4.3 1c ADR-049)", async () => {
     const rows = await owner.db.execute<{ fn: string; owner: string; definer: boolean; config: string[] | null }>(sql`
       select p.proname as fn, pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.proconfig as config
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'field_private' order by p.proname`);
@@ -203,9 +203,17 @@ describe("garde-fou RLS", () => {
     expect(tables[0]?.n).toBe(0);
     const cols = await owner.db.execute<{ c: string }>(sql`
       select table_name || '.' || column_name || ':' || privilege_type as c from information_schema.column_privileges where grantee = 'timbak_field_profile' order by 1`);
-    expect(cols.map((c) => c.c)).toEqual(["organizations.name:SELECT", "organizations.trade_pack:SELECT"]);
-    const pol = await owner.db.execute<{ cmd: string }>(sql`select cmd from pg_policies where 'timbak_field_profile' = any(roles)`);
-    expect(pol.map((x) => x.cmd)).toEqual(["SELECT"]);
+    expect(cols.map((c) => c.c)).toEqual([
+      "organization_tax_settings.confirmed_at:SELECT",
+      "organization_tax_settings.organization_id:SELECT",
+      "organization_tax_settings.territory:SELECT",
+      "organizations.name:SELECT",
+      "organizations.trade_pack:SELECT",
+    ]);
+    const pol = await owner.db.execute<{ t: string; cmd: string; qual: string }>(sql`
+      select tablename as t, cmd, qual from pg_policies where 'timbak_field_profile' = any(roles) order by tablename`);
+    expect(pol.map((x) => `${x.t}:${x.cmd}`)).toEqual(["organization_tax_settings:SELECT", "organizations:SELECT"]);
+    for (const x of pol) expect(x.qual).toContain("'FIELD'");
   });
 
   it("conservation : la liste des entreprises appartient à timbak_jobs, lit des dates et des identifiants seulement (T4.3 1b, ADR-048)", async () => {

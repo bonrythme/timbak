@@ -1,6 +1,7 @@
 import { pairingCodes } from "@timbak/db";
 import { appDb, ownerDb, seedOrg } from "@timbak/db/testing";
 import { meAdminSchema, meFieldSchema } from "@timbak/shared";
+import { sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { TEST_SECRET, testServer } from "../test-support.js";
 import { generatePairingCode } from "../auth/crypto.js";
@@ -156,6 +157,47 @@ describe("connexion du dirigeant", () => {
   });
 });
 
+describe("fuseau de l'entreprise dans /me (T4.3 1c, ADR-049)", () => {
+  const settle = (o: { orgId: string; adminId: string }, territory: string, at: string) =>
+    owner.db.execute(sql`insert into organization_tax_settings (organization_id, territory, is_micro, charges_vat, confirmed_rates, confirmed_by, confirmed_at)
+      values (${o.orgId}, ${territory}::territory, false, 'YES', '[]'::jsonb, ${o.adminId}, ${at}::timestamptz)`);
+  const pairToken = async (t: T, org: { orgId: string; adminId: string; fieldId: string }) => {
+    const code = generatePairingCode();
+    await owner.db.insert(pairingCodes).values({ organizationId: org.orgId, userId: org.fieldId, codeHash: pairingCodeHash(TEST_SECRET, code), expiresAt: new Date(Date.now() + DAY), createdBy: org.adminId });
+    return (await post(t, "/auth/pair", { code })).json().token as string;
+  };
+
+  const loginAs = async (t: T, org: { adminId: string }) => {
+    const [u] = await owner.db.execute<{ email: string }>(sql`select email from users where id = ${org.adminId}`);
+    const before = t.email.sent.length;
+    await post(t, "/auth/login/request", { email: u!.email });
+    const code = await lastCode(t, before + 1);
+    return { token: (await post(t, "/auth/login/verify", { email: u!.email, code })).json().token as string };
+  };
+
+  it("dirigeant et salarié d'une entreprise réunionnaise reçoivent Indian/Reunion (dernière confirmation), jamais le territoire", async () => {
+    const t = testServer(app.db);
+    const org = await seedOrg(owner, "Fuseau");
+    await settle(org, "FR_METRO", "2026-10-01T08:00:00Z");
+    await settle(org, "REUNION", "2026-12-01T08:00:00Z");
+    const { token: adminToken } = await loginAs(t, org);
+    const admin = (await getMe(t, adminToken)).json();
+    expect(admin.organization.timeZone).toBe("Indian/Reunion");
+    const field = await getMe(t, await pairToken(t, org));
+    expect(field.json().organization.timeZone).toBe("Indian/Reunion");
+    expect(field.body).not.toContain("REUNION");
+    await t.server.close();
+  });
+
+  it("territoire pas encore confirmé : Paris, pour les deux rôles", async () => {
+    const t = testServer(app.db);
+    const org = await seedOrg(owner, "SansTerritoire");
+    expect((await getMe(t, (await loginAs(t, org)).token)).json().organization.timeZone).toBe("Europe/Paris");
+    expect((await getMe(t, await pairToken(t, org))).json().organization.timeZone).toBe("Europe/Paris");
+    await t.server.close();
+  });
+});
+
 describe("connexion du salarié", () => {
   it("code d'accès → /me au format salarié, sans email ni identifiant d'entreprise", async () => {
     const t = testServer(app.db);
@@ -174,7 +216,7 @@ describe("connexion du salarié", () => {
     const body = me.json();
     expect(meFieldSchema.parse(body)).toEqual(body);
     expect(Object.keys(body.user)).toEqual(["id", "displayName"]);
-    expect(Object.keys(body.organization)).toEqual(["name", "tradePack"]);
+    expect(Object.keys(body.organization)).toEqual(["name", "tradePack", "timeZone"]);
     // T3.2 : seule clé ajoutée, l'heure du serveur (écart d'horloge de l'appareil).
     expect(Object.keys(body).sort()).toEqual(["organization", "role", "serverTime", "user"]);
     expect(Number.isNaN(Date.parse(body.serverTime))).toBe(false);
@@ -198,7 +240,7 @@ describe("connexion du salarié", () => {
     const p = await post(t, "/auth/pair", { code });
     expect(p.statusCode).toBe(200);
     const token = p.json().token as string;
-    expect((await getMe(t, token)).json()).toEqual({ role: "FIELD", user: { id: org.fieldId, displayName: "Salarié Durci" }, organization: { name: "Entreprise Durci", tradePack: null }, serverTime: expect.any(String) });
+    expect((await getMe(t, token)).json()).toEqual({ role: "FIELD", user: { id: org.fieldId, displayName: "Salarié Durci" }, organization: { name: "Entreprise Durci", tradePack: null, timeZone: "Europe/Paris" }, serverTime: expect.any(String) });
     // Utilisée au 89e jour, la session est prolongée : encore valable au 170e jour.
     t.clock.now = new Date(start.getTime() + 89 * DAY);
     expect((await getMe(t, token)).statusCode).toBe(200);
