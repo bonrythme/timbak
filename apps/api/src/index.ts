@@ -7,6 +7,7 @@ import { offDirectory, createSireneDirectory } from "./providers/sirene.js";
 import { createFakeDirectory } from "./providers/sirene-fake.js";
 import { createBullFieldEnqueue } from "./field-ai/bull-field.js";
 import { createBullFolderEnqueue } from "./folders/bull-folders.js";
+import { createBullRequestEnqueue } from "./requests/bull-requests.js";
 import { createBullCalendarEnqueue } from "./calendar/bull-calendar.js";
 import { buildServer } from "./server.js";
 
@@ -41,7 +42,9 @@ const fieldEnqueue = createBullFieldEnqueue(config.redisUrl);
 const folderQueue = createBullFolderEnqueue(config.redisUrl);
 // File « agendas » (T4.1) : [Actualiser] et l'ajout d'un agenda y ajoutent une lecture.
 const calendarQueue = createBullCalendarEnqueue(config.redisUrl);
-const server = buildServer({ db, config, email, directory, scheduler, documentReader, llm, transcriber, einvoice, fieldEnqueue, folderEnqueue: folderQueue.enqueue, depot: config.depot, requestLink: config.requestLink, agenda: config.agenda, calendarEnqueue: calendarQueue.enqueue, logger: { level: config.isProduction ? "info" : "warn" } });
+// File « demandes » (T4.1 étape 2) : lecture des demandes par l'assistant (seulement s'il est configuré).
+const requestQueue = llm ? createBullRequestEnqueue(config.redisUrl) : null;
+const server = buildServer({ db, config, email, directory, scheduler, documentReader, llm, transcriber, einvoice, fieldEnqueue, folderEnqueue: folderQueue.enqueue, depot: config.depot, requestLink: config.requestLink, requestEnqueue: requestQueue?.enqueue ?? null, agenda: config.agenda, calendarEnqueue: calendarQueue.enqueue, logger: { level: config.isProduction ? "info" : "warn" } });
 const port = Number(process.env["PORT"] ?? 3000);
 
 server.listen({ port, host: "0.0.0.0" }).catch((error: unknown) => {

@@ -117,7 +117,7 @@ GRANT UPDATE (on_request_link, restock_days, duration_minutes) ON catalog_items 
 GRANT SELECT, INSERT ON request_links TO timbak_app;--> statement-breakpoint
 GRANT UPDATE (key_version, token_sha256, revoked_at) ON request_links TO timbak_app;--> statement-breakpoint
 GRANT SELECT, INSERT, DELETE ON client_requests TO timbak_app;--> statement-breakpoint
-GRANT UPDATE (contact_name, contact_email, contact_phone, contact_address, contact_confirmed, status, reading_state, read_claimed_at, next_retry_at, read_attempts, reading, light, light_detail, quote_id, client_id, updated_at) ON client_requests TO timbak_app;--> statement-breakpoint
+GRANT UPDATE (contact_name, contact_email, contact_phone, contact_address, contact_confirmed, status, reading_state, read_claimed_at, next_retry_at, read_attempts, reading, wished_kind, wished_date, wished_from, wished_to, light, light_detail, quote_id, client_id, updated_at) ON client_requests TO timbak_app;--> statement-breakpoint
 GRANT SELECT, INSERT, DELETE ON request_daily_counts TO timbak_app;--> statement-breakpoint
 GRANT UPDATE (link_count, email_count, reading_count) ON request_daily_counts TO timbak_app;--> statement-breakpoint
 GRANT SELECT, INSERT ON inbound_addresses TO timbak_app;--> statement-breakpoint

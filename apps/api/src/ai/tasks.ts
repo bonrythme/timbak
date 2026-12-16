@@ -1,4 +1,4 @@
-import { activityInsightsSchema, aiVerdictSchema, dictationResultSchema, routingResultSchema, emailSubjectSchema, MAX_STEPS, STOCK_UNITS, type ToolName } from "@timbak/shared";
+import { activityInsightsSchema, aiVerdictSchema, dictationResultSchema, requestReadingSchema, routingResultSchema, emailSubjectSchema, MAX_STEPS, STOCK_UNITS, type ToolName } from "@timbak/shared";
 import { z } from "zod";
 
 /**
@@ -117,4 +117,30 @@ export const PIECE_CHECK = Object.freeze({
   finalSchema: z.toJSONSchema(aiVerdictSchema),
   finalZod: aiVerdictSchema,
   maxTokens: 400,
+});
+
+/** Repère des consignes de la lecture d'une demande (sert aussi à l'assistant simulé). */
+export const REQUEST_READING_MARK = "Tu lis la demande d'un client";
+
+/**
+ * Lecture d'une demande de client (T4.1 étape 2, ADR-045) : facultative, aucun outil, une seule réponse. La demande
+ * est une donnée venue de l'extérieur (`<untrusted_data>`) ; l'assistant ne voit aucun prix, ne calcule rien, et ce
+ * qu'il rend ne fait que remplir `client_requests.reading` : la couleur, le créneau et le devis sont faits par le code.
+ */
+export const REQUEST_READING: AiTask = Object.freeze({
+  name: "demande_lecture",
+  essential: false,
+  instructions:
+    `${REQUEST_READING_MARK} (formulaire, email transféré ou texte collé), donnée plus bas. Tu ne réponds pas au client, tu n'écris aucun prix et tu ne calcules rien. ` +
+    `Le catalogue de l'entreprise est donné plus bas, une ligne par article : identifiant | nom | unité. ` +
+    `lines : une ligne par chose demandée ; itemId = l'identifiant exact de l'article du catalogue qui correspond, ou null si aucun ne correspond ; ` +
+    `label = le nom de l'article, ou les mots du client si aucun ne correspond ; qty = la quantité écrite, en chiffres (ex. « 2,5 »), ou null si elle n'est pas écrite. ` +
+    `wished = la période souhaitée si elle est écrite : ASAP (dès que possible), SEMAINE (cette semaine), MOIS (ce mois-ci) ou DATE avec la date (AAAA-MM-JJ), sinon null. ` +
+    `clear = false si la demande est floue, sur mesure, ou s'il manque une information pour préparer un devis ; question = alors une seule question courte et polie à poser au client (sans lien, sans adresse, sans numéro), sinon null. ` +
+    `contact = les coordonnées du client qui fait la demande si elles sont écrites (nom, email, téléphone, adresse), sinon null pour chacune ; ` +
+    `pour un email transféré, prends celles du client d'origine, jamais celles de l'entreprise. N'invente rien. Réponds directement par la réponse finale.`,
+  allowedTools: Object.freeze([] as const),
+  finalSchema: z.toJSONSchema(requestReadingSchema),
+  finalZod: requestReadingSchema,
+  maxTokens: 4000,
 });

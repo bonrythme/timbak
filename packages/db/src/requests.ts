@@ -243,10 +243,28 @@ export async function finishReading(
       readAttempts: sql`least(${clientRequests.readAttempts} + 1, 10)`,
       readingState: sql`case when ${clientRequests.readAttempts} + 1 >= ${out.maxAttempts} then 'A_LIRE_VOUS_MEME' else 'A_LIRE' end`,
       readClaimedAt: null,
-      nextRetryAt: out.nextRetryAt,
+      // Dernier essai : « à lire vous-même », sans délai (la lecture au clic doit rester possible tout de suite).
+      nextRetryAt: sql`case when ${clientRequests.readAttempts} + 1 >= ${out.maxAttempts} then null else ${out.nextRetryAt.toISOString()}::timestamptz end`,
       ...touch,
     })
     .where(and(eq(clientRequests.id, id), eq(clientRequests.readingState, "EN_COURS")));
+}
+
+/** Période lue dans un email ou un texte collé, fixée par rapport au jour de réception (jamais pour le lien). */
+export async function saveWished(tx: Tx, id: string, w: { kind: WishedKind; date: string | null; from: string; to: string }): Promise<void> {
+  await tx
+    .update(clientRequests)
+    .set({ wishedKind: w.kind, wishedDate: w.date, wishedFrom: w.from, wishedTo: w.to, ...touch })
+    .where(and(eq(clientRequests.id, id), sql`${clientRequests.source} <> 'LIEN'`));
+}
+
+/** Entreprises qui ont des demandes (rattrapage, effacements) : sous SYSTEM seulement (`orgs_with_request_work`). */
+export async function listOrgsWithRequestWork(db: Db): Promise<string[]> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('app.role', 'SYSTEM', true)`);
+    const rows = await tx.execute<{ id: string }>(sql`select o as id from request_private.orgs_with_request_work() o`);
+    return [...rows].map((r) => r.id);
+  });
 }
 
 /** Demandes à lire (rattrapage) : à lire depuis plus de `olderMs`, ou prise abandonnée. */

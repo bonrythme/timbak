@@ -19,6 +19,8 @@ import { folderRoutes } from "./routes/folders.js";
 import { DEPOT_CSP, depotRoutes } from "./routes/depot.js";
 import { agendaFeedRoutes } from "./routes/agenda-feed.js";
 import { requestLinkRoutes } from "./routes/request-link.js";
+import { requestRoutes } from "./routes/requests.js";
+import { runRequestReading } from "./requests/read-job.js";
 import type { RequestLinkConfig } from "./requests/link-token.js";
 import type { RequestEnqueue } from "./requests/jobs.js";
 import { planningRoutes } from "./routes/planning.js";
@@ -207,7 +209,14 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   documentRoutes(app, { db: deps.db, now });
   folderRoutes(app, { db: deps.db, now, depot: deps.depot ?? null, folderEnqueue: deps.folderEnqueue ?? null });
   depotRoutes(app, { db: deps.db, now, depot: deps.depot ?? null, folderEnqueue: deps.folderEnqueue ?? null });
-  requestLinkRoutes(app, { db: deps.db, now, requestLink: deps.requestLink ?? null, requestEnqueue: deps.requestEnqueue ?? null });
+  // Sans file (tests, développement sans Redis) : lecture faite sur place, sans attendre, si l'assistant est configuré.
+  const llm = deps.llm ?? null;
+  const inlineRead: RequestEnqueue | null = llm
+    ? async (job) => void runRequestReading({ db: deps.db, now, llm }, job).catch(() => app.log.warn("demande_lecture_erreur"))
+    : null;
+  const requestEnqueue = deps.requestEnqueue ?? inlineRead;
+  requestLinkRoutes(app, { db: deps.db, now, requestLink: deps.requestLink ?? null, requestEnqueue });
+  requestRoutes(app, { db: deps.db, now, requestEnqueue });
   const agenda = deps.agenda ?? loadAgenda({}, false);
   agendaFeedRoutes(app, { db: deps.db, now, agenda });
   const inlineRefresh: CalendarEnqueue = async (orgId, sourceId) => {
