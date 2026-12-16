@@ -130,14 +130,20 @@ test("fiche mission : 2 colonnes, lecteur vocal (lecture, pause, flèches, repli
   const paused = await real.getByRole("slider").getAttribute("aria-valuetext");
   await page.waitForTimeout(600);
   expect(await real.getByRole("slider").getAttribute("aria-valuetext")).toBe(paused);
+  const audioTime = () => real.locator("audio").evaluate((a: HTMLAudioElement) => a.currentTime);
   await real.getByRole("slider").focus();
-  await page.keyboard.press("Home"); // sans effet : seules les flèches déplacent
-  await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("End");
+  await expect(real.getByRole("slider")).toHaveAttribute("aria-valuenow", "3");
+  await page.keyboard.press("Home");
+  await expect(real.getByRole("slider")).toHaveAttribute("aria-valuenow", "0");
+  expect(await audioTime()).toBe(0);
+  await page.keyboard.press("ArrowLeft"); // borné à 0
   await expect(real.getByRole("slider")).toHaveAttribute("aria-valuenow", "0");
   await page.keyboard.press("ArrowRight");
   await expect(real.getByRole("slider")).toHaveAttribute("aria-valuenow", "3"); // +5 s, borné à la durée
   await expect(real.getByRole("slider")).toHaveAttribute("aria-valuetext", "0:03 sur 0:03");
+  expect(await audioTime()).toBeGreaterThan(2.5); // la lecture a vraiment bougé, pas seulement le compteur
+  await page.keyboard.press("Home");
 
   // Une photo agrandie prend toute la largeur.
   await feed.getByRole("button", { name: "Agrandir la photo" }).first().click();
@@ -147,9 +153,20 @@ test("fiche mission : 2 colonnes, lecteur vocal (lecture, pause, flèches, repli
   expect(wide.width).toBeGreaterThan(feedBox.width * 0.9);
   await shot(page, "02-mission-photo-agrandie");
 
-  // Sous 1024 px : une colonne, bouton principal en bas.
+  // Fenêtre la plus étroite de l'application (1024 px) : photos jamais écrasées, rien ne déborde.
+  await feed.getByRole("button", { name: "Réduire la photo" }).click();
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await expect(page.locator("[data-page-aside]")).toBeVisible();
+  for (const b of await Promise.all((await feed.locator("li[data-report='PHOTO']").all()).map((l) => l.boundingBox()))) expect(b!.width).toBeGreaterThanOrEqual(170);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1024);
+  expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
+  await shot(page, "02b-mission-1024");
+
+  // Sous 1024 px : une colonne, bouton principal en bas ; l'écran n'est pas remonté (le curseur garde le focus).
+  await real.getByRole("slider").focus();
   await page.setViewportSize({ width: 900, height: 800 });
   await expectOneColumn(page);
+  await expect(real.getByRole("slider")).toBeFocused();
   await expect(feed.getByRole("slider", { name: "Vocal de Karim" })).toHaveCount(2);
   expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
   await page.screenshot({ path: `${CAPTURES}/fiches-03-mission-une-colonne.png`, fullPage: true });
@@ -184,6 +201,11 @@ test("fiches devis, facture et client : bouton principal en haut à droite, insp
   await expectTwoColumns(page);
   await expect(page.locator("[data-page-header]").getByRole("button", { name: "Envoyer au client" })).toBeVisible();
   await expect(page.locator("[data-page-main]").getByRole("button", { name: "Le client a payé" })).toBeVisible();
+  // La confirmation s'ouvre à l'écran, en tête du contenu.
+  await page.getByRole("button", { name: "Corriger cette facture" }).click();
+  await expect(page.getByRole("region", { name: "Confirmation" })).toBeInViewport();
+  await page.getByRole("region", { name: "Confirmation" }).getByRole("button", { name: "Non" }).click();
+  await expect(page.getByRole("region", { name: "Confirmation" })).toHaveCount(0);
   expect(await checkContrast(page)).toEqual([]);
   await shot(page, "05-facture");
 
@@ -198,5 +220,9 @@ test("fiches devis, facture et client : bouton principal en haut à droite, insp
 
   await page.setViewportSize({ width: 900, height: 800 });
   await expectOneColumn(page);
+  // En une colonne, la confirmation d'archivage s'ouvre juste au-dessus des boutons, à l'écran.
+  await page.getByRole("button", { name: "Archiver ce client" }).click();
+  await expect(page.getByRole("alertdialog")).toBeInViewport();
+  await page.screenshot({ path: `${CAPTURES}/fiches-07-client-une-colonne-confirmation.png` });
   expect(errors).toEqual([]);
 });

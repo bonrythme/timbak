@@ -232,33 +232,35 @@ export function FactureEmise(props: {
           </Button>
         </>
       }
+      notice={
+        confirm && (
+          <section aria-label="Confirmation" className="flex flex-col gap-2 rounded-[16px] border border-status-pending/40 p-4">
+            <p className="text-base text-text-body">
+              {confirm.kind === "correct"
+                ? `Timbak va émettre un avoir qui annule ${i.number}, puis ouvrir une copie en brouillon à corriger. Les paiements déjà notés passeront sur la nouvelle facture quand vous l'émettrez.`
+                : "Annuler ce paiement ? Une ligne d'annulation s'ajoute ; rien n'est effacé."}
+            </p>
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                if (confirm.kind === "correct") {
+                  setConfirm(null);
+                  props.onCorrect(i);
+                } else void cancelPayment(confirm.paymentId);
+              }}
+            >
+              {confirm.kind === "correct" ? "Oui, corriger" : "Oui, annuler ce paiement"}
+            </Button>
+            <Button variant="link" onClick={() => setConfirm(null)}>
+              Non
+            </Button>
+          </section>
+        )
+      }
     >
       {error && <Message tone="warning">{error}</Message>}
       <InvoiceBody i={i} />
-      {confirm && (
-        <section aria-label="Confirmation" className="flex flex-col gap-2 rounded-[16px] border border-status-pending/40 p-4">
-          <p className="text-base text-text-body">
-            {confirm.kind === "correct"
-              ? `Timbak va émettre un avoir qui annule ${i.number}, puis ouvrir une copie en brouillon à corriger. Les paiements déjà notés passeront sur la nouvelle facture quand vous l'émettrez.`
-              : "Annuler ce paiement ? Une ligne d'annulation s'ajoute ; rien n'est effacé."}
-          </p>
-          <Button
-            variant="secondary"
-            disabled={busy}
-            onClick={() => {
-              if (confirm.kind === "correct") {
-                setConfirm(null);
-                props.onCorrect(i);
-              } else void cancelPayment(confirm.paymentId);
-            }}
-          >
-            {confirm.kind === "correct" ? "Oui, corriger" : "Oui, annuler ce paiement"}
-          </Button>
-          <Button variant="link" onClick={() => setConfirm(null)}>
-            Non
-          </Button>
-        </section>
-      )}
 
     </Page>
   );

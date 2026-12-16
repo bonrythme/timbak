@@ -193,6 +193,40 @@ export function FicheClient(props: {
           </Button>
         </>
       }
+      notice={
+        confirm !== null || confirmAnonymize ? (
+          <>
+            {confirm !== null && (
+              <Card className="border-status-pending/40" role="alertdialog" aria-label={CLIENTS_TEXT.archiveTitle}>
+                <p className="text-base font-semibold text-text-primary">{CLIENTS_TEXT.archiveTitle}</p>
+                <p className="text-base text-text-body">{archiveConfirm(c.name, confirm, props.pack)}</p>
+                <div className="flex flex-col gap-2 md:flex-row">
+                  <Button variant="secondary" disabled={busy} onClick={() => void setArchived(true)}>
+                    {CLIENTS_TEXT.archiveYes}
+                  </Button>
+                  <Button variant="secondary" disabled={busy} onClick={() => setConfirm(null)}>
+                    {CLIENTS_TEXT.archiveNo}
+                  </Button>
+                </div>
+              </Card>
+            )}
+            {confirmAnonymize && (
+              <Card className="border-status-warning/40" role="alertdialog" aria-label={CLIENTS_TEXT.anonymizeTitle}>
+                <p className="text-base font-semibold text-text-primary">{CLIENTS_TEXT.anonymizeTitle}</p>
+                <p className="text-base text-text-body">{CLIENTS_TEXT.anonymizeText}</p>
+                <div className="flex flex-col gap-2 md:flex-row">
+                  <Button variant="secondary" className="border-status-warning text-status-warning" disabled={busy} onClick={() => void anonymize()}>
+                    {CLIENTS_TEXT.anonymizeYes}
+                  </Button>
+                  <Button variant="secondary" disabled={busy} onClick={() => setConfirmAnonymize(false)}>
+                    {CLIENTS_TEXT.anonymizeNo}
+                  </Button>
+                </div>
+              </Card>
+            )}
+          </>
+        ) : null
+      }
     >
       {error && <Message tone="warning">{error}</Message>}
       {o.sections.length === 0 && <p className="text-base text-text-body">{CLIENTS_TEXT.emptyCard}</p>}
@@ -223,34 +257,6 @@ export function FicheClient(props: {
           </section>
         );
       })}
-      {confirm !== null && (
-        <Card className="border-status-pending/40" role="alertdialog" aria-label={CLIENTS_TEXT.archiveTitle}>
-          <p className="text-base font-semibold text-text-primary">{CLIENTS_TEXT.archiveTitle}</p>
-          <p className="text-base text-text-body">{archiveConfirm(c.name, confirm, props.pack)}</p>
-          <div className="flex flex-col gap-2 md:flex-row">
-            <Button variant="secondary" disabled={busy} onClick={() => void setArchived(true)}>
-              {CLIENTS_TEXT.archiveYes}
-            </Button>
-            <Button variant="secondary" disabled={busy} onClick={() => setConfirm(null)}>
-              {CLIENTS_TEXT.archiveNo}
-            </Button>
-          </div>
-        </Card>
-      )}
-      {confirmAnonymize && (
-        <Card className="border-status-warning/40" role="alertdialog" aria-label={CLIENTS_TEXT.anonymizeTitle}>
-          <p className="text-base font-semibold text-text-primary">{CLIENTS_TEXT.anonymizeTitle}</p>
-          <p className="text-base text-text-body">{CLIENTS_TEXT.anonymizeText}</p>
-          <div className="flex flex-col gap-2 md:flex-row">
-            <Button variant="secondary" className="border-status-warning text-status-warning" disabled={busy} onClick={() => void anonymize()}>
-              {CLIENTS_TEXT.anonymizeYes}
-            </Button>
-            <Button variant="secondary" disabled={busy} onClick={() => setConfirmAnonymize(false)}>
-              {CLIENTS_TEXT.anonymizeNo}
-            </Button>
-          </div>
-        </Card>
-      )}
     </Page>
   );
 }

@@ -249,21 +249,23 @@ export function DevisSigne(props: {
           </Button>
         </>
       }
+      notice={
+        confirm && (
+          <section aria-label="Confirmation" className="flex flex-col gap-2 rounded-[16px] border border-status-pending/40 p-4">
+            <p className="text-base text-text-body">{confirm === "accept-expired" ? `Ce devis a expiré le ${q.validUntil ? frDate(q.validUntil) : ""}. L'accepter quand même ?` : CONFIRM_TEXT[confirm].text}</p>
+            <Button variant="secondary" onClick={() => void confirmed(confirm)} disabled={busy}>
+              {CONFIRM_TEXT[confirm].yes}
+            </Button>
+            <Button variant="link" onClick={() => setConfirm(null)}>
+              Non
+            </Button>
+          </section>
+        )
+      }
     >
       {error && <Message tone="warning">{error}</Message>}
       {q.status === "REMPLACE" && <p className="text-base text-text-muted">Ce devis a été remplacé par une version corrigée.</p>}
       <QuoteBody q={q} />
-      {confirm && (
-        <section aria-label="Confirmation" className="flex flex-col gap-2 rounded-[16px] border border-status-pending/40 p-4">
-          <p className="text-base text-text-body">{confirm === "accept-expired" ? `Ce devis a expiré le ${q.validUntil ? frDate(q.validUntil) : ""}. L'accepter quand même ?` : CONFIRM_TEXT[confirm].text}</p>
-          <Button variant="secondary" onClick={() => void confirmed(confirm)} disabled={busy}>
-            {CONFIRM_TEXT[confirm].yes}
-          </Button>
-          <Button variant="link" onClick={() => setConfirm(null)}>
-            Non
-          </Button>
-        </section>
-      )}
     </Page>
   );
 }

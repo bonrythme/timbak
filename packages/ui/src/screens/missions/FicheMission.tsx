@@ -108,6 +108,7 @@ export function FicheMission(props: {
   const [targets, setTargets] = useState<PhotoTarget[]>([]);
   const [filed, setFiled] = useState(0);
   const [bigPhoto, setBigPhoto] = useState<string | null>(null);
+  const [filing, setFiling] = useState<string | null>(null);
   const layout = useLayout();
 
   useEffect(() => {
@@ -303,8 +304,11 @@ export function FicheMission(props: {
         Rouvrir
       </Button>
     ) : null;
-  // Photos en grille (3 par ligne sur ordinateur, 2 sur téléphone) ; vocal et grande photo sur toute la largeur.
-  const gridCols = layout === "shell" ? "grid-cols-3" : "grid-cols-2";
+  // Photos en grille (jusqu'à 3 par ligne sur ordinateur selon la place, 2 sur téléphone) ; vocal, grande photo, photo
+  // en cours de rangement et photo avec une carte à décider sur toute la largeur.
+  const gridCols = layout === "shell" ? "grid-cols-[repeat(auto-fill,minmax(170px,1fr))]" : "grid-cols-2";
+  const fullWidth = (r: AdminReportDTO) =>
+    r.kind === "VOCAL" || bigPhoto === r.id || filing === r.id || (r.suggestion?.state === "PROPOSEE" && !scheduled.some((x) => x.sid === r.suggestion?.id));
 
   return (
     <Page
@@ -378,6 +382,7 @@ export function FicheMission(props: {
         </>
       }
     >
+      {error && <Message tone="warning">{error}</Message>}
       {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt)}</Message>}
       {cachedAt !== null && <p className="text-base text-text-body">Il faut du réseau pour voir les envois.</p>}
       <section className="flex flex-col gap-3" aria-label="Remontées">
@@ -388,12 +393,12 @@ export function FicheMission(props: {
             <h3 className="text-base text-text-muted first-letter:uppercase">{d.day}</h3>
             <ul className={`grid ${gridCols} gap-3`}>
               {d.items.map((r) => (
-                <li key={r.id} data-report={r.kind} className={`flex min-w-0 flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-3 ${r.kind === "VOCAL" || bigPhoto === r.id ? "col-span-full" : ""}`}>
+                <li key={r.id} data-report={r.kind} className={`flex min-w-0 flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-3 ${fullWidth(r) ? "col-span-full" : ""}`}>
                   <span className="text-base text-text-body">
                     {r.kind === "PHOTO" ? "Photo" : <>Vocal <span className="amount">{durationLabel(r.durationMs)}</span></>} · {r.authorName} · <span className="amount">{timeOf(r.capturedAt)}</span>
                   </span>
                   <ReportMedia api={props.api} missionId={m.id} report={r} big={bigPhoto === r.id} onBig={(on) => setBigPhoto(on ? r.id : null)} />
-                  {r.kind === "PHOTO" && !r.purged && <RangerPhoto api={props.api} missionId={m.id} reportId={r.id} targets={targets} onFiled={() => setFiled((n) => n + 1)} />}
+                  {r.kind === "PHOTO" && !r.purged && <RangerPhoto api={props.api} missionId={m.id} reportId={r.id} targets={targets} onFiled={() => setFiled((n) => n + 1)} onOpenChange={(open) => setFiling(open ? r.id : null)} />}
                   <ReportText report={r} onRetry={() => void retry(r.id)} />
                   {r.suggestion && suggestionTag(r.suggestion) && <span className="self-start rounded-full border border-status-success/50 px-3 text-base text-status-success">{suggestionTag(r.suggestion)}</span>}
                   {r.suggestion?.state === "PROPOSEE" && !scheduled.some((x) => x.sid === r.suggestion?.id) && (
@@ -413,7 +418,6 @@ export function FicheMission(props: {
           </div>
         ))}
       </section>
-      {error && <Message tone="warning">{error}</Message>}
       <BandeauAnnuler
         scheduled={scheduled}
         message={null}

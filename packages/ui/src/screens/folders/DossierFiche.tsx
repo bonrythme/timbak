@@ -230,6 +230,34 @@ export function DossierFiche(props: {
           </Button>
         </>
       }
+      notice={
+        confirmNewLink || confirmArchive ? (
+          <>
+            {confirmNewLink && (
+              <div className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
+                <p className="text-base text-text-primary">{FOLDER_TEXT.newLinkConfirm}</p>
+                <Button variant="secondary" disabled={busy} onClick={() => void act(() => props.api.newFolderLink(f.id), FOLDER_TEXT.newLinkDone).then(() => setConfirmNewLink(false))}>
+                  {FOLDER_TEXT.newLinkYes}
+                </Button>
+                <Button variant="link" onClick={() => setConfirmNewLink(false)}>
+                  {FOLDER_TEXT.back}
+                </Button>
+              </div>
+            )}
+            {confirmArchive && (
+              <div className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
+                <p className="text-base text-text-primary">{FOLDER_TEXT.archiveConfirm}</p>
+                <Button variant="secondary" disabled={busy} onClick={() => void act(() => props.api.archiveFolder(f.id), FOLDER_TEXT.archived).then(() => setConfirmArchive(false))}>
+                  {FOLDER_TEXT.archiveYes}
+                </Button>
+                <Button variant="link" onClick={() => setConfirmArchive(false)}>
+                  {FOLDER_TEXT.back}
+                </Button>
+              </div>
+            )}
+          </>
+        ) : null
+      }
     >
       {error && <Message tone="warning">{error.text}</Message>}
       {error?.identity && (
@@ -310,29 +338,7 @@ export function DossierFiche(props: {
         </form>
       )}
 
-      {confirmNewLink && (
-        <div className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
-          <p className="text-base text-text-primary">{FOLDER_TEXT.newLinkConfirm}</p>
-          <Button variant="secondary" disabled={busy} onClick={() => void act(() => props.api.newFolderLink(f.id), FOLDER_TEXT.newLinkDone).then(() => setConfirmNewLink(false))}>
-            {FOLDER_TEXT.newLinkYes}
-          </Button>
-          <Button variant="link" onClick={() => setConfirmNewLink(false)}>
-            {FOLDER_TEXT.back}
-          </Button>
-        </div>
-      )}
 
-      {confirmArchive && (
-        <div className="flex flex-col gap-2 rounded-[16px] border border-[var(--border-card)] p-4">
-          <p className="text-base text-text-primary">{FOLDER_TEXT.archiveConfirm}</p>
-          <Button variant="secondary" disabled={busy} onClick={() => void act(() => props.api.archiveFolder(f.id), FOLDER_TEXT.archived).then(() => setConfirmArchive(false))}>
-            {FOLDER_TEXT.archiveYes}
-          </Button>
-          <Button variant="link" onClick={() => setConfirmArchive(false)}>
-            {FOLDER_TEXT.back}
-          </Button>
-        </div>
-      )}
 
     </Page>
   );
