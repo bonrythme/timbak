@@ -123,13 +123,14 @@ describe("demandes (migration 0030)", () => {
     expect(claims.filter((c) => c !== null)).toHaveLength(1);
     // Prise abandonnée depuis plus de 5 minutes : reprenable.
     expect(await as(o, "SYSTEM", (tx) => claimReading(tx, id, new Date(now.getTime() + 60_000), { staleMs: 300_000, manual: false }))).toBeNull();
-    expect(await as(o, "SYSTEM", (tx) => claimReading(tx, id, new Date(now.getTime() + 301_000), { staleMs: 300_000, manual: false }))).not.toBeNull();
-    for (let i = 0; i < 3; i++) {
+    // La reprise compte un essai (l'appel abandonné a pu partir) : jamais d'appels sans fin.
+    expect(await as(o, "SYSTEM", (tx) => claimReading(tx, id, new Date(now.getTime() + 301_000), { staleMs: 300_000, manual: false }))).toMatchObject({ readAttempts: 1 });
+    for (let i = 0; i < 2; i++) {
       const t = new Date(now.getTime() + 400_000 + i * 3_600_000);
       await as(o, "SYSTEM", (tx) => finishReading(tx, id, { kind: "ECHEC", nextRetryAt: new Date(t.getTime() + 600_000), maxAttempts: 3 }));
       const [r] = await rows(o, "SYSTEM", sql`select reading_state, read_attempts from client_requests where id = ${id}`);
-      if (i < 2) {
-        expect(r).toEqual({ reading_state: "A_LIRE", read_attempts: i + 1 });
+      if (i < 1) {
+        expect(r).toEqual({ reading_state: "A_LIRE", read_attempts: i + 2 });
         // Pas avant le prochain essai.
         expect(await as(o, "SYSTEM", (tx) => claimReading(tx, id, t, { staleMs: 300_000, manual: false }))).toBeNull();
         expect(await as(o, "SYSTEM", (tx) => claimReading(tx, id, new Date(t.getTime() + 600_000), { staleMs: 300_000, manual: false }))).not.toBeNull();

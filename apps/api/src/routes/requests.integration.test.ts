@@ -198,4 +198,26 @@ describe("écran « Demandes » : routes du dirigeant", () => {
     expect((await req(t, "POST", `/requests/${toRead}/quote`, s.token)).json().error).toBe("A_LIRE");
     expect(await owner.db.select().from(quotes).where(eq(quotes.organizationId, s.orgId))).toHaveLength(0);
   });
+
+  it("client reconnu sur des coordonnées saisies par un inconnu : corrigées par le dirigeant → plus relié au mauvais client", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const x = (await req(t, "POST", "/clients", s.token, { name: "Client X", email: "payet@exemple.fr", phone: null, addressLine1: null, addressLine2: null, postalCode: null, city: null })).json().id as string;
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    expect((await req(t, "GET", `/requests/${id}`, s.token)).json()).toMatchObject({ clientId: x, clientName: "Client X" });
+    const d = (await req(t, "PUT", `/requests/${id}/contact`, s.token, { name: "Y Hoarau", email: "hoarau@exemple.fr", phone: "06 99 99 99 99", address: null })).json();
+    expect(d).toMatchObject({ clientId: null, clientName: null, contactConfirmed: true });
+    const q = (await req(t, "POST", `/requests/${id}/quote`, s.token)).json();
+    const quote = (await req(t, "GET", `/quotes/${q.quoteId}`, s.token)).json();
+    expect(quote.client?.name).toBe("Y Hoarau");
+  });
+
+  it("client reconnu même au-delà des 500 premiers clients", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    await owner.db.insert(clients).values(Array.from({ length: 520 }, (_, i) => ({ organizationId: s.orgId, name: `A${String(i).padStart(4, "0")}`, createdBy: s.userId })));
+    const z = (await req(t, "POST", "/clients", s.token, { name: "Zoé Payet", email: null, phone: "+33 6 12 34 56 78", addressLine1: null, addressLine2: null, postalCode: null, city: null })).json().id as string;
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    expect((await req(t, "GET", `/requests/${id}`, s.token)).json()).toMatchObject({ clientId: z });
+  });
 });

@@ -5,7 +5,7 @@ import {
   getRequest,
   getWorkTime,
   listCalendarSources,
-  listClients,
+  clientsMatchingContact,
   orgTerritory,
   planningMissions,
   saveLight,
@@ -114,7 +114,8 @@ async function recognizeClient(tx: Tx, r: ClientRequestRow): Promise<string | nu
   const email = r.contact.email?.trim().toLowerCase() || null;
   const phone = r.contact.phone ? normalizePhone(r.contact.phone) : null;
   if (!email && !phone) return null;
-  const clients = await listClients(tx, { archived: false });
+  const digits = phone?.replace(/\D/g, "") ?? "";
+  const clients = await clientsMatchingContact(tx, { email, phoneTail: digits.length >= 9 ? digits.slice(-9) : null });
   const hit = clients.find((c) => (email && c.email?.trim().toLowerCase() === email) || (phone && c.phone && normalizePhone(c.phone) === phone));
   return hit?.id ?? null;
 }

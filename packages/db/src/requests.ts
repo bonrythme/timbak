@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { Db, Tx } from "./org-context.js";
 import { catalogItems } from "./schema/catalog.js";
+import { clients } from "./schema/quotes.js";
 import { clientRequests, inboundEmails, requestDailyCounts, requestLinks } from "./schema/requests.js";
 
 /*
@@ -168,7 +169,17 @@ export async function setRequestStatus(tx: Tx, id: string, to: RequestStatus, fr
 export async function saveContact(tx: Tx, id: string, contact: RequestContact, confirmed: boolean): Promise<boolean> {
   const rows = await tx
     .update(clientRequests)
-    .set({ contactName: contact.name, contactEmail: contact.email, contactPhone: contact.phone, contactAddress: contact.address, contactConfirmed: confirmed, ...touch })
+    // Le client reconnu sur les anciennes coordonnées (peut-être saisies par un inconnu) est délié tant qu'aucun devis
+    // n'est préparé ; il sera reconnu à nouveau sur les coordonnées corrigées.
+    .set({
+      contactName: contact.name,
+      contactEmail: contact.email,
+      contactPhone: contact.phone,
+      contactAddress: contact.address,
+      contactConfirmed: confirmed,
+      clientId: sql`case when ${clientRequests.quoteId} is null then null else ${clientRequests.clientId} end`,
+      ...touch,
+    })
     .where(eq(clientRequests.id, id))
     .returning({ id: clientRequests.id });
   return rows.length > 0;
@@ -192,7 +203,8 @@ export async function claimReading(tx: Tx, id: string, now: Date, o: { staleMs: 
   const states = o.manual ? ["A_LIRE", "A_LIRE_VOUS_MEME"] : ["A_LIRE"];
   const rows = await tx
     .update(clientRequests)
-    .set({ readingState: "EN_COURS", readClaimedAt: now, ...touch })
+    // Reprise d'une prise abandonnée (processus coupé entre l'appel et l'écriture) : comptée comme un essai.
+    .set({ readingState: "EN_COURS", readClaimedAt: now, readAttempts: sql`case when ${clientRequests.readingState} = 'EN_COURS' then least(${clientRequests.readAttempts} + 1, 10) else ${clientRequests.readAttempts} end`, ...touch })
     .where(
       and(
         eq(clientRequests.id, id),
@@ -352,4 +364,21 @@ export async function purgeRequests(tx: Tx, now: Date): Promise<{ raw: number; r
     .returning({ id: clientRequests.id });
   const counts = await tx.delete(requestDailyCounts).where(lt(requestDailyCounts.day, d7)).returning({ d: requestDailyCounts.day });
   return { raw: raw.length, requests: reqs.length, counts: counts.length };
+}
+
+/**
+ * Clients actifs dont l'email (sans casse) est celui donné, ou dont le téléphone finit par les mêmes 9 chiffres :
+ * recherche ciblée, sans limite de nombre de clients ; le téléphone est revérifié exactement par l'appelant.
+ */
+export async function clientsMatchingContact(tx: Tx, o: { email: string | null; phoneTail: string | null }): Promise<{ id: string; email: string | null; phone: string | null }[]> {
+  if (!o.email && !o.phoneTail) return [];
+  const conds = [];
+  if (o.email) conds.push(sql`lower(trim(${clients.email})) = ${o.email}`);
+  if (o.phoneTail) conds.push(sql`right(regexp_replace(coalesce(${clients.phone}, ''), '[^0-9]', '', 'g'), 9) = ${o.phoneTail}`);
+  return tx
+    .select({ id: clients.id, email: clients.email, phone: clients.phone })
+    .from(clients)
+    .where(and(isNull(clients.archivedAt), or(...conds)))
+    .orderBy(clients.createdAt)
+    .limit(20);
 }

@@ -9,6 +9,7 @@ import {
   saveWished,
   withOrgContext,
   type Db,
+  type Tx,
 } from "@timbak/db";
 import { localDate, requestReadingSchema, wishedWindow, type RequestReading } from "@timbak/shared";
 import { z } from "zod";
@@ -62,8 +63,9 @@ export async function runRequestReading(deps: RequestReadDeps, job: { orgId: str
     const r = await claimReading(tx, job.requestId, deps.now(), { staleMs: READ_STALE_MS, manual });
     if (!r) return null;
     const today = localDate(deps.now(), await orgTerritory(tx));
-    // Assistant absent, ou plafond du jour atteint (lecture automatique, premier essai seulement) : à lire soi-même.
-    if (!deps.llm || (!manual && r.readAttempts === 0 && !(await bumpDailyCount(tx, today, "reading", READING_DAILY_MAX)))) {
+    // Assistant absent, essais épuisés (reprises comprises), ou plafond du jour atteint (lecture automatique,
+    // premier essai seulement) : à lire soi-même.
+    if (!deps.llm || (!manual && r.readAttempts >= MAX_READ_ATTEMPTS) || (!manual && r.readAttempts === 0 && !(await bumpDailyCount(tx, today, "reading", READING_DAILY_MAX)))) {
       await finishReading(tx, r.id, { kind: "A_LIRE_VOUS_MEME" });
       return { skip: true as const };
     }
@@ -75,15 +77,34 @@ export async function runRequestReading(deps: RequestReadDeps, job: { orgId: str
     log("demande_a_lire_vous_meme", { orgId: job.orgId, requestId: job.requestId });
     return "A_LIRE_VOUS_MEME";
   }
+  const claimed = ready.r;
+  const receivedDay = ready.receivedDay;
   // Contexte de confiance : le catalogue sans aucun prix, et la date du jour pour lire « jeudi prochain ».
   const trusted = [`Date du jour : ${ready.today}.`, "Catalogue :", ...ready.catalog.map((i) => `${i.id} | ${i.label} | ${i.unit}`)].join("\n");
-  const r = await runAgent({ db: deps.db, llm: deps.llm, now: deps.now, log: (e, f) => log(e, f) }, { orgId: job.orgId, task: REQUEST_READING, trusted, untrusted: [{ origin: "demande", text: ready.r.wanted }] });
-  const parsed = r.ok ? requestReadingSchema.safeParse(r.value) : null;
-  return withOrgContext(deps.db, sys, async (tx): Promise<ReadOutcome> => {
+  const r = await runAgent({ db: deps.db, llm: deps.llm, now: deps.now, log: (e, f) => log(e, f) }, { orgId: job.orgId, task: REQUEST_READING, trusted, untrusted: [{ origin: "demande", text: claimed.wanted }] });
+  // Caractères de contrôle retirés : PostgreSQL refuse le caractère nul, et rien d'invisible ne doit s'afficher.
+  const parsed = r.ok ? requestReadingSchema.safeParse(withoutControlChars(r.value)) : null;
+  try {
+    return await withOrgContext(deps.db, sys, writeReading);
+  } catch (e) {
+    // Écriture impossible après l'appel : l'échec est compté dans une transaction neuve, la demande ne reste jamais
+    // « en cours » (sinon le rattrapage rappellerait l'assistant sans fin).
+    log("demande_lecture_ecriture_erreur", { orgId: job.orgId, requestId: job.requestId, error: e instanceof Error ? e.name : "inconnue" });
+    const attempts = claimed.readAttempts + 1;
+    await withOrgContext(deps.db, sys, (tx) => finishReading(tx, job.requestId, { kind: "ECHEC", nextRetryAt: retryAt(attempts), maxAttempts: MAX_READ_ATTEMPTS }));
+    return attempts >= MAX_READ_ATTEMPTS ? "A_LIRE_VOUS_MEME" : "ECHEC";
+  }
+
+  function retryAt(attempts: number): Date {
+    const delay = RETRY_DELAYS_MS[Math.min(attempts, RETRY_DELAYS_MS.length) - 1] ?? READ_STALE_MS;
+    return new Date(deps.now().getTime() + delay);
+  }
+
+  async function writeReading(tx: Tx): Promise<ReadOutcome> {
     if (parsed?.success) {
       const reading = parsed.data;
       await finishReading(tx, job.requestId, { kind: "LUE", reading, contact: proposedContact(reading.contact) });
-      if (reading.wished && ready.r.source !== "LIEN") await saveWished(tx, job.requestId, wishedWindow({ kind: reading.wished.kind, date: reading.wished.date }, ready.receivedDay));
+      if (reading.wished && claimed.source !== "LIEN") await saveWished(tx, job.requestId, wishedWindow({ kind: reading.wished.kind, date: reading.wished.date }, receivedDay));
       await evaluateRequest(tx, job.requestId, deps.now());
       return "LUE";
     }
@@ -92,12 +113,20 @@ export async function runRequestReading(deps: RequestReadDeps, job: { orgId: str
       log("demande_budget_atteint", { orgId: job.orgId, requestId: job.requestId });
       return "A_LIRE_VOUS_MEME";
     }
-    const attempts = ready.r.readAttempts + 1;
-    const delay = RETRY_DELAYS_MS[Math.min(attempts, RETRY_DELAYS_MS.length) - 1] ?? READ_STALE_MS;
-    await finishReading(tx, job.requestId, { kind: "ECHEC", nextRetryAt: new Date(deps.now().getTime() + delay), maxAttempts: MAX_READ_ATTEMPTS });
+    const attempts = claimed.readAttempts + 1;
+    await finishReading(tx, job.requestId, { kind: "ECHEC", nextRetryAt: retryAt(attempts), maxAttempts: MAX_READ_ATTEMPTS });
     log("demande_lecture_echec", { orgId: job.orgId, requestId: job.requestId, attempts, reason: r.ok ? "REPONSE_INVALIDE" : r.reason });
     return attempts >= MAX_READ_ATTEMPTS ? "A_LIRE_VOUS_MEME" : "ECHEC";
-  });
+  }
+}
+
+/** Retire les caractères de contrôle (sauf retour à la ligne et tabulation) de toutes les chaînes d'une valeur. */
+export function withoutControlChars(v: unknown): unknown {
+  // eslint-disable-next-line no-control-regex
+  if (typeof v === "string") return v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+  if (Array.isArray(v)) return v.map(withoutControlChars);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutControlChars(x)]));
+  return v;
 }
 
 /** Rattrapage (toutes les 5 min) : remet en file les demandes restées à lire (file coupée, panne, prise abandonnée). */

@@ -162,4 +162,57 @@ describe("lecture d'une demande", () => {
     // Parcours réel : la fonction des entreprises à traiter la trouve sous SYSTEM.
     expect(await listOrgsWithRequestWork(app.db)).toContain(org.orgId);
   });
+
+  it("prise abandonnée (écriture en échec après l'appel) : reprise comptée, 3 essais au plus, plus de quota vidé", async () => {
+    const { org } = await setup("LireReprise");
+    const id = await insert(org, pasted("Bonjour, une question"));
+    // Simule une lecture prise puis abandonnée (processus tué entre l'appel et l'écriture), trois fois de suite.
+    for (let i = 0; i < 3; i++) {
+      const at = new Date(NOW.getTime() + i * 10 * 60_000);
+      await owner.db.update(clientRequests).set({ readingState: "EN_COURS", readClaimedAt: at, nextRetryAt: null }).where(eq(clientRequests.id, id));
+      const llm = createFakeLlm([final(reading())]);
+      const out = await runRequestReading(deps(llm, new Date(at.getTime() + 6 * 60_000)), { orgId: org.orgId, requestId: id }).catch(() => "ERREUR");
+      if (i < 2) {
+        expect(out).toBe("LUE");
+        await owner.db.update(clientRequests).set({ readingState: "EN_COURS", readClaimedAt: at }).where(eq(clientRequests.id, id));
+      } else expect(out).toBe("A_LIRE_VOUS_MEME");
+    }
+    // Les reprises ne repassent jamais par le quota du jour.
+    const counts = await owner.db.select().from(requestDailyCounts).where(eq(requestDailyCounts.organizationId, org.orgId));
+    expect(counts.reduce((n, c) => n + c.readingCount, 0)).toBe(0);
+  });
+
+  it("caractère nul dans la réponse du modèle : retiré, la demande n'est jamais bloquée « en cours »", async () => {
+    const { org } = await setup("LireNul");
+    const id = await insert(org, pasted("Bonjour"));
+    const llm = createFakeLlm([final(reading({ question: "Quelle\u0000 surface ?", contact: { name: "Jean\u0000 Dupont", email: null, phone: null, address: null } }))]);
+    expect(await runRequestReading(deps(llm), { orgId: org.orgId, requestId: id })).toBe("LUE");
+    const r = await rowOf(id);
+    expect(r.readingState).toBe("LUE");
+    expect(r.contactName).toBe("Jean Dupont");
+  });
+
+  it("écriture qui échoue après l'appel → échec compté dans une transaction neuve, jamais « en cours »", async () => {
+    const { org } = await setup("LireEcriture");
+    const id = await insert(org, pasted("Bonjour"));
+    // Une lecture normale compte ses transactions : la dernière est l'écriture de la lecture. Ici, celle-là échoue
+    // comme si la base était coupée ; la suivante (l'échec compté) passe.
+    const counting = (failAt: number) => {
+      let n = 0;
+      const db = new Proxy(app.db, {
+        get(t, k) {
+          if (k === "transaction") return (...a: Parameters<typeof t.transaction>) => (++n === failAt ? Promise.reject(new Error("base coupée")) : t.transaction(...a));
+          return Reflect.get(t, k);
+        },
+      });
+      return { db, count: () => n };
+    };
+    const dry = counting(-1);
+    expect(await runRequestReading({ db: dry.db, now: () => NOW, llm: createFakeLlm([final(reading())]) }, { orgId: org.orgId, requestId: await insert(org, pasted("Bonjour")) })).toBe("LUE");
+    const { db } = counting(dry.count());
+    const failing = { db, now: () => NOW, llm: createFakeLlm([final(reading())]) };
+    expect(await runRequestReading(failing, { orgId: org.orgId, requestId: id })).toBe("ECHEC");
+    const r = await rowOf(id);
+    expect(r).toMatchObject({ readingState: "A_LIRE", readAttempts: 1, readClaimedAt: null });
+  });
 });
