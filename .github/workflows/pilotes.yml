@@ -1,0 +1,226 @@
+# Installateurs des pilotes (T4.3 1c, ADR-049). Lancé À LA MAIN seulement (onglet Actions > « Installateurs pilotes »
+# > Run workflow), jamais à chaque envoi de code. Mode d'emploi, secrets à créer : docs/pilotes-construction.md.
+name: Installateurs pilotes
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (chiffres seulement, ex. 0.1.0)"
+        required: true
+        default: "0.1.0"
+      windows:
+        description: "Windows (.msi)"
+        type: boolean
+        default: true
+      mac:
+        description: "Mac (.dmg, Apple et Intel)"
+        type: boolean
+        default: true
+      android:
+        description: "Android (.apk signé)"
+        type: boolean
+        default: true
+      iphone:
+        description: "iPhone (envoi à TestFlight : compte Apple requis)"
+        type: boolean
+        default: false
+
+# Lecture seule du dépôt : rien n'est écrit dans git par cette action.
+permissions:
+  contents: read
+
+concurrency:
+  group: installateurs-pilotes
+  cancel-in-progress: false
+
+env:
+  # Adresse de l'API des pilotes : variable du dépôt (Settings > Secrets and variables > Actions > Variables).
+  VITE_API_URL: ${{ vars.TIMBAK_API_URL }}
+  TIMBAK_VERSION: ${{ inputs.version }}
+  TIMBAK_BUILD_NUMBER: ${{ github.run_number }}
+
+jobs:
+  verifier:
+    name: Vérifier la demande
+    runs-on: ubuntu-latest
+    steps:
+      - name: Version et adresse de l'API
+        shell: bash
+        run: |
+          # Version purement numérique (exigée par l'installateur Windows : 255.255.65535 au plus).
+          if ! [[ "$TIMBAK_VERSION" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,5})$ ]] \
+             || (( BASH_REMATCH[1] > 255 || BASH_REMATCH[2] > 255 || BASH_REMATCH[3] > 65535 )); then
+            echo "::error::Version invalide : écrivez trois nombres séparés par des points, par exemple 0.1.0."
+            exit 1
+          fi
+          if [[ "$VITE_API_URL" != https://* ]]; then
+            echo "::error::La variable TIMBAK_API_URL doit commencer par https:// (par exemple https://api.timbak.app)."
+            exit 1
+          fi
+
+  windows:
+    name: Windows (.msi)
+    needs: verifier
+    if: ${{ inputs.windows }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Construire
+        working-directory: apps/desktop
+        run: |
+          node scripts/csp.mjs "$VITE_API_URL" "$TIMBAK_VERSION" > "$RUNNER_TEMP/tauri-pilotes.json"
+          pnpm tauri build --bundles msi --config "$RUNNER_TEMP/tauri-pilotes.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: timbak-windows-${{ inputs.version }}
+          path: apps/desktop/src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+
+  mac:
+    name: Mac (.dmg)
+    needs: verifier
+    if: ${{ inputs.mac }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Construire (une seule application pour les Mac Apple et Intel, signature locale gratuite)
+        working-directory: apps/desktop
+        run: |
+          node scripts/csp.mjs "$VITE_API_URL" "$TIMBAK_VERSION" > "$RUNNER_TEMP/tauri-pilotes.json"
+          pnpm tauri build --target universal-apple-darwin --bundles dmg --config "$RUNNER_TEMP/tauri-pilotes.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: timbak-mac-${{ inputs.version }}
+          path: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  android:
+    name: Android (.apk)
+    needs: verifier
+    if: ${{ inputs.android }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # Capacitor 9 exige Node 24 pour ses commandes (l'API reste sur Node 22).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: pnpm install --frozen-lockfile
+      - name: Application web et projet Android
+        working-directory: apps/mobile
+        run: |
+          pnpm build
+          pnpm exec cap sync android
+      - name: Construire et signer (clé décodée hors du dépôt, effacée à la fin)
+        working-directory: apps/mobile/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Clé de signature Android absente : voir docs/pilotes-construction.md (secrets ANDROID_…)."
+            exit 1
+          fi
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/timbak-pilotes.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          ./gradlew --no-daemon assembleRelease
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: timbak-android-${{ inputs.version }}
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+  iphone:
+    name: iPhone (TestFlight)
+    needs: verifier
+    if: ${{ inputs.iphone }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Xcode 27 ou plus récent (exigé par Capacitor 9)
+        run: |
+          XCODE="$(ls -d /Applications/Xcode_2[7-9]*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$XCODE" ]; then
+            echo "::error::Aucun Xcode 27 sur cette machine GitHub : voir docs/pilotes-construction.md."
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - run: pnpm install --frozen-lockfile
+      - name: Application web et projet iPhone
+        working-directory: apps/mobile
+        run: |
+          pnpm build
+          pnpm exec cap sync ios
+      - name: Archiver, signer et envoyer à TestFlight (clé décodée hors du dépôt, effacée à la fin)
+        working-directory: apps/mobile/ios/App
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_KEY_P8_BASE64" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "::error::Accès App Store Connect absent : voir docs/pilotes-construction.md (secrets ASC_…, variable APPLE_TEAM_ID)."
+            exit 1
+          fi
+          KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$KEY"
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/Timbak.xcarchive" "${AUTH[@]}" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            MARKETING_VERSION="$TIMBAK_VERSION" CURRENT_PROJECT_VERSION="$TIMBAK_BUILD_NUMBER" \
+            archive
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Timbak.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" "${AUTH[@]}"

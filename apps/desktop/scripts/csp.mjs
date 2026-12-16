@@ -9,6 +9,8 @@
  * Policy ») : aucun 'unsafe-inline' ici (il serait annulé par ces nonces, et React pose ses styles par le DOM).
  */
 
+import { pathToFileURL } from "node:url";
+
 /** Adresse de l'API → origine seule ; refuse tout ce qui n'est pas http(s) sans chemin exotique. */
 export function apiOrigin(apiUrl) {
   const u = new URL(apiUrl);
@@ -46,12 +48,18 @@ export function devCspFor(apiUrl) {
     .replace("connect-src 'self'", "connect-src 'self' ws://localhost:1420");
 }
 
-// Ligne de commande : `node scripts/csp.mjs https://api.timbak.app` → configuration à passer à `tauri build --config`.
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const url = process.argv[2];
+/** Configuration à passer à `tauri build --config` : règle de l'API donnée, et version (x.y.z, purement numérique pour le .msi). */
+export function buildConfig(apiUrl, version) {
+  if (version !== undefined && !/^\d{1,3}\.\d{1,3}\.\d{1,5}$/.test(version)) throw new Error(`version invalide : ${version}`);
+  return { ...(version ? { version } : {}), app: { security: { csp: cspFor(apiUrl), devCsp: devCspFor(apiUrl) } } };
+}
+
+// Ligne de commande : `node scripts/csp.mjs https://api.timbak.app [0.1.0]` → configuration pour `tauri build --config`.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [url, version] = process.argv.slice(2);
   if (!url) {
-    console.error("usage : node scripts/csp.mjs <adresse de l'API>");
+    console.error("usage : node scripts/csp.mjs <adresse de l'API> [version]");
     process.exit(2);
   }
-  process.stdout.write(JSON.stringify({ app: { security: { csp: cspFor(url), devCsp: devCspFor(url) } } }));
+  process.stdout.write(JSON.stringify(buildConfig(url, version)));
 }
