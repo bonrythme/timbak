@@ -121,6 +121,15 @@ jobs:
     if: ${{ inputs.android }}
     runs-on: ubuntu-latest
     steps:
+      # Contrôle en premier (message clair, aucune minute perdue) ; seule la présence des secrets est lue ici.
+      - name: Clé de signature présente
+        env:
+          OK: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          if [ "$OK" != "true" ]; then
+            echo "::error::Clé de signature Android absente : voir docs/pilotes-construction.md (secrets ANDROID_…)."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -168,6 +177,15 @@ jobs:
     if: ${{ inputs.iphone }}
     runs-on: macos-latest
     steps:
+      # Contrôle en premier : sans compte Apple (décision de Nicolas : créé plus tard), arrêt immédiat et message clair.
+      - name: Accès App Store Connect présent
+        env:
+          OK: ${{ secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_P8_BASE64 != '' && vars.APPLE_TEAM_ID != '' }}
+        run: |
+          if [ "$OK" != "true" ]; then
+            echo "::error::Accès App Store Connect absent : voir docs/pilotes-construction.md § 4 (secrets ASC_…, variable APPLE_TEAM_ID)."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

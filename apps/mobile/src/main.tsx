@@ -1,6 +1,6 @@
 import { Capacitor } from "@capacitor/core";
 import { Preferences } from "@capacitor/preferences";
-import { App, createCachedTokenStorage, requestPersistentStorage, TOKEN_KEY, type TokenStorage } from "@timbak/ui";
+import { App, createCachedTokenStorage, requestPersistentStorage, storageWithin, TOKEN_KEY, type TokenStorage } from "@timbak/ui";
 import "@timbak/ui/index.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -31,7 +31,8 @@ async function tokenStorage(): Promise<TokenStorage> {
 }
 
 void requestPersistentStorage();
-void tokenStorage().then((storage) =>
+// Jamais d'écran noir : lecture native en panne ou muette plus de 3 s → stockage de la vue web (relecture Fable P1).
+void storageWithin(tokenStorage(), () => window.localStorage, 3000).then((storage) =>
   createRoot(root).render(
     <StrictMode>
       <App apiUrl={apiUrl} storage={storage} canDownload={false} />

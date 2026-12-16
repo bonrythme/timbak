@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TOKEN_KEY } from "./client.js";
-import { ERASE_MARK_KEY, createCachedTokenStorage, type NativeTokenBackend } from "./token-cache.js";
+import { ERASE_MARK_KEY, createCachedTokenStorage, storageWithin, type NativeTokenBackend } from "./token-cache.js";
 
 /* T4.3 1c (ADR-049) : jeton de session gardé par le téléphone (Preferences), lu une fois, servi depuis la mémoire. */
 function mem(init: Record<string, string> = {}) {
@@ -154,5 +154,27 @@ describe("jeton de session gardé par le téléphone", () => {
     s.removeItem("timbak.autre");
     expect(legacy.m.has("timbak.autre")).toBe(false);
     expect(b.writes).toBe(0);
+  });
+});
+
+describe("storageWithin : l'application s'affiche toujours (relecture Fable P1)", () => {
+  it("rend le stockage natif quand il arrive à temps", async () => {
+    const fast = mem();
+    expect(await storageWithin(Promise.resolve(fast), () => mem(), 50)).toBe(fast);
+  });
+  it("retombe sur le repli si la lecture native échoue", async () => {
+    const fallback = mem();
+    expect(await storageWithin(Promise.reject(new Error("pont natif en panne")), () => fallback, 50)).toBe(fallback);
+  });
+  it("retombe sur le repli si la lecture native ne répond jamais", async () => {
+    const fallback = mem();
+    expect(await storageWithin(new Promise(() => undefined), () => fallback, 20)).toBe(fallback);
+  });
+  it("garde un stockage en mémoire si même le repli est illisible", async () => {
+    const s = await storageWithin(Promise.reject(new Error("x")), () => {
+      throw new Error("localStorage interdit");
+    }, 20);
+    s.setItem("k", "v");
+    expect(s.getItem("k")).toBe("v");
   });
 });

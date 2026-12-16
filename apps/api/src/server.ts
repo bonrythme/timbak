@@ -133,7 +133,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   void app.register(cors, {
     origin: deps.config.appOrigins,
-    methods: ["GET", "POST", "PUT"],
+    // DELETE : retrait d'une dépense ou d'un rapprochement (Mes frais), relecture Fable de la PR 1c.
+    methods: ["GET", "POST", "PUT", "DELETE"],
     // En-têtes des envois terrain (ajustement 2 de Nicolas).
     allowedHeaders: ["authorization", "content-type", "x-audio-seconds", "x-report-id", "x-captured-at", "x-duration-ms", "x-document-title", "x-client-id"],
     // T3.2 : l'appareil lit la pause demandée après un 429.

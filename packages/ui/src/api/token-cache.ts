@@ -103,3 +103,33 @@ export async function createCachedTokenStorage(backend: NativeTokenBackend, lega
     };
   }
 }
+
+/**
+ * Relecture Fable P1 : l'application s'affiche toujours. Si le stockage natif ne répond pas à temps ou échoue, on
+ * retombe sur `fallback()` (le stockage de la vue web) ; si celui-ci est lui-même illisible, sur une mémoire vive
+ * (le salarié devra se reconnecter au prochain lancement, mais il n'a pas un écran noir).
+ */
+export async function storageWithin(native: Promise<TokenStorage>, fallback: () => TokenStorage, ms: number): Promise<TokenStorage> {
+  const safeFallback = (): TokenStorage => {
+    try {
+      const s = fallback();
+      s.getItem(TOKEN_KEY);
+      return s;
+    } catch {
+      const m = new Map<string, string>();
+      return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) };
+    }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  try {
+    const won = await Promise.race([native, late]);
+    return won ?? safeFallback();
+  } catch {
+    return safeFallback();
+  } finally {
+    clearTimeout(timer);
+  }
+}

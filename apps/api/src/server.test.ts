@@ -36,13 +36,20 @@ describe("origines des applications (T4.3 1c, ADR-049)", () => {
   afterAll(async () => {
     await t.server.close();
   });
-  const preflight = (origin: string) =>
-    t.server.inject({ method: "OPTIONS", url: "/me", headers: { origin, "access-control-request-method": "GET", "access-control-request-headers": "authorization" } });
+  const preflight = (origin: string, method = "GET") =>
+    t.server.inject({ method: "OPTIONS", url: "/me", headers: { origin, "access-control-request-method": method, "access-control-request-headers": "authorization" } });
 
   it.each(APPS)("%s est acceptée", async (origin) => {
     const res = await preflight(origin);
     expect(res.headers["access-control-allow-origin"]).toBe(origin);
     expect(String(res.headers["access-control-allow-headers"])).toContain("authorization");
+  });
+
+  it("les méthodes utilisées par les écrans sont permises (DELETE : retirer une dépense dans Mes frais)", async () => {
+    for (const method of ["GET", "POST", "PUT", "DELETE"]) {
+      const res = await preflight("tauri://localhost", method);
+      expect(String(res.headers["access-control-allow-methods"])).toContain(method);
+    }
   });
 
   it("une autre origine est refusée (aucune autorisation renvoyée)", async () => {

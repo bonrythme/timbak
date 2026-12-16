@@ -61,14 +61,19 @@ base64 -w0 timbak-pilotes.jks > timbak-pilotes.b64     # sur Mac : base64 -i tim
 
 Ta décision : un compartiment Scaleway **public en mode site web**, qui ne contient **que** la page et les installateurs (aucune donnée). Rien ne tourne sur l'API.
 
+**Attention : tout domaine en `.app` s'ouvre obligatoirement en `https://`** (règle imposée par les navigateurs, sans bouton pour passer outre). Le mode « site web » d'un compartiment ne fournit pas de certificat pour `dl.timbak.app` : il faut placer **Edge Services** de Scaleway devant le compartiment. Edge Services a son propre tarif (à regarder sur la page de prix Scaleway avant d'activer) ; le certificat Let's Encrypt géré par Scaleway est gratuit et se renouvelle seul.
+
 1. Console Scaleway > Object Storage > **Create bucket** : nom `timbak-telechargements`, région **Paris** (`fr-par`), visibilité **publique**.
 2. Onglet **Bucket website** : activer, document d'index `index.html`.
-3. DNS : `dl.timbak.app` en **CNAME** vers l'adresse du site affichée par Scaleway (ligne déjà prévue dans `docs/ops-deploiement.md`).
-4. Déposer `deploy/dl/index.html` (après avoir rempli les tailles et la date) et les fichiers construits, **avec ces noms** :
+3. Onglet **Edge Services** du compartiment : activer, puis **domaine personnalisé** `dl.timbak.app`.
+4. DNS : `dl.timbak.app` en **CNAME** vers l'adresse Edge Services affichée par Scaleway (ligne prévue dans `docs/ops-deploiement.md`). Une fois le CNAME en place, choisir le certificat **Let's Encrypt** géré (l'option n'apparaît qu'avec un CNAME correct).
+5. Déposer `deploy/dl/index.html` (après avoir rempli les tailles et la date) et les fichiers construits, **avec ces noms** :
    - `Timbak-Windows.msi`
    - `Timbak-Mac.dmg`
    - `Timbak-Android.apk`
-5. Vérifier dans un navigateur : la page s'affiche, les 3 liens téléchargent.
+6. Vérifier dans un navigateur : `https://dl.timbak.app` s'ouvre **sans avertissement de sécurité**, la page s'affiche, les 3 liens téléchargent.
+
+Si tu préfères ne pas activer Edge Services, le repli est de donner aux pilotes l'adresse `https://…` propre au compartiment (affichée dans l'onglet « Bucket website ») au lieu de `dl.timbak.app`.
 
 La page dit aux moteurs de recherche de ne pas l'indexer (`noindex`). Si tu préfères que l'action dépose elle-même les fichiers plus tard, il faudra une clé Scaleway limitée à ce seul compartiment : on en reparlera, ce n'est pas fait.
 

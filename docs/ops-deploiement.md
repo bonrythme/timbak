@@ -68,7 +68,7 @@ age-keygen -o cle-test.txt      # affiche « Public key: age1… »
 | `api.timbak.app` | A (et AAAA si IPv6) | adresse publique de `timbak-prod` |
 | `demandes.timbak.app` | MX | les deux serveurs de réception indiqués par Brevo (`inbound1…`, `inbound2…`) |
 | `timbak.app` | TXT / CNAME | enregistrements d'expéditeur donnés par Brevo (SPF, DKIM, DMARC) pour `ne-pas-repondre@timbak.app` |
-| `dl.timbak.app` | CNAME | compartiment Scaleway `timbak-telechargements` en mode site web (voir `docs/pilotes-construction.md`) |
+| `dl.timbak.app` | CNAME | adresse **Edge Services** placée devant le compartiment `timbak-telechargements` (HTTPS obligatoire sur `.app`, voir `docs/pilotes-construction.md` § 3) |
 
 ---
 
