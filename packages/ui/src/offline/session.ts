@@ -5,6 +5,7 @@ import { createMemoryOfflineStore } from "./memory-store.js";
 import { lockScope, openScope, ScopeLocked, sweepLockedScopes, unlockScope } from "./scopes.js";
 import type { OfflineStore, ScopedStore } from "./store.js";
 import { createSyncEngine, type SyncEngine } from "./sync.js";
+import { frTimeIn } from "../screens/quotes/quote-label.js";
 
 /*
  * T3.2 (ADR-039) — la session hors-ligne d'une personne connectée : sa base, le moteur de synchronisation,
@@ -212,10 +213,9 @@ export async function readThrough<T>(session: OfflineSession | null, key: string
   }
 }
 
-/** « Hors connexion — dernières infos du 14:05 ». */
-export function offlineBanner(fetchedAt: number): string {
-  const d = new Date(fetchedAt);
-  return `Hors connexion — dernières infos du ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+/** « Hors connexion — dernières infos du 14:05 », au fuseau de l'entreprise (T4.3 1c). */
+export function offlineBanner(fetchedAt: number, timeZone: string): string {
+  return `Hors connexion — dernières infos du ${frTimeIn(new Date(fetchedAt).toISOString(), timeZone)}`;
 }
 
 /** Réseau présent d'après l'appareil (événements online / offline). Un envoi qui échoue reste la vraie preuve. */

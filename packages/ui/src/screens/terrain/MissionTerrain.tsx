@@ -5,13 +5,15 @@ import { Mark } from "../../components/brand.js";
 import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
 import { fieldMissionKey, offlineBanner, readThrough, useRefreshWhenOnline, type OfflineSession } from "../../offline/session.js";
 import { CaptureButtons } from "./CaptureButtons.js";
-import { deviceDay, earlierLabel, sentLabel } from "./terrain-label.js";
+import { earlierLabel, orgDay, sentLabel } from "./terrain-label.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 /*
  * Écran unique du salarié (T3.1, § 4.2) : libellé du métier, titre, lieu, contact (lien d'appel), étapes, consignes,
  * ses envois du jour, puis Photo et Vocal en bas. Textes en #FFFFFF / #E3E3E3 seulement (contraste ≥ 7:1).
  */
 export function MissionTerrain(props: { api: ApiClient; offline: OfflineSession; id: string; userName: string; closedNotice: string; onBack: (closed?: boolean) => void; showBack: boolean }) {
+  const tz = useOrgTimeZone();
   const [m, setM] = useState<FieldMissionDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [closed, setClosed] = useState(false);
@@ -43,8 +45,8 @@ export function MissionTerrain(props: { api: ApiClient; offline: OfflineSession;
     setM((x) => (x ? { ...x, myReports: [r, ...x.myReports.filter((y) => y.id !== r.id)] } : x));
   }
 
-  const today = deviceDay(new Date().toISOString());
-  const s = m ? summarizeReports(m.myReports, today, deviceDay) : null;
+  const today = orgDay(new Date().toISOString(), tz);
+  const s = m ? summarizeReports(m.myReports, today, (iso) => orgDay(iso, tz)) : null;
   const earlier = s ? earlierLabel(s.earlier) : null;
 
   return (
@@ -56,7 +58,7 @@ export function MissionTerrain(props: { api: ApiClient; offline: OfflineSession;
         </p>
         <p className="text-base text-text-body">{props.userName}</p>
       </div>
-      {since !== null && <p role="status" className="text-base text-text-primary">{offlineBanner(since)}</p>}
+      {since !== null && <p role="status" className="text-base text-text-primary">{offlineBanner(since, tz)}</p>}
       {error && <p role="alert" className="text-base text-text-primary">{error}</p>}
       {closed && (
         <>
@@ -71,7 +73,7 @@ export function MissionTerrain(props: { api: ApiClient; offline: OfflineSession;
           <section className="flex flex-col gap-2 rounded-[20px] bg-chrome-surface p-5">
             <p className="text-base text-text-body">{m.label}</p>
             <h1 className="text-2xl font-semibold text-text-primary">{m.title}</h1>
-            {terrainWhen(m) && <p className="amount text-base font-semibold text-text-primary">{terrainWhen(m)}</p>}
+            {terrainWhen(m, tz) && <p className="amount text-base font-semibold text-text-primary">{terrainWhen(m, tz)}</p>}
             {m.place && <p className="whitespace-pre-line text-base text-text-body">{m.place}</p>}
             {(m.contactName || m.contactPhone) && (
               <p className="text-base text-text-body">
@@ -108,7 +110,7 @@ export function MissionTerrain(props: { api: ApiClient; offline: OfflineSession;
               <ul className="flex flex-wrap gap-x-4 gap-y-1 text-base text-text-body">
                 {s.today.map((r) => (
                   <li key={r.id} className="tabular-nums">
-                    ✓ {sentLabel(r)}
+                    ✓ {sentLabel(r, tz)}
                   </li>
                 ))}
               </ul>

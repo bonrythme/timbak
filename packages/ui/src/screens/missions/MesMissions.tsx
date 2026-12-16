@@ -8,9 +8,11 @@ import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { Page } from "../../components/Page.js";
 import { frDate } from "../quotes/quote-label.js";
 import { missionStatusLabel, missionTexts, reportCountLabel } from "./missions-label.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 /** Mes chantiers (T3.1) : En cours / Terminés, un seul bouton principal « Nouveau chantier ». */
 export function MesMissions(props: { api: ApiClient; offline?: OfflineSession | null; pack: TradePack | null; refreshKey: number; onOpen: (id: string) => void; onCreate: () => void; onBack: () => void }) {
+  const tz = useOrgTimeZone();
   const t = missionTexts(props.pack);
   const [state, setState] = useState<"OPEN" | "CLOSED">("OPEN");
   const [rows, setRows] = useState<AdminMissionDTO[] | null>(null);
@@ -61,7 +63,7 @@ export function MesMissions(props: { api: ApiClient; offline?: OfflineSession | 
         </>
       }
     >
-      {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt)}</Message>}
+      {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt, tz)}</Message>}
       <div role="tablist" className="flex gap-2">
         {tab("OPEN", "En cours")}
         {tab("CLOSED", t.feminine ? "Terminées" : "Terminés")}

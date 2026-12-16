@@ -15,13 +15,16 @@ import { prefilledQuoteText, suggestionTag, undoLabel } from "./report-text.js";
 import { SuggestionCard } from "./SuggestionCard.js";
 import { RangerPhoto, type PhotoTarget } from "./RangerPhoto.js";
 import { photoTargets } from "../folders/folders-text.js";
+import { frTimeIn } from "../quotes/quote-label.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 /** Relecture du fil tant qu'un vocal attend d'être mis par écrit (toutes les 5 s, 10 min au plus). */
 const POLL_MS = 5000;
 const POLL_MAX = 120;
 
-const dayOf = (iso: string) => new Date(iso).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
-const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+/** Jour et heure d'une remontée au fuseau de l'entreprise (T4.3 1c), pas de l'ordinateur. */
+const dayOf = (iso: string, timeZone: string) => new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone }).format(new Date(iso));
+const timeOf = (iso: string, timeZone: string) => frTimeIn(iso, timeZone);
 
 /** Vignette ou lecteur d'une remontée : fichier lu avec la session, jamais par une adresse publique. */
 function ReportMedia(props: { api: ApiClient; missionId: string; report: AdminReportDTO; big: boolean; onBig: (big: boolean) => void }) {
@@ -81,6 +84,7 @@ export function FicheMission(props: {
   /** T3.3 étape 2 : ouvrir un dossier administratif pour le client de cette mission. */
   onOpenFolder?: (m: AdminMissionDTO) => void;
 }) {
+  const tz = useOrgTimeZone();
   const t = missionTexts(props.pack);
   const [m, setM] = useState<AdminMissionDTO | null>(null);
   const [reports, setReports] = useState<AdminReportDTO[]>([]);
@@ -267,7 +271,7 @@ export function FicheMission(props: {
   const reopen = reopenTarget(m);
   const days: { day: string; items: AdminReportDTO[] }[] = [];
   for (const r of reports) {
-    const d = dayOf(r.capturedAt);
+    const d = dayOf(r.capturedAt, tz);
     const last = days.at(-1);
     if (last && last.day === d) last.items.push(r);
     else days.push({ day: d, items: [r] });
@@ -383,7 +387,7 @@ export function FicheMission(props: {
       }
     >
       {error && <Message tone="warning">{error}</Message>}
-      {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt)}</Message>}
+      {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt, tz)}</Message>}
       {cachedAt !== null && <p className="text-base text-text-body">Il faut du réseau pour voir les envois.</p>}
       <section className="flex flex-col gap-3" aria-label="Remontées">
         <h2 className="text-base font-semibold text-text-primary">Remontées</h2>
@@ -395,7 +399,7 @@ export function FicheMission(props: {
               {d.items.map((r) => (
                 <li key={r.id} data-report={r.kind} className={`flex min-w-0 flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-3 ${fullWidth(r) ? "col-span-full" : ""}`}>
                   <span className="text-base text-text-body">
-                    {r.kind === "PHOTO" ? "Photo" : <>Vocal <span className="amount">{durationLabel(r.durationMs)}</span></>} · {r.authorName} · <span className="amount">{timeOf(r.capturedAt)}</span>
+                    {r.kind === "PHOTO" ? "Photo" : <>Vocal <span className="amount">{durationLabel(r.durationMs)}</span></>} · {r.authorName} · <span className="amount">{timeOf(r.capturedAt, tz)}</span>
                   </span>
                   <ReportMedia api={props.api} missionId={m.id} report={r} big={bigPhoto === r.id} onBig={(on) => setBigPhoto(on ? r.id : null)} />
                   {r.kind === "PHOTO" && !r.purged && <RangerPhoto api={props.api} missionId={m.id} reportId={r.id} targets={targets} onFiled={() => setFiled((n) => n + 1)} onOpenChange={(open) => setFiling(open ? r.id : null)} />}

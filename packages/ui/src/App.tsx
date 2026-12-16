@@ -97,6 +97,7 @@ import { MissionTerrain } from "./screens/terrain/MissionTerrain.js";
 import { Reglages, type ReglageId } from "./screens/Reglages.js";
 import { CommandPalette } from "./shell/CommandPalette.js";
 import { einvoiceIsConnected, leavesSettings, microProfile, type MicroProfile } from "./shell/facts.js";
+import { OrgTimeZoneContext, orgTimeZoneOf } from "./lib/org-time-zone.js";
 import { LayoutContext, useWide, type Layout } from "./shell/layout.js";
 import { activeNav, navModel, type NavId } from "./shell/nav.js";
 import { quickActions, type QuickActionId } from "./shell/palette.js";
@@ -1003,6 +1004,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
       const home = await api.home().catch(() => null);
       homeAt.current = Date.now();
       const fresh = await api.me();
+      // Fuseau, nom, métier relus (T4.3 1c) : le contexte suit chaque lecture de /me.
+      setMe(fresh);
       if (nav.stale()) return;
       setView({ name: "accueil", me: fresh, onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, newRequests, refused, missingEmail, reports, home });
     } catch (e) {
@@ -1094,6 +1097,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
     if (me?.role === "ADMIN" && offlineSince === null && leavesSettings(prev, view.name)) void refreshShellFacts();
   }, [view.name]);
   return (
+    <OrgTimeZoneContext.Provider value={orgTimeZoneOf(me)}>
     <LayoutContext.Provider value={layoutKind}>
       <Shell
         nav={
@@ -1135,6 +1139,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
       </Shell>
       <BandeauAnnuler scheduled={scheduled} message={message} onCancel={(id) => void cancelScheduled(id)} onElapsed={elapsed} offsetLeft={shellOn} />
     </LayoutContext.Provider>
+    </OrgTimeZoneContext.Provider>
   );
 
   function openPalette() {

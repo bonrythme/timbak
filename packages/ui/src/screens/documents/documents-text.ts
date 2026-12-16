@@ -1,5 +1,5 @@
 import type { ExternalDocState, ImportRefusal } from "@timbak/shared";
-import { frDateParis, frTimeParis } from "../quotes/quote-label.js";
+import { frDateIn, frTimeIn } from "../quotes/quote-label.js";
 
 /** Textes des documents à signer (T3.3 étape 1) : simples, sans terme technique. */
 export const DOC_TEXT = {
@@ -106,8 +106,8 @@ export function signErrorText(code: string): string {
   }
 }
 
-export function versionLabel(v: { seq: number; placementCount: number; signedAt: string | null }): string {
+export function versionLabel(v: { seq: number; placementCount: number; signedAt: string | null }, timeZone: string): string {
   if (v.seq === 0) return "Original";
-  const when = v.signedAt ? `${frDateParis(v.signedAt)} à ${frTimeParis(v.signedAt)}` : "";
+  const when = v.signedAt ? `${frDateIn(v.signedAt, timeZone)} à ${frTimeIn(v.signedAt, timeZone)}` : "";
   return `Version ${v.seq} · ${v.placementCount} bloc${v.placementCount > 1 ? "s" : ""}${when ? ` · ${when}` : ""}`;
 }

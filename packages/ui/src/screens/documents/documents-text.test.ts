@@ -29,8 +29,9 @@ describe("textes des documents à signer", () => {
   });
 
   it("historique : original, puis versions avec le nombre de blocs", () => {
-    expect(versionLabel({ seq: 0, placementCount: 0, signedAt: null })).toBe("Original");
-    expect(versionLabel({ seq: 2, placementCount: 1, signedAt: "2026-12-15T10:00:00Z" })).toMatch(/^Version 2 · 1 bloc · /);
-    expect(versionLabel({ seq: 3, placementCount: 4, signedAt: "2026-12-15T10:00:00Z" })).toMatch(/· 4 blocs ·/);
+    expect(versionLabel({ seq: 0, placementCount: 0, signedAt: null }, "Europe/Paris")).toBe("Original");
+    expect(versionLabel({ seq: 2, placementCount: 1, signedAt: "2026-12-15T10:00:00Z" }, "Europe/Paris")).toBe("Version 2 · 1 bloc · 15/12/2026 à 11:00");
+    expect(versionLabel({ seq: 2, placementCount: 1, signedAt: "2026-12-15T10:00:00Z" }, "Indian/Reunion")).toBe("Version 2 · 1 bloc · 15/12/2026 à 14:00");
+    expect(versionLabel({ seq: 3, placementCount: 4, signedAt: "2026-12-15T10:00:00Z" }, "Europe/Paris")).toMatch(/· 4 blocs ·/);
   });
 });

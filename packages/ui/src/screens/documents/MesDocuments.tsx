@@ -5,11 +5,13 @@ import { Button } from "../../components/shadcn/button.js";
 import { Input } from "../../components/shadcn/input.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
-import { frDateParis } from "../quotes/quote-label.js";
+import { frDateIn } from "../quotes/quote-label.js";
 import { DOC_TEXT, docStateLabel } from "./documents-text.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 /** « Documents signés » (T3.3) : plus récent en haut, recherche par nom, états en mots, [Ranger] (rien n'est supprimé). */
 export function MesDocuments(props: { api: ApiClient; refreshKey: number; onOpen: (id: string) => void; onNew: () => void; onBack: () => void }) {
+  const tz = useOrgTimeZone();
   const [archived, setArchived] = useState(false);
   const [q, setQ] = useState("");
   const [list, setList] = useState<ExternalDocumentListItemDto[] | null>(null);
@@ -56,7 +58,7 @@ export function MesDocuments(props: { api: ApiClient; refreshKey: number; onOpen
             <button type="button" onClick={() => props.onOpen(d.id)} className="flex min-h-12 min-w-0 flex-1 flex-col gap-1 rounded-[16px] border border-[var(--border-card)] bg-chrome-surface px-4 py-3 text-left hover:bg-chrome-hover">
               <span className="truncate text-base font-semibold text-text-primary">{d.title}</span>
               <span className="text-base text-text-body">
-                <span className={TONE_CLASS[d.state === "IMPORTE" ? "neutral" : "ok"]}>{docStateLabel(d.state)}</span> · {frDateParis(d.updatedAt)}
+                <span className={TONE_CLASS[d.state === "IMPORTE" ? "neutral" : "ok"]}>{docStateLabel(d.state)}</span> · {frDateIn(d.updatedAt, tz)}
                 {d.clientName ? ` · ${d.clientName}` : ""}
               </span>
             </button>

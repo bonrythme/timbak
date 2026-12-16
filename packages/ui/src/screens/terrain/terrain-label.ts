@@ -1,18 +1,21 @@
 import type { FieldReportKind } from "@timbak/shared";
 import { durationLabel } from "../missions/missions-label.js";
+import { dateIn } from "../planning/planning-text.js";
+import { frTimeIn } from "../quotes/quote-label.js";
 
 /* Textes du Mode Terrain (T3.1) : courts, en blanc ou gris clair seulement à l'écran. */
 
-/** Jour du téléphone (le salarié est sur place), « 2026-12-15 ». */
-export function deviceDay(iso: string): string {
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+/**
+ * Jour au fuseau de l'entreprise, « 2026-12-15 » (T4.3 1c, choix de Nicolas du 16/12) : le salarié et son dirigeant
+ * voient le même « aujourd'hui », quel que soit le réglage du téléphone.
+ */
+export function orgDay(iso: string, timeZone: string): string {
+  return dateIn(iso, timeZone);
 }
 
-/** « Photo 06:29 », « Vocal 0:02 · 06:29 » (durée puis heure de prise, à l'heure du téléphone). */
-export function sentLabel(r: { kind: FieldReportKind; capturedAt: string; durationMs: number | null }): string {
-  const d = new Date(r.capturedAt);
-  const time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+/** « Photo 06:29 », « Vocal 0:02 · 06:29 » (durée puis heure de prise, au fuseau de l'entreprise). */
+export function sentLabel(r: { kind: FieldReportKind; capturedAt: string; durationMs: number | null }, timeZone: string): string {
+  const time = frTimeIn(r.capturedAt, timeZone);
   return r.kind === "VOCAL" ? `Vocal ${durationLabel(r.durationMs)} · ${time}` : `Photo ${time}`;
 }
 

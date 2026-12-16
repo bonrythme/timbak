@@ -210,3 +210,27 @@ test("T4.4 : le Mode Terrain garde ses couleurs, ses 2 boutons et son contraste 
   expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
   expect(errors.filter((e) => !/ERR_INTERNET_DISCONNECTED|Failed to fetch|net::/.test(e))).toEqual([]);
 });
+
+test.describe("T4.3 1c : téléphone réglé sur Paris, entreprise à La Réunion", () => {
+  test.use({ timezoneId: "Europe/Paris" });
+  test("le Mode Terrain montre l'heure de l'entreprise (comme son dirigeant), pas celle du téléphone", async ({ page, request }) => {
+    test.setTimeout(60_000);
+    const errors = watchErrors(page);
+    const { headers, karim } = await adminWithMission(request);
+    const answers = { territory: "REUNION", isMicro: true, microActivity: "VENTE", cfpCategory: "ARTISAN", vlOption: false, activityStart: "2025-03-01", chargesVat: "YES", declarationPeriod: "TRIMESTRIELLE", secondMicroActivity: null };
+    const preview = await (await request.post(`${API}/company/tax-settings/preview`, { headers, data: answers })).json();
+    expect((await request.post(`${API}/company/tax-settings`, { headers, data: { answers, rates: preview.rates } })).ok()).toBe(true);
+
+    await pair(page, karim.code);
+    await expect(page.getByRole("heading", { name: "Salle de bain Martin" })).toBeVisible();
+    await page.getByLabel("Prendre une photo").setInputFiles({ name: "photo.jpg", mimeType: "image/jpeg", buffer: await bigJpeg(page) });
+    const line = page.getByRole("region", { name: "Envoyé aujourd'hui" }).getByText(/✓ Photo \d\d:\d\d/);
+    await expect(line).toBeVisible({ timeout: 10_000 });
+    const shown = (await line.innerText()).match(/\d\d:\d\d/)![0];
+    // Heure de La Réunion (à une minute près), jamais celle de Paris (3 heures d'écart).
+    const reunion = [0, 60_000].map((ago) => new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Indian/Reunion" }).format(new Date(Date.now() - ago)));
+    expect(reunion).toContain(shown);
+    await shot(page, "terrain-fuseau-reunion");
+    expect(errors).toEqual([]);
+  });
+});

@@ -5,9 +5,10 @@ import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { Page } from "../../components/Page.js";
 import { Message } from "../onboarding/common.js";
-import { frDate, frDateParis, frTimeParis, quoteStateLabel } from "./quote-label.js";
+import { frDate, frDateIn, frTimeIn, quoteStateLabel } from "./quote-label.js";
 import { QuoteBody } from "./QuoteBody.js";
 import { depositStateLabel } from "../invoices/invoice-label.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 type Confirm = "accept-expired" | "refuse" | "correct" | "cancel" | null;
 
@@ -44,6 +45,7 @@ export function DevisSigne(props: {
   onBack: () => void;
   backLabel?: string | undefined;
 }) {
+  const tz = useOrgTimeZone();
   const q = props.quote;
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [busy, setBusy] = useState(false);
@@ -143,7 +145,7 @@ export function DevisSigne(props: {
           <div className="flex flex-col gap-1">
             {q.signedAt && (
               <p className="amount text-base text-text-body">
-                Signé le {frDateParis(q.signedAt)}
+                Signé le {frDateIn(q.signedAt, tz)}
                 {q.validUntil ? ` · valable jusqu'au ${frDate(q.validUntil)}` : ""}
               </p>
             )}
@@ -153,7 +155,7 @@ export function DevisSigne(props: {
             ) : (
               q.lastEmail && (
                 <p className="amount text-base text-status-success">
-                  Envoyé le {frDateParis(q.lastEmail.at)} à {frTimeParis(q.lastEmail.at)} à {q.lastEmail.to}
+                  Envoyé le {frDateIn(q.lastEmail.at, tz)} à {frTimeIn(q.lastEmail.at, tz)} à {q.lastEmail.to}
                 </p>
               )
             )}

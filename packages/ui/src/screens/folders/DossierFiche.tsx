@@ -7,8 +7,9 @@ import { Label } from "../../components/shadcn/label.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { Page } from "../../components/Page.js";
-import { frDateParis } from "../quotes/quote-label.js";
+import { frDateIn } from "../quotes/quote-label.js";
 import { ACCEPT_LABEL, FOLDER_TEXT, aiLabel, folderErrorText, folderStateLabel, pieceStatusLabel } from "./folders-text.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 const selectClass = "min-h-12 w-full rounded-[16px] border border-[var(--border-card)] bg-chrome-surface px-4 text-base text-text-primary";
 const codeOf = (e: unknown) => (typeof e === "object" && e !== null && "code" in e ? String((e as { code: unknown }).code) : "");
@@ -32,6 +33,7 @@ export function DossierFiche(props: {
   onCompleteCompany: () => void;
   onBack: () => void;
 }) {
+  const tz = useOrgTimeZone();
   const [f, setF] = useState<FolderDto | null>(null);
   const [error, setError] = useState<{ text: string; identity: boolean } | null>(null);
   const [notice, setNotice] = useState<string | null>(props.notice ?? null);
@@ -155,7 +157,7 @@ export function DossierFiche(props: {
       aside={
         <>
           <p className="text-base text-text-body">
-            {f.clientName} · <span className={TONE_CLASS[state.tone]}>{state.text}</span> · ouvert le {frDateParis(f.openedAt)}
+            {f.clientName} · <span className={TONE_CLASS[state.tone]}>{state.text}</span> · ouvert le {frDateIn(f.openedAt, tz)}
           </p>
           {!f.archived && (
             <section className="flex flex-col gap-1 rounded-[16px] border border-[var(--border-card)] p-4 text-base" aria-label="Lien de dépôt">
@@ -165,8 +167,8 @@ export function DossierFiche(props: {
                 <p className="text-status-pending">{folderErrorText("LIEN_EXPIRE")}</p>
               ) : (
                 <p className="text-text-body">
-                  {FOLDER_TEXT.linkUntil} {frDateParis(f.link.expiresAt)}
-                  {f.firstLinkSharedAt ? ` · ${FOLDER_TEXT.firstShared.toLowerCase()} ${frDateParis(f.firstLinkSharedAt)}` : ""}
+                  {FOLDER_TEXT.linkUntil} {frDateIn(f.link.expiresAt, tz)}
+                  {f.firstLinkSharedAt ? ` · ${FOLDER_TEXT.firstShared.toLowerCase()} ${frDateIn(f.firstLinkSharedAt, tz)}` : ""}
                 </p>
               )}
               {!f.clientHasEmail && f.firstLinkSharedAt === null && <p className="text-text-muted">{FOLDER_TEXT.noEmail}</p>}

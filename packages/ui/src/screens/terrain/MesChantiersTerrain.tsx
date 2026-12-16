@@ -5,13 +5,15 @@ import { Mark } from "../../components/brand.js";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { FIELD_MISSIONS_KEY, offlineBanner, readThrough, useOfflineTick, useRefreshWhenOnline, type OfflineSession } from "../../offline/session.js";
 import { pendingLabel } from "./terrain-label.js";
-import { deviceDay } from "./terrain-label.js";
+import { orgDay } from "./terrain-label.js";
+import { useOrgTimeZone } from "../../lib/org-time-zone.js";
 
 /**
  * Accueil du salarié (T3.1, § 4.1) : ses missions ouvertes, aujourd'hui d'abord (date du téléphone). S'il n'en a
  * qu'une, elle s'ouvre directement (au premier chargement seulement).
  */
 export function MesChantiersTerrain(props: { api: ApiClient; offline: OfflineSession | null; userName: string; list: string; none: string; autoOpen: boolean; onOpen: (id: string, only: boolean) => void; onLogout: () => void }) {
+  const tz = useOrgTimeZone();
   const [rows, setRows] = useState<FieldMissionDTO[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [since, setSince] = useState<number | null>(null);
@@ -35,7 +37,7 @@ export function MesChantiersTerrain(props: { api: ApiClient; offline: OfflineSes
         if (!alive) return;
         setSince(fromCache ? fetchedAt : null);
         // T4.1 : une liste gardée avant la mise à jour n'a pas encore l'heure ni la durée.
-        const sorted = sortFieldMissions(r.map((x) => fieldMissionFromCache(x) ?? x), deviceDay(new Date().toISOString()));
+        const sorted = sortFieldMissions(r.map((x) => fieldMissionFromCache(x) ?? x), orgDay(new Date().toISOString(), tz));
         if (sorted.length === 1 && props.autoOpen && refresh === 0) return props.onOpen(sorted[0]!.id, true);
         setRows(sorted);
       })
@@ -55,7 +57,7 @@ export function MesChantiersTerrain(props: { api: ApiClient; offline: OfflineSes
         <p className="text-base text-text-body">{props.userName}</p>
       </div>
       <h1 className="text-3xl font-semibold text-text-primary">{props.list}</h1>
-      {since !== null && <p role="status" className="text-base text-text-primary">{offlineBanner(since)}</p>}
+      {since !== null && <p role="status" className="text-base text-text-primary">{offlineBanner(since, tz)}</p>}
       {pendingLabel(pending) && (
         <p role="status" className="flex items-center gap-2 text-base text-text-primary tabular-nums">
           <span aria-hidden className="inline-block size-3 rounded-full bg-status-pending" />
@@ -70,7 +72,7 @@ export function MesChantiersTerrain(props: { api: ApiClient; offline: OfflineSes
             <button type="button" onClick={() => props.onOpen(m.id, false)} className="flex min-h-16 w-full flex-col gap-1 rounded-[20px] bg-chrome-surface px-5 py-4 text-left">
               <span className="text-lg font-semibold text-text-primary">{m.title}</span>
               {m.place && <span className="text-base text-text-body">{m.place.split("\n")[0]}</span>}
-              <span className="text-base text-text-body">{terrainWhen(m) ?? "Sans date"}</span>
+              <span className="text-base text-text-body">{terrainWhen(m, tz) ?? "Sans date"}</span>
             </button>
           </li>
         ))}
