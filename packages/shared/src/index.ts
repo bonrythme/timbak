@@ -23,3 +23,4 @@ export * from "./folders/index.js";
 export * from "./classeur/index.js";
 export * from "./zip/index.js";
 export * from "./planning/index.js";
+export * from "./requests/index.js";

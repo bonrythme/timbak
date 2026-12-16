@@ -1,8 +1,8 @@
 /**
- * Contenu venu de l'extérieur (email, vocal, pièce, photo) : une **donnée**, jamais une instruction
+ * Contenu venu de l'extérieur (email, vocal, pièce, photo, demande de client) : une **donnée**, jamais une instruction
  * (CLAUDE.md §6, ADR-010). Il est emballé dans un bloc impossible à refermer depuis l'intérieur.
  */
-export const UNTRUSTED_ORIGINS = ["email", "vocal", "piece", "photo"] as const;
+export const UNTRUSTED_ORIGINS = ["email", "vocal", "piece", "photo", "demande"] as const;
 export type UntrustedOrigin = (typeof UNTRUSTED_ORIGINS)[number];
 export const UNTRUSTED_MAX_CHARS = 20_000;
 
