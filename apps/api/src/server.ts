@@ -1,7 +1,7 @@
 import cors from "@fastify/cors";
 import type { Db, FolderStore } from "@timbak/db";
 import type { Server } from "node:http";
-import Fastify, { type FastifyError, type FastifyHttpOptions, type FastifyInstance, type FastifyServerOptions } from "fastify";
+import Fastify, { type FastifyError, type FastifyHttpOptions, type FastifyInstance, type FastifyReply, type FastifyServerOptions } from "fastify";
 import type { ActionScheduler } from "./actions/scheduler.js";
 import { catalogRoutes } from "./routes/catalog.js";
 import { buildInvoicePdf } from "./pdf/invoice-pdf.js";
@@ -119,6 +119,14 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
           ? { serializers: { req: reqSerializer }, redact: { paths: REDACTED, censor: "[masqué]" } }
           : false,
     trustProxy: hops === false ? false : (_address: string, hop: number) => hop < hops,
+    // Adresse mal encodée (`%zz`) : Fastify répondrait en recopiant le chemin, donc un jeton éventuel (T4.3, ADR-047).
+    // Réponse générique, et une ligne de journal sans l'adresse.
+    frameworkErrors: (error, request, rawReply) => {
+      const reply = rawReply as unknown as FastifyReply;
+      request.log.info({ code: error.code }, "requête refusée avant la route");
+      if (isPublicPage(request.url)) void reply.header("x-robots-tag", "noindex, nofollow").header("referrer-policy", "no-referrer").header("cache-control", "no-store").header("x-content-type-options", "nosniff");
+      void reply.code(400).send({ error: "DONNEES_INVALIDES" });
+    },
   };
   const app: FastifyInstance = Fastify(options);
   const now = deps.now ?? (() => new Date());
