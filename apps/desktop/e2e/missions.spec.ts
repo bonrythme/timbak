@@ -69,7 +69,7 @@ test("devis accepté → chantier prérempli sans prix → salarié assigné →
   const feed = page.getByRole("region", { name: "Remontées" });
   await expect(feed.getByRole("img", { name: "Photo de Karim" })).toBeVisible();
   await expect(feed.getByLabel("Vocal de Karim")).toBeVisible();
-  await expect(feed.getByText(/Vocal 0:35/)).toBeVisible();
+  await expect(feed.getByText("0:00 / 0:35")).toBeVisible();
   expect(await page.locator("main").innerText()).not.toMatch(FORBIDDEN_WORDS);
   await shot(page, "desktop-02-fiche");
 

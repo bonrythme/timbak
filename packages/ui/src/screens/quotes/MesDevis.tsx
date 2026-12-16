@@ -7,6 +7,7 @@ import type { LocalDraft } from "../../offline/store.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { Page } from "../../components/Page.js";
 import { quoteStateLabel } from "./quote-label.js";
 
 /** Mes devis (T2.2) : plus récent en haut, un seul bouton principal « Nouveau devis » ; « Dicter un devis » à côté (T2.2 étape 2). */
@@ -80,7 +81,28 @@ export function MesDevis(props: {
   }
 
   return (
-    <StepScreen step={null} title="Mes devis">
+    <Page
+      title="Mes devis"
+      primary={
+          <Button onClick={() => void create()} disabled={busy}>
+            Nouveau devis
+          </Button>
+      }
+      actions={
+        <>
+          <Button variant="secondary" onClick={props.onDictate} disabled={busy || !online}>
+            Dicter un devis
+          </Button>
+          {!online && <p className="text-base text-text-body">Il faut du réseau pour dicter un devis.</p>}
+          <Button variant="link" onClick={props.onSettings}>
+            Réglages des devis
+          </Button>
+          <Button variant="secondary" onClick={props.onBack}>
+            Retour à l'accueil
+          </Button>
+        </>
+      }
+    >
       {cachedAt !== null && <Message tone="warning">{offlineBanner(cachedAt)}</Message>}
       {offline.volatile && <Message tone="warning">Hors-ligne indisponible sur cet appareil : sans réseau, un brouillon n'est gardé que tant que l'application reste ouverte.</Message>}
       {error && <Message tone="warning">{error}</Message>}
@@ -107,22 +129,7 @@ export function MesDevis(props: {
           );
         })}
       </ul>
-      <BottomActions>
-        <Button onClick={() => void create()} disabled={busy}>
-          Nouveau devis
-        </Button>
-        <Button variant="secondary" onClick={props.onDictate} disabled={busy || !online}>
-          Dicter un devis
-        </Button>
-        {!online && <p className="text-base text-text-body">Il faut du réseau pour dicter un devis.</p>}
-        <Button variant="link" onClick={props.onSettings}>
-          Réglages des devis
-        </Button>
-        <Button variant="secondary" onClick={props.onBack}>
-          Retour à l'accueil
-        </Button>
-      </BottomActions>
-    </StepScreen>
+    </Page>
   );
 }
 

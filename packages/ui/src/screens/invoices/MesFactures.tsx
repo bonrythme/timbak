@@ -4,6 +4,7 @@ import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { Page } from "../../components/Page.js";
 import { OUTGOING_TONE_CLASS, outgoingStatusText } from "../einvoice/outgoing-label.js";
 import { invoiceLabel, kindPrefix, shownTotal } from "./invoice-label.js";
 
@@ -36,7 +37,24 @@ export function MesFactures(props: { api: ApiClient; refreshKey: number; onOpen:
   }
 
   return (
-    <StepScreen step={null} title="Mes factures">
+    <Page
+      title="Mes factures"
+      primary={
+          <Button onClick={() => void create()} disabled={busy}>
+            Nouvelle facture
+          </Button>
+      }
+      actions={
+        <>
+          <Button variant="link" onClick={props.onSettings}>
+            Réglages des factures
+          </Button>
+          <Button variant="secondary" onClick={props.onBack}>
+            Retour à l'accueil
+          </Button>
+        </>
+      }
+    >
       {error && <Message tone="warning">{error}</Message>}
       {list !== null && list.length === 0 && <p className="text-base text-text-body">Aucune facture pour l'instant. Facturez un devis accepté, ou créez une facture directement.</p>}
       <ul className="flex flex-col gap-2" aria-label="Factures">
@@ -60,17 +78,6 @@ export function MesFactures(props: { api: ApiClient; refreshKey: number; onOpen:
           );
         })}
       </ul>
-      <BottomActions>
-        <Button onClick={() => void create()} disabled={busy}>
-          Nouvelle facture
-        </Button>
-        <Button variant="link" onClick={props.onSettings}>
-          Réglages des factures
-        </Button>
-        <Button variant="secondary" onClick={props.onBack}>
-          Retour à l'accueil
-        </Button>
-      </BottomActions>
-    </StepScreen>
+    </Page>
   );
 }

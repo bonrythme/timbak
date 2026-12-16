@@ -8,14 +8,23 @@
 - **Rôle principal :** Interface de pilotage du dirigeant (`ADMIN`).
 
 ## 2. Direction Artistique TIMBAK (Dark Mode Exclusif)
-- **Surfaces :** Fond `#131314`, panneau latéral `#18191A`, cartes `#1E1F20`, éléments surélevés/actifs `#282A2C`.
-- **Accent principal :** `#A8C7FA` (survol `#D3E3FD`) avec texte `#041E49`.
+*Valeurs depuis T4.4 (ADR-050) ; `packages/shared/styles/timbak.css` fait foi.*
+- **Surfaces :** fond `#0E0F11`, barre latérale `#121316`, cartes `#16181C`, éléments surélevés/actifs `#1D2026`, survol `#23262D`. Filets de 1 px (`rgba(255,255,255,0.07)` / `0.11`), aucune ombre portée.
+- **Accent principal :** `#A8C7FA` (survol `#C2D8FC`) avec texte `#0B1220`.
+- **Textes :** `#F4F5F7` (titres), `#E3E3E3` (corps), `#A1A7B3` (secondaire), `#868D9B` (discret, ≥ 4,5:1).
 - **États (calmes, zéro pastille rouge à chiffre) :**
-  - OK / Payé / À jour : `#81C995`
-  - En attente / À vérifier : `#FDD663`
-  - Blocage réel uniquement : `#F28B82`
-- **Logo :** Utiliser le monogramme « T » TIMBAK (`packages/shared/assets/`), jamais d'icône étoile générique.
-- **Effet Comète (`.chrome-ai-glow`) :** Réservé uniquement au clic sur un bouton d'action ou une commande IA (1 tour `360°` puis suppression des classes après `1080 ms` avec reflow `void el.offsetWidth`). Jamais d'animation permanente au repos.
+  - OK / Payé / À jour : `#6EE7B7`
+  - En attente / À vérifier : `#FCD34D`
+  - Blocage réel uniquement : `#FCA5A5`
+- **Logo :** logo officiel horizontal (`packages/shared/assets/brand/timbak-logo.svg`) en haut de la barre latérale, à la connexion et en tête d'écran sous 1024 px ; monogramme « T » pour les icônes. Jamais d'icône étoile générique.
+- **Police :** Inter embarquée (aucun chargement depuis Internet).
+- **Animations :** aucune animation permanente ; l'effet « comète » est retiré.
+
+## 2 bis. Coque et gabarit (T4.4, ADR-050)
+- **Barre latérale** de 252 px toujours visible dès 1024 px de large ; sa zone centrale défile si la fenêtre est basse ; « Mon équipe », « Réglages » et « Me déconnecter » restent en bas.
+- **`Ctrl + K` / `⌘ + K`** (ou le bouton « Aller à un écran ou chercher ») : aller à un écran, créer, chercher un client, un numéro ou un montant (`GET /search`).
+- **Fiches et listes (`Page`) :** en-tête fixe de 64 px avec le titre et **l'unique bouton principal en haut à droite** (seul le bouton déjà principal y monte ; aucun bouton ajouté, aucun rôle changé) ; sur les fiches, inspecteur de 340 px à droite collé sous l'en-tête ; autres boutons sous le contenu. Sous 1024 px : une colonne, bouton principal en bas.
+- **Fiche chantier :** photos en grille 4/3 (3 par ligne, clic pour agrandir), citation de ce qu'a dit le salarié, lecteur vocal (Écouter/Pause 48 px, onde, flèches ← → de 5 s, compteur `0:12 / 0:45`).
 
 ## 3. Règles UX Anti-Surcharge Mentale
 - **Règle des 3 secondes :** 1 écran = 1 intention, 1 seul bouton principal (`rounded-full`), **3 cartes maximum** sur le briefing d'accueil.

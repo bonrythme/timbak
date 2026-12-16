@@ -94,5 +94,8 @@ test("carte d'accueil et écran « Ce qui sera effacé »", async ({ page, reque
 
   await page.getByRole("button", { name: /3 photos de la commande/ }).click();
   await expect(page.getByRole("heading", { name: "Livraison Payet" })).toBeVisible();
-  expect(errors).toEqual([]);
+  // Les remontées semées n'ont pas d'octets : le serveur répond 410 et la fiche le dit (attendu avant de compter les
+  // erreurs, sinon le résultat dépend de la vitesse de la machine).
+  await expect(page.getByText("Fichier effacé")).toHaveCount(4);
+  expect(errors.filter((e) => !e.includes("status of 410"))).toEqual([]);
 });

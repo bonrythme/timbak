@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { Page } from "../../components/Page.js";
 import { CLIENTS_TEXT, sortClients, summaryText } from "./clients-text.js";
 
 /**
@@ -30,7 +31,20 @@ export function MesClients(props: { api: ApiClient; refreshKey: number; archived
   const bySummary = new Map((data?.summaries ?? []).map((s) => [s.clientId, s]));
   const list = data ? sortClients(data.clients, data.summaries) : null;
   return (
-    <StepScreen step={null} title={title}>
+    <Page
+      title={title}
+      primary={!props.archived && <Button onClick={props.onNew}>{CLIENTS_TEXT.newClient}</Button>}
+      actions={
+        <>
+          <Button variant="link" onClick={props.onToggleArchived}>
+            {props.archived ? CLIENTS_TEXT.showCurrent : CLIENTS_TEXT.showArchived}
+          </Button>
+          <Button variant="secondary" onClick={props.onBack}>
+            {CLIENTS_TEXT.backHome}
+          </Button>
+        </>
+      }
+    >
       {error && <Message tone="warning">{error}</Message>}
       {list !== null && list.length === 0 && <p className="text-base text-text-body">{props.archived ? CLIENTS_TEXT.noneArchived : CLIENTS_TEXT.none}</p>}
       <ul className="flex flex-col gap-2" aria-label={title}>
@@ -46,15 +60,6 @@ export function MesClients(props: { api: ApiClient; refreshKey: number; archived
           );
         })}
       </ul>
-      <BottomActions>
-        {!props.archived && <Button onClick={props.onNew}>{CLIENTS_TEXT.newClient}</Button>}
-        <Button variant="link" onClick={props.onToggleArchived}>
-          {props.archived ? CLIENTS_TEXT.showCurrent : CLIENTS_TEXT.showArchived}
-        </Button>
-        <Button variant="secondary" onClick={props.onBack}>
-          {CLIENTS_TEXT.backHome}
-        </Button>
-      </BottomActions>
-    </StepScreen>
+    </Page>
   );
 }

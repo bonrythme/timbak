@@ -5,6 +5,8 @@ import { Button } from "../../components/shadcn/button.js";
 import { Card } from "../../components/shadcn/card.js";
 import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
+import { Page } from "../../components/Page.js";
+import { useLayout } from "../../shell/layout.js";
 import { anonymizeRefusal, archiveConfirm, CLIENTS_TEXT, overviewLineText, pendingItems, sectionTitle } from "./clients-text.js";
 
 /** Jour de l'anonymisation, à l'heure de l'appareil (« 16/12/2026 »). */
@@ -27,6 +29,7 @@ export function FicheClient(props: {
   onDone: (text: string) => void;
   onBack: () => void;
 }) {
+  const layout = useLayout();
   const [o, setO] = useState<ClientOverviewDto | null>(null);
   const [full, setFull] = useState<Partial<Record<OverviewSection, OverviewLine[]>>>({});
   const [confirm, setConfirm] = useState<string[] | null>(null);
@@ -132,33 +135,100 @@ export function FicheClient(props: {
   const anonymized = c.anonymizedAt !== null;
   const contact = [c.email, c.phone, addressOf(c)].filter(Boolean).join(" · ");
   return (
-    <StepScreen step={null} title={c.name} wide>
-      {c.archived && (
-        <p role="status" className="rounded-[16px] border border-[var(--border-card)] px-4 py-3 text-base text-text-body">
-          {c.anonymizedAt ? CLIENTS_TEXT.anonymizedOn(localDay(c.anonymizedAt)) : CLIENTS_TEXT.archived}
-        </p>
-      )}
-      {!anonymized && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-base text-text-body">{contact || " "}</p>
-          <Button variant="secondary" className="w-auto" onClick={() => props.onEdit(c)}>
-            {CLIENTS_TEXT.edit}
+    <Page
+      title={c.name}
+      wide
+      primary={
+        anonymized ? undefined : c.archived ? (
+          <Button disabled={busy} onClick={() => void setArchived(false)}>
+            {CLIENTS_TEXT.restore}
           </Button>
-        </div>
-      )}
+        ) : (
+          <Button onClick={() => props.onNewQuote(c)}>{CLIENTS_TEXT.newQuote}</Button>
+        )
+      }
+      aside={
+        <>
+          {c.archived && (
+            <p role="status" className="rounded-[16px] border border-[var(--border-card)] px-4 py-3 text-base text-text-body">
+              {c.anonymizedAt ? CLIENTS_TEXT.anonymizedOn(localDay(c.anonymizedAt)) : CLIENTS_TEXT.archived}
+            </p>
+          )}
+          {!anonymized && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-base text-text-body">{contact || " "}</p>
+              <Button variant="secondary" className="w-auto" onClick={() => props.onEdit(c)}>
+                {CLIENTS_TEXT.edit}
+              </Button>
+            </div>
+          )}
+          <div className={`grid grid-cols-1 gap-3 ${layout === "shell" ? "" : "md:grid-cols-2"}`}>
+            <Card>
+              <p className="text-base text-text-muted">{CLIENTS_TEXT.invoicedThisYear(o.totals.year)}</p>
+              <p className="amount text-2xl font-semibold text-text-primary">{formatCents(o.totals.invoicedCents)}</p>
+              <p className="text-base text-text-muted">{CLIENTS_TEXT.invoicedHelp}</p>
+            </Card>
+            <Card>
+              <p className="text-base text-text-muted">{CLIENTS_TEXT.due}</p>
+              <p className={`amount text-2xl font-semibold ${o.totals.dueCents > 0 ? "text-status-pending" : "text-text-primary"}`}>{formatCents(o.totals.dueCents)}</p>
+              <p className="text-base text-text-muted">{CLIENTS_TEXT.dueHelp(o.totals.dueCount)}</p>
+            </Card>
+          </div>
+        </>
+      }
+      actions={
+        <>
+          {!c.archived && confirm === null && (
+            <Button variant="link" disabled={busy} onClick={() => void askArchive()}>
+              {CLIENTS_TEXT.archive}
+            </Button>
+          )}
+          {!anonymized && !confirmAnonymize && confirm === null && (
+            <Button variant="link" className="text-text-muted" disabled={busy} onClick={() => setConfirmAnonymize(true)}>
+              {CLIENTS_TEXT.anonymize}
+            </Button>
+          )}
+          <Button variant="secondary" onClick={props.onBack}>
+            {CLIENTS_TEXT.back}
+          </Button>
+        </>
+      }
+      notice={
+        confirm !== null || confirmAnonymize ? (
+          <>
+            {confirm !== null && (
+              <Card className="border-status-pending/40" role="alertdialog" aria-label={CLIENTS_TEXT.archiveTitle}>
+                <p className="text-base font-semibold text-text-primary">{CLIENTS_TEXT.archiveTitle}</p>
+                <p className="text-base text-text-body">{archiveConfirm(c.name, confirm, props.pack)}</p>
+                <div className="flex flex-col gap-2 md:flex-row">
+                  <Button variant="secondary" disabled={busy} onClick={() => void setArchived(true)}>
+                    {CLIENTS_TEXT.archiveYes}
+                  </Button>
+                  <Button variant="secondary" disabled={busy} onClick={() => setConfirm(null)}>
+                    {CLIENTS_TEXT.archiveNo}
+                  </Button>
+                </div>
+              </Card>
+            )}
+            {confirmAnonymize && (
+              <Card className="border-status-warning/40" role="alertdialog" aria-label={CLIENTS_TEXT.anonymizeTitle}>
+                <p className="text-base font-semibold text-text-primary">{CLIENTS_TEXT.anonymizeTitle}</p>
+                <p className="text-base text-text-body">{CLIENTS_TEXT.anonymizeText}</p>
+                <div className="flex flex-col gap-2 md:flex-row">
+                  <Button variant="secondary" className="border-status-warning text-status-warning" disabled={busy} onClick={() => void anonymize()}>
+                    {CLIENTS_TEXT.anonymizeYes}
+                  </Button>
+                  <Button variant="secondary" disabled={busy} onClick={() => setConfirmAnonymize(false)}>
+                    {CLIENTS_TEXT.anonymizeNo}
+                  </Button>
+                </div>
+              </Card>
+            )}
+          </>
+        ) : null
+      }
+    >
       {error && <Message tone="warning">{error}</Message>}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <Card>
-          <p className="text-base text-text-muted">{CLIENTS_TEXT.invoicedThisYear(o.totals.year)}</p>
-          <p className="amount text-2xl font-semibold text-text-primary">{formatCents(o.totals.invoicedCents)}</p>
-          <p className="text-base text-text-muted">{CLIENTS_TEXT.invoicedHelp}</p>
-        </Card>
-        <Card>
-          <p className="text-base text-text-muted">{CLIENTS_TEXT.due}</p>
-          <p className={`amount text-2xl font-semibold ${o.totals.dueCents > 0 ? "text-status-pending" : "text-text-primary"}`}>{formatCents(o.totals.dueCents)}</p>
-          <p className="text-base text-text-muted">{CLIENTS_TEXT.dueHelp(o.totals.dueCount)}</p>
-        </Card>
-      </div>
       {o.sections.length === 0 && <p className="text-base text-text-body">{CLIENTS_TEXT.emptyCard}</p>}
       {o.sections.map((s) => {
         const lines = full[s.key] ?? s.lines;
@@ -187,56 +257,6 @@ export function FicheClient(props: {
           </section>
         );
       })}
-      {confirm !== null && (
-        <Card className="border-status-pending/40" role="alertdialog" aria-label={CLIENTS_TEXT.archiveTitle}>
-          <p className="text-base font-semibold text-text-primary">{CLIENTS_TEXT.archiveTitle}</p>
-          <p className="text-base text-text-body">{archiveConfirm(c.name, confirm, props.pack)}</p>
-          <div className="flex flex-col gap-2 md:flex-row">
-            <Button variant="secondary" disabled={busy} onClick={() => void setArchived(true)}>
-              {CLIENTS_TEXT.archiveYes}
-            </Button>
-            <Button variant="secondary" disabled={busy} onClick={() => setConfirm(null)}>
-              {CLIENTS_TEXT.archiveNo}
-            </Button>
-          </div>
-        </Card>
-      )}
-      {confirmAnonymize && (
-        <Card className="border-status-warning/40" role="alertdialog" aria-label={CLIENTS_TEXT.anonymizeTitle}>
-          <p className="text-base font-semibold text-text-primary">{CLIENTS_TEXT.anonymizeTitle}</p>
-          <p className="text-base text-text-body">{CLIENTS_TEXT.anonymizeText}</p>
-          <div className="flex flex-col gap-2 md:flex-row">
-            <Button variant="secondary" className="border-status-warning text-status-warning" disabled={busy} onClick={() => void anonymize()}>
-              {CLIENTS_TEXT.anonymizeYes}
-            </Button>
-            <Button variant="secondary" disabled={busy} onClick={() => setConfirmAnonymize(false)}>
-              {CLIENTS_TEXT.anonymizeNo}
-            </Button>
-          </div>
-        </Card>
-      )}
-      <BottomActions>
-        {anonymized ? null : c.archived ? (
-          <Button disabled={busy} onClick={() => void setArchived(false)}>
-            {CLIENTS_TEXT.restore}
-          </Button>
-        ) : (
-          <Button onClick={() => props.onNewQuote(c)}>{CLIENTS_TEXT.newQuote}</Button>
-        )}
-        {!c.archived && confirm === null && (
-          <Button variant="link" disabled={busy} onClick={() => void askArchive()}>
-            {CLIENTS_TEXT.archive}
-          </Button>
-        )}
-        {!anonymized && !confirmAnonymize && confirm === null && (
-          <Button variant="link" className="text-text-muted" disabled={busy} onClick={() => setConfirmAnonymize(true)}>
-            {CLIENTS_TEXT.anonymize}
-          </Button>
-        )}
-        <Button variant="secondary" onClick={props.onBack}>
-          {CLIENTS_TEXT.back}
-        </Button>
-      </BottomActions>
-    </StepScreen>
+    </Page>
   );
 }

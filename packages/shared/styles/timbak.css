@@ -207,3 +207,8 @@ body:has(.terrain-theme) {
 :root:has(.terrain-theme)::-webkit-scrollbar-thumb:hover {
   background: #4A4D50;
 }
+
+/* T4.4 (ADR-050) : sous l'en-tête fixe d'une fiche, un élément atteint au clavier n'est jamais caché par l'en-tête. */
+html:has([data-page-header]) {
+  scroll-padding-top: calc(var(--header-height) + 1rem);
+}
