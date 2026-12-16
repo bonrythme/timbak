@@ -83,6 +83,13 @@ describe("R5 chantier du jour pas clos", () => {
     const c = run({ missionsDue: [m()] });
     expect(titles(c)).toEqual(["Chantier « Payet » pas terminé aujourd'hui"]);
     expect(c[0]).toMatchObject({ family: "MISSION_DU_JOUR", subjects: ["mission:m1"], action: { label: "Prévenir le client", to: { screen: "prevenir", missionId: "m1" } } });
+    // Lien discret vers la fiche (Nicolas, 16/12) : souvent le chantier est fini, juste pas coché.
+    expect(c[0]!.link).toEqual({ label: "Voir le chantier", to: { screen: "mission", id: "m1" } });
+    // Sans email, le geste principal est déjà la fiche : pas de lien en double.
+    expect(run({ missionsDue: [m({ hasEmail: false })] })[0]!.link).toBeUndefined();
+    // Plusieurs chantiers regroupés : la carte ouvre la liste, pas de lien vers un seul.
+    const two = pickHomeCards(run({ missionsDue: [m(), m({ id: "m2", title: "Roux" })] }), []).cards[0]!;
+    expect(two.link).toBeUndefined();
   });
   it("1er jour d'un chantier de 5 jours → rien ; dernier jour → carte", () => {
     expect(run({ missionsDue: [m({ scheduledOn: "2026-12-16", endsOn: "2026-12-20" })] })).toEqual([]);

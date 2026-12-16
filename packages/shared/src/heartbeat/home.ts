@@ -77,6 +77,8 @@ export interface HomeCandidate {
   title: HomeText;
   text?: string;
   action: HomeAction;
+  /** Lien discret sous le geste principal (même style que « Masquer jusqu'à demain »), pour une carte seule. */
+  link?: { label: string; to: HomeTarget };
   hideable: boolean;
   /** Nombre d'éléments que représente un candidat à un seul sujet (factures refusées, remontées d'un chantier). */
   count?: number;
@@ -158,6 +160,7 @@ function cardOf(g: Group): HomeCandidate {
   if (!many) return { ...first, subjects, title: resolve(first.title, n, remaining), count: n };
   const card: HomeCandidate = { ...first, subjects, title: resolve(many.title, n, remaining), action: many.action, count: n };
   delete card.many;
+  delete card.link;
   if (many.text !== undefined) card.text = many.text;
   else delete card.text;
   return card;

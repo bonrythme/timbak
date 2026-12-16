@@ -6,7 +6,7 @@
 
 * **Phase en cours :** Phase 4 — Planning, Proactivité & Mise en Production (Phase 3 et tranche « Classeur & Fiche client » terminées le 15/12).
 
-* **Tranche en cours :** Phase 4 — T4.1 étape 1 (planning) terminée (PR #30, ADR-044) ; étape 2 : PR 2a fusionnée (PR #31, ADR-045, migration 0030) ; PR 2b fusionnée (PR #32) : **T4.1 terminée**. T4.2 codée (ADR-046, migration 0031), en relecture avant PR. Classeur & Fiche client terminée (PR #29, ADR-043). T3.3 terminée (PR #26, #27, #28 ; ADR-041 et ADR-042 ; migrations 0027 et 0028). T3.2 terminée (PR #24 et #25, ADR-039 et ADR-040, migrations 0025 et 0026). T3.1 terminée (PR #23, ADR-038). T2.6 terminée (PR #22, ADR-037). T2.6 étape 1 livrée (PR #21, ADR-036). T2.5 terminée (ADR-035). T2.4 terminée : étapes 1, 2, 3a, 3b et 3c livrées (ADR-030 à ADR-034). Les brouillons hors-ligne des devis passent en T3.2. À placer plus tard : écran « Ma façon de travailler » dans les réglages ; écran de remboursement d'un client (l'API existe) ; tranche « clients à l'étranger » (règles de TVA export/UE et leur déclaration) avant septembre 2027.
+* **Tranche en cours :** Phase 4 — T4.1 étape 1 (planning) terminée (PR #30, ADR-044) ; étape 2 : PR 2a fusionnée (PR #31, ADR-045, migration 0030) ; PR 2b fusionnée (PR #32) : **T4.1 terminée**. T4.2 terminée (PR #33, ADR-046, migration 0031). Prochaine : T4.3 en 2 étapes (1 = socle pilotes : infra + sauvegardes, purges RGPD, coquilles Tauri/Capacitor, heures au fuseau ; 2 = Stripe, signature des binaires, stores), conception de l'étape 1 à faire valider. Rappel : taux fiscaux 2027 à mettre à jour avant le 1er janvier (ADR-020). Classeur & Fiche client terminée (PR #29, ADR-043). T3.3 terminée (PR #26, #27, #28 ; ADR-041 et ADR-042 ; migrations 0027 et 0028). T3.2 terminée (PR #24 et #25, ADR-039 et ADR-040, migrations 0025 et 0026). T3.1 terminée (PR #23, ADR-038). T2.6 terminée (PR #22, ADR-037). T2.6 étape 1 livrée (PR #21, ADR-036). T2.5 terminée (ADR-035). T2.4 terminée : étapes 1, 2, 3a, 3b et 3c livrées (ADR-030 à ADR-034). Les brouillons hors-ligne des devis passent en T3.2. À placer plus tard : écran « Ma façon de travailler » dans les réglages ; écran de remboursement d'un client (l'API existe) ; tranche « clients à l'étranger » (règles de TVA export/UE et leur déclaration) avant septembre 2027.
 
 * **Bloqueurs :** Aucun. Avant la mise en ligne : Nicolas crée son compte sur portail-api.insee.fr et place la clé dans `SIRENE_API_KEY` (`.env`, jamais lu par Claude) ; il coupe l'entraînement chez Mistral et Gladia et crée le compte Gladia en région Europe (`docs/ops-fournisseurs-ia.md`).
 
@@ -109,7 +109,7 @@
 
   * **Étape 2 — Demandes entrantes + feu tricolore (ADR-045, migration 0030)** : PR 2a terminée (PR #31 fusionnée le 16/12, merge commit aaaf0bc : lien de demande, « Coller un email », lecture par l'assistant, feu tricolore, écrans). PR 2b terminée (PR #32 fusionnée le 16/12, merge commit f687d6a) : email transféré (Brevo Inbound depuis l'email d'un dirigeant, 3 adresses max, 30 emails/j), réponse au client (`REQUEST_REPLY`, 409 CRENEAU_PRIS), effacements de nuit, retouches demandées par Nicolas.
 
-* \[ \] **T4.2 — Boucle proactive `Heartbeat` (Briefing & Radar)** — codée, en relecture (ADR-046, migration 0031)
+* \[x\] **T4.2 — Boucle proactive `Heartbeat` (Briefing & Radar)** — terminée (PR #33, ADR-046, migration 0031)
 
   * Briefing 07h30 et radar 16h30 calculés à l'ouverture à l'heure du territoire (approche B, unicité par jour), 9 détecteurs R1-R9 sans aucun appel à l'assistant, accueil unifié (3 cartes, sujet jamais en double, « Masquer jusqu'à demain », « Mes points du jour »), [Prévenir le client] au clic (EMAIL niveau 2), rattrapage des demandes filtré (`orgs_with_request_reading`), heures des demandes au fuseau de l'entreprise.
 
@@ -183,3 +183,4 @@
 * **2026-12-16 — T4.1 terminée (PR #32 fusionnée, merge commit f687d6a, accord de Nicolas).** Suite : conception + plan de T4.2 (Briefing 07h30 et Radar à promesses 16h30), aucun code avant validation.
 
 * **2026-12-16 — T4.2 codée (7 tâches, ADR-046, migration 0031).** Briefing/radar à l'ouverture (approche B), accueil unifié, [Prévenir le client], rattrapage filtré, heures des demandes au fuseau. Relecture Fable puis PR, fusion seulement avec l'accord de Nicolas.
+* **2026-12-16 — T4.2 terminée (PR #33 fusionnée, accord de Nicolas).** Lien « Voir le <libellé> » sous [Prévenir le client], recherche « Client, numéro ou montant ». Suite : conception T4.3 étape 1.

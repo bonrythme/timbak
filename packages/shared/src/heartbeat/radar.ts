@@ -107,6 +107,8 @@ export function radarCandidates(f: RadarFacts, m: RadarMoment): HomeCandidate[] 
         subjects: [`mission:${x.id}`],
         title: [`${p.one} « ${x.title} » pas terminé${p.e} aujourd'hui`],
         action: x.hasEmail ? { label: "Prévenir le client", to: { screen: "prevenir", missionId: x.id } } : { label: `Voir ${p.the}${p.oneLower}`, to: { screen: "mission", id: x.id } },
+        // Souvent fini mais pas coché à 16 h 30 : accès direct à la fiche (Nicolas, 16/12).
+        ...(x.hasEmail ? { link: { label: `Voir ${p.the}${p.oneLower}`, to: { screen: "mission" as const, id: x.id } } } : {}),
         many: many([{ n: [`${p.oneLower} pas terminé${p.e} aujourd'hui`, `${p.many} pas terminé${p.e}s aujourd'hui`] }], list("Voir", "missions")),
       });
     }
