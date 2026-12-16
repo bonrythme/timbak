@@ -3,3 +3,9 @@ declare module "*?url" {
   const url: string;
   export default url;
 }
+
+/** Fichier texte empaqueté par Vite (`?raw`) : SVG du logo officiel (T4.4). */
+declare module "*?raw" {
+  const text: string;
+  export default text;
+}
