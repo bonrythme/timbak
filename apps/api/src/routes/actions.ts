@@ -15,11 +15,12 @@ import {
   type Role,
   type Tx,
 } from "@timbak/db";
-import { actionListSchema, adjustRequestSchema, approveRequestSchema, approveResponseSchema, CANCEL_WINDOW_MS, pendingActionDtoSchema, type PendingActionDto } from "@timbak/shared";
+import { actionListSchema, adjustRequestSchema, approveRequestSchema, approveResponseSchema, CANCEL_WINDOW_MS, parseActionPayload, pendingActionDtoSchema, type PendingActionDto } from "@timbak/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { ActionScheduler } from "../actions/scheduler.js";
 import { authOf, type AuthContext } from "../auth/plugin.js";
 import { validLinkUrl, type DepotLinkConfig } from "../folders/depot-link.js";
+import { replySlotStillFree } from "../requests/evaluate.js";
 
 /**
  * Actions à valider (T1.2, CLAUDE.md §6 niveau 2, ADR-010, ADR-022). Dirigeant uniquement ; la base le garantit
@@ -50,7 +51,7 @@ function toDto(row: PendingActionRow, linkUrl?: string | null): PendingActionDto
   });
 }
 
-const STATUS_OF: Record<string, number> = { LIEN_MANQUANT: 400, INTROUVABLE: 404, DEJA_TRAITEE: 409, CONTENU_MODIFIE: 409, TROP_TARD: 409 };
+const STATUS_OF: Record<string, number> = { CRENEAU_PRIS: 409, LIEN_MANQUANT: 400, INTROUVABLE: 404, DEJA_TRAITEE: 409, CONTENU_MODIFIE: 409, TROP_TARD: 409 };
 const refuse = (reply: FastifyReply, reason: string) => reply.code(STATUS_OF[reason] ?? 409).send({ error: reason });
 const idOf = (params: unknown): string | null => {
   const id = (params as { id?: unknown }).id;
@@ -111,6 +112,13 @@ export function actionRoutes(app: FastifyInstance, deps: ActionRoutesDeps): void
     try {
       const res = await withOrgContext(deps.db, ctxOf(auth), async (tx) => {
         const approvalId = randomUUID();
+        // Réponse à une demande (T4.1 PR 2b) : le créneau proposé est revérifié ici, pas pendant les 5 s.
+        const current = await getPendingAction(tx, id);
+        if (current?.kind === "REQUEST_REPLY" && current.status === "PENDING_APPROVAL" && current.payloadSha256 === body.data.payloadSha256) {
+          const p = parseActionPayload("REQUEST_REPLY", current.payload);
+          if (!p.ok) return { ok: false as const, reason: "DEJA_TRAITEE" };
+          if (p.payload.slot && !(await replySlotStillFree(tx, p.payload.slot, deps.now(), p.payload.requestId))) return { ok: false as const, reason: "CRENEAU_PRIS" };
+        }
         const out = await approvePendingAction(tx, { id, userId: auth.userId, payloadSha256: body.data.payloadSha256, now: deps.now(), approvalId });
         if (!out.ok) return out;
         // Le réveil est ajouté avant la fin de la transaction : si la file ne répond pas, rien n'est validé.

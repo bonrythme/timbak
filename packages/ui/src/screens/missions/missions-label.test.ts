@@ -6,6 +6,7 @@ const FORBIDDEN = /\b(OCR|Factur-X|DSP2|BIC|RLS|EBE|BFR|SIG|LLM|prompt|token|web
 describe("libellés des missions au métier", () => {
   it("chantier, intervention, commande, dossier ; « Mission » en repli ; accord du genre", () => {
     expect(missionTexts("CHANTIER")).toMatchObject({ list: "Mes chantiers", create: "Nouveau chantier", fromQuote: "Créer le chantier", none: "Aucun chantier en cours.", closedNotice: "Ce chantier n'est plus ouvert." });
+    expect(["CHANTIER", "INTERVENTION", "COMMANDE", "DOSSIER", null].map((p) => missionTexts(p as never).ofThe)).toEqual(["du chantier", "de l'intervention", "de la commande", "du dossier", "de la mission"]);
     expect(missionTexts("INTERVENTION")).toMatchObject({ list: "Mes interventions", create: "Nouvelle intervention", fromQuote: "Créer l'intervention", closedNotice: "Cette intervention n'est plus ouverte." });
     expect(missionTexts("COMMANDE").create).toBe("Nouvelle commande");
     expect(missionTexts("DOSSIER").fromQuote).toBe("Créer le dossier");

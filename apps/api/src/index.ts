@@ -44,7 +44,7 @@ const folderQueue = createBullFolderEnqueue(config.redisUrl);
 const calendarQueue = createBullCalendarEnqueue(config.redisUrl);
 // File « demandes » (T4.1 étape 2) : lecture des demandes par l'assistant (seulement s'il est configuré).
 const requestQueue = llm ? createBullRequestEnqueue(config.redisUrl) : null;
-const server = buildServer({ db, config, email, directory, scheduler, documentReader, llm, transcriber, einvoice, fieldEnqueue, folderEnqueue: folderQueue.enqueue, depot: config.depot, requestLink: config.requestLink, requestEnqueue: requestQueue?.enqueue ?? null, agenda: config.agenda, calendarEnqueue: calendarQueue.enqueue, logger: { level: config.isProduction ? "info" : "warn" } });
+const server = buildServer({ db, config, email, directory, scheduler, documentReader, llm, transcriber, einvoice, fieldEnqueue, folderEnqueue: folderQueue.enqueue, depot: config.depot, requestLink: config.requestLink, inbound: config.inbound, requestEnqueue: requestQueue?.enqueue ?? null, agenda: config.agenda, calendarEnqueue: calendarQueue.enqueue, logger: { level: config.isProduction ? "info" : "warn" } });
 const port = Number(process.env["PORT"] ?? 3000);
 
 server.listen({ port, host: "0.0.0.0" }).catch((error: unknown) => {

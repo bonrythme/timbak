@@ -3,16 +3,17 @@ import { Queue, Worker } from "bullmq";
 import { JOB_OPTIONS, redisConnection, SCHEDULE_TIMEOUT_MS } from "../actions/bull-scheduler.js";
 import type { Llm } from "../providers/llm.js";
 import type { RequestEnqueue } from "./jobs.js";
+import { runRequestPurge } from "./purge-job.js";
 import { catchUpRequests, runRequestReading } from "./read-job.js";
 
 /*
  * File « demandes » (T4.1 étape 2, ADR-045), copie de la file « dossiers » (ADR-042) : le runtime appelle seulement
  * `read-job.ts` ; essais, délais et verrou en base, `attempts: 1`, identifiant de job = demande + genre (jamais deux
- * fois en attente pour la même lecture). Rattrapage toutes les 5 minutes.
+ * fois en attente pour la même lecture). Rattrapage toutes les 5 minutes ; effacements chaque nuit à 03:15 (Paris).
  */
 export const REQUESTS_QUEUE = "demandes";
 type Log = (event: string, fields?: Record<string, string | number>) => void;
-type RequestJobData = { kind: "lecture"; orgId: string; requestId: string; manual: boolean } | { kind: "rattrapage" };
+type RequestJobData = { kind: "lecture"; orgId: string; requestId: string; manual: boolean } | { kind: "rattrapage" } | { kind: "purge" };
 
 function withTimeout<T>(p: Promise<T>, ms = SCHEDULE_TIMEOUT_MS): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -47,6 +48,7 @@ export async function startRequestWorker(deps: { db: Db; redisUrl: string; llm: 
   const log = deps.log ?? (() => {});
   const q = createBullRequestEnqueue(deps.redisUrl);
   await q.queue.upsertJobScheduler("demandes-rattrapage", { pattern: "*/5 * * * *" }, { name: "rattrapage", data: { kind: "rattrapage" }, opts: { removeOnComplete: true, removeOnFail: true } });
+  await q.queue.upsertJobScheduler("demandes-purge", { pattern: "15 3 * * *", tz: "Europe/Paris" }, { name: "purge", data: { kind: "purge" }, opts: { removeOnComplete: true, removeOnFail: true } });
   const base = { db: deps.db, now, llm: deps.llm, log };
   const connection = redisConnection(deps.redisUrl, "worker");
   connection.on("error", () => log("redis_error"));
@@ -57,6 +59,7 @@ export async function startRequestWorker(deps: { db: Db; redisUrl: string; llm: 
       try {
         const d = job.data;
         if (d.kind === "lecture") log("demandes_lecture", { requestId: d.requestId, issue: await runRequestReading(base, d) });
+        else if (d.kind === "purge") log("demandes_purge", await runRequestPurge(base));
         else {
           const r = await catchUpRequests({ ...base, enqueue: q.enqueue });
           if (r.queued) log("demandes_rattrapage", r);

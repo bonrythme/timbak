@@ -103,6 +103,7 @@ import type {
   ExternalDocumentDto,
   ExternalDocumentListItemDto,
   ClientRequestDetail,
+  RequestReplyProposal,
   ClientRequestListItem,
   RequestContactInput,
 } from "@timbak/shared";
@@ -312,6 +313,14 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     refreshCalendar: (id: string) => call<{ ok: true }>("POST", `/planning/calendars/${id}/refresh`, {}),
     // Demandes entrantes (T4.1 étape 2, ADR-045).
     requests: (ignored = false) => call<ClientRequestListItem[]>("GET", `/requests?etat=${ignored ? "ignorees" : "actives"}`),
+    requestsCount: () => call<{ nouvelles: number }>("GET", "/requests/count"),
+    requestReply: (id: string) => call<RequestReplyProposal>("GET", `/requests/${id}/reply`),
+    createRequestReply: (id: string, input: { subject: string; text: string; slotStartsAt: string | null }) => call<{ actionId: string; payloadSha256: string }>("POST", `/requests/${id}/reply`, input),
+    requestReplyNext: (id: string, actionId: string) => call<RequestReplyProposal>("POST", `/requests/${id}/reply/next`, { actionId }),
+    inboundAddress: () => call<InboundAddressView>("GET", "/requests/inbound"),
+    renewInboundAddress: () => call<InboundAddressView>("POST", "/requests/inbound/renew", {}),
+    revokeInboundAddress: () => call<InboundAddressView>("POST", "/requests/inbound/revoke", {}),
+    setInboundSenders: (senders: string[]) => call<InboundAddressView>("PUT", "/requests/inbound/senders", { senders }),
     request: (id: string) => call<ClientRequestDetail>("GET", `/requests/${id}`),
     openRequest: (id: string) => call<ClientRequestDetail>("POST", `/requests/${id}/open`, {}),
     ignoreRequest: (id: string) => call<ClientRequestDetail>("POST", `/requests/${id}/ignore`, {}),
@@ -692,6 +701,13 @@ const PLANNING_MESSAGES: Record<string, string> = {
 };
 
 /** Lien de demande du dirigeant (T4.1 étape 2). */
+/** Adresse de transfert des emails (T4.1 PR 2b) : `address` null = pas encore créée ou coupée. */
+export interface InboundAddressView {
+  available: boolean;
+  address: string | null;
+  senders: string[];
+}
+
 export interface RequestLinkView {
   available: boolean;
   active: boolean;

@@ -21,6 +21,8 @@ export interface ExecutorDeps {
    * sinon), dossier rangé, pièces encore à demander.
    */
   loadDepotState?: (folderId: string) => Promise<{ archived: boolean; linkId: string | null; url: string | null; openPieceIds: string[] } | null>;
+  /** Coordonnées d'une demande entrante relues juste avant l'envoi (T4.1 PR 2b) ; null = demande effacée. */
+  loadRequestContact?: (requestId: string) => Promise<{ email: string | null; confirmed: boolean; status: string } | null>;
 }
 /** Ce que le serveur ajoute au contenu validé (jamais modifiable par l'IA) : nom de l'entreprise, adresse de réponse. */
 export interface ExecutionContext {
@@ -135,6 +137,19 @@ const executors: Record<ActionKind, Executor> = {
     const listed = [...p.pieceIds].sort();
     if (open.length === 0 || open.length !== listed.length || open.some((id, i) => id !== listed[i])) return { ok: false, outcome: "ERREUR" };
     return deps.email.sendEmail({ to: p.to, toName: p.toName, subject: p.subject, text: p.text.replace(LINK_MARK, state.url), ...context });
+  },
+  /**
+   * Réponse à une demande entrante (T4.1 PR 2b, ADR-045) : rien ne part si la demande a été effacée, ou si l'email
+   * confirmé du client n'est plus celui validé (corrigé pendant le délai). Le créneau a été revérifié à [Valider].
+   */
+  REQUEST_REPLY: async (payload, deps, context) => {
+    const parsed = parseActionPayload("REQUEST_REPLY", payload);
+    if (!parsed.ok || !deps.loadRequestContact) return { ok: false, outcome: "ERREUR" };
+    const p = parsed.payload;
+    const contact = await deps.loadRequestContact(p.requestId).catch(() => null);
+    // Demande ignorée entre la validation et l'envoi (relecture Fable) : rien ne part.
+    if (!contact || !contact.confirmed || contact.status === "IGNOREE" || contact.email?.toLowerCase() !== p.to.toLowerCase()) return { ok: false, outcome: "ERREUR" };
+    return deps.email.sendEmail({ to: p.to, toName: p.toName, subject: p.subject, text: p.text, ...context });
   },
 };
 

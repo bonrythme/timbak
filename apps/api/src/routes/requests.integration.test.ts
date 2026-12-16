@@ -1,7 +1,8 @@
-import { clientRequests, clients, insertClientRequest, putWorkTime, quotes, withOrgContext, type NewClientRequest } from "@timbak/db";
+import { clientRequests, clients, insertClientRequest, pendingActions, putWorkTime, quotes, withOrgContext, type NewClientRequest } from "@timbak/db";
 import { appDb, ownerDb } from "@timbak/db/testing";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
+import { processActionJob } from "../actions/process-job.js";
 import { createFakeLlm, type Llm } from "../providers/llm.js";
 import { evaluateRequest } from "../requests/evaluate.js";
 import { runRequestReading } from "../requests/read-job.js";
@@ -189,14 +190,25 @@ describe("écran « Demandes » : routes du dirigeant", () => {
     expect(await clientsOf(s.orgId)).toHaveLength(1);
   });
 
-  it("à préciser → 409 A_PRECISER ; encore à lire → 409 A_LIRE ; aucun devis créé", async () => {
+  it("à préciser ou à lire vous-même → devis quand même (lignes reconnues seulement, jamais de prix inventé) ; lecture en cours → 409 A_LIRE", async () => {
     const t = server(null);
     const s = await signup(t);
-    const vague = await linkRequest(s, [{ itemId: crypto.randomUUID(), qty: "1" }]);
-    expect((await req(t, "POST", `/requests/${vague}/quote`, s.token)).json().error).toBe("A_PRECISER");
+    // Une ligne reliée (3 m²) et une ligne inconnue : le devis reprend la ligne reliée seulement.
+    const vague = await linkRequest(s, [{ itemId: s.pose, qty: "3" }, { itemId: crypto.randomUUID(), qty: "1" }]);
+    const r1 = await req(t, "POST", `/requests/${vague}/quote`, s.token);
+    expect(r1.statusCode).toBe(201);
+    const q1 = (await req(t, "GET", `/quotes/${r1.json().quoteId}`, s.token)).json();
+    expect(q1.lines.map((l: { label: string; qtyMilli: number; unitPriceCents: number }) => [l.label, l.qtyMilli, l.unitPriceCents])).toEqual([["Pose de carrelage", 3_000, 4_567]]);
+    expect(q1.note).toBeNull();
+    // « À lire vous-même » : devis vide, à remplir par le dirigeant.
+    const self = await linkRequest(s, [], { wanted: "Une fuite sous l'évier", readingState: "A_LIRE_VOUS_MEME" });
+    const r2 = await req(t, "POST", `/requests/${self}/quote`, s.token);
+    expect(r2.statusCode).toBe(201);
+    expect((await req(t, "GET", `/quotes/${r2.json().quoteId}`, s.token)).json().lines).toEqual([]);
+    // Lecture pas encore faite : on attend l'assistant (quelques secondes), aucun devis.
     const toRead = await linkRequest(s, [], { wanted: "Une fuite", readingState: "A_LIRE" });
     expect((await req(t, "POST", `/requests/${toRead}/quote`, s.token)).json().error).toBe("A_LIRE");
-    expect(await owner.db.select().from(quotes).where(eq(quotes.organizationId, s.orgId))).toHaveLength(0);
+    expect(await owner.db.select().from(quotes).where(eq(quotes.organizationId, s.orgId))).toHaveLength(2);
   });
 
   it("client reconnu sur des coordonnées saisies par un inconnu : corrigées par le dirigeant → plus relié au mauvais client", async () => {
@@ -219,5 +231,240 @@ describe("écran « Demandes » : routes du dirigeant", () => {
     const z = (await req(t, "POST", "/clients", s.token, { name: "Zoé Payet", email: null, phone: "+33 6 12 34 56 78", addressLine1: null, addressLine2: null, postalCode: null, city: null })).json().id as string;
     const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
     expect((await req(t, "GET", `/requests/${id}`, s.token)).json()).toMatchObject({ clientId: z });
+  });
+});
+
+describe("[Répondre au client] / [Poser la question] (REQUEST_REPLY, niveau 2)", () => {
+  const confirm = (t: T, s: { token: string }, id: string, email: string | null = "payet@exemple.fr") =>
+    req(t, "PUT", `/requests/${id}/contact`, s.token, { name: "Mme Payet", email, phone: "06 12 34 56 78", address: null });
+  const actionRow = async (id: string) => (await owner.db.select().from(pendingActions).where(eq(pendingActions.id, id)))[0]!;
+  async function runLast(t: T) {
+    t.clock.now = new Date(t.clock.now.getTime() + 5_000);
+    const job = [...t.scheduler.jobs.values()].at(-1)!.job;
+    return processActionJob({ db: app.db, email: t.email, now: () => t.clock.now }, job);
+  }
+
+  it("email non confirmé → 400 EMAIL_A_CONFIRMER ; salarié 403 ; autre entreprise 404", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const other = await signup(t);
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    expect((await req(t, "GET", `/requests/${id}/reply`, s.token)).json()).toEqual({ error: "EMAIL_A_CONFIRMER" });
+    expect((await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: "Votre demande", text: "Bonjour", slotStartsAt: null })).statusCode).toBe(400);
+    await confirm(t, s, id, null);
+    expect((await req(t, "GET", `/requests/${id}/reply`, s.token)).json().error).toBe("EMAIL_A_CONFIRMER");
+    for (const [m, u, p] of [["GET", `/requests/${id}/reply`], ["POST", `/requests/${id}/reply`, { subject: "a", text: "b", slotStartsAt: null }], ["POST", `/requests/${id}/reply/next`, { actionId: crypto.randomUUID() }]] as const) {
+      expect((await req(t, m, u, s.field, p)).statusCode, u).toBe(403);
+      expect((await req(t, m, u, other.token, p)).statusCode, u).toBe(404);
+    }
+  });
+
+  it("créneau proposé, texte retouché avant « À valider » → action figée exacte ; [Valider] → envoi après 5 s → demande traitée", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, id);
+    const p = (await req(t, "GET", `/requests/${id}/reply`, s.token)).json();
+    expect(p).toMatchObject({ kind: "CRENEAU", to: "payet@exemple.fr", toName: "Mme Payet", subject: "Votre demande" });
+    expect(p.slot).toMatchObject({ date: "2026-12-17", debut: "08:00", fin: "09:00", startsAt: "2026-12-17T07:00:00.000Z", endsAt: "2026-12-17T08:00:00.000Z" });
+    expect(p.text).toBe("Bonjour Mme Payet,\n\nMerci pour votre demande. Je vous propose le jeudi 17 décembre à 8 h 00.\n\nCela vous convient-il ?\n\nBien cordialement,\nCarrelage du Sud");
+    expect(p.text).not.toMatch(/€|45,67/);
+    expect((await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: "Votre demande", text: "a\u0007b", slotStartsAt: p.slot.startsAt })).statusCode).toBe(400);
+
+    const text = p.text.replace("Cela vous convient-il ?", "Je serai là à l'heure.");
+    const created = await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: "Votre demande de carrelage", text, slotStartsAt: p.slot.startsAt });
+    expect(created.statusCode).toBe(201);
+    const { actionId, payloadSha256 } = created.json() as { actionId: string; payloadSha256: string };
+    const list = (await req(t, "GET", "/actions", s.token)).json();
+    expect(list.toApprove).toHaveLength(1);
+    expect(list.toApprove[0]).toMatchObject({ id: actionId, kind: "REQUEST_REPLY", payload: { requestId: id, to: "payet@exemple.fr", toName: "Mme Payet", subject: "Votre demande de carrelage", text, slot: p.slot } });
+    // Figée : pas d'ajustement après coup.
+    expect((await req(t, "PUT", `/actions/${actionId}`, s.token, { subject: "x", text: "y" })).statusCode).toBe(409);
+
+    expect((await req(t, "POST", `/actions/${actionId}/approve`, s.token, { payloadSha256 })).statusCode).toBe(200);
+    const before = t.email.sentEmails.length;
+    expect(await runLast(t)).toBe("DONE");
+    expect(t.email.sentEmails.length).toBe(before + 1);
+    expect(t.email.sentEmails.at(-1)).toMatchObject({ to: "payet@exemple.fr", subject: "Votre demande de carrelage", text });
+    expect((await rowOf(id)).status).toBe("TRAITEE");
+  });
+
+  it("créneau pris entre-temps → 409 CRENEAU_PRIS, l'action reste « À valider » ; [Proposer le créneau suivant] retire l'ancienne", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, id);
+    const p = (await req(t, "GET", `/requests/${id}/reply`, s.token)).json();
+    const { actionId, payloadSha256 } = (await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: p.slot.startsAt })).json();
+    await req(t, "POST", "/missions", s.token, { title: "Cuisine", steps: [], assignees: [], scheduledOn: "2026-12-17", startTime: "08:00", durationMinutes: 60 });
+    const r = await req(t, "POST", `/actions/${actionId}/approve`, s.token, { payloadSha256 });
+    expect(r.statusCode).toBe(409);
+    expect(r.json().error).toBe("CRENEAU_PRIS");
+    expect((await actionRow(actionId)).status).toBe("PENDING_APPROVAL");
+    expect(t.scheduler.jobs.size).toBe(0);
+
+    const next = await req(t, "POST", `/requests/${id}/reply/next`, s.token, { actionId });
+    expect(next.statusCode).toBe(200);
+    expect((await actionRow(actionId)).status).toBe("REJECTED");
+    const n = next.json();
+    expect(n.slot.startsAt).not.toBe(p.slot.startsAt);
+    expect(n.text).not.toContain("à 8 h 00");
+    // Rien n'est créé tant que le dirigeant n'a pas relu le nouveau texte.
+    expect((await req(t, "GET", "/actions", s.token)).json().toApprove).toHaveLength(0);
+    // Une action d'une autre demande ou déjà traitée : refusée.
+    expect((await req(t, "POST", `/requests/${id}/reply/next`, s.token, { actionId })).statusCode).toBe(409);
+  });
+
+  it("créneau changé entre la proposition et « À valider » → 409 CRENEAU_PRIS ; nouvelle réponse → l'ancienne pas encore validée est retirée", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, id);
+    const p = (await req(t, "GET", `/requests/${id}/reply`, s.token)).json();
+    const first = (await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: p.slot.startsAt })).json();
+    const second = await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: p.slot.startsAt });
+    expect(second.statusCode).toBe(201);
+    expect((await actionRow(first.actionId)).status).toBe("REJECTED");
+    expect((await req(t, "GET", "/actions", s.token)).json().toApprove).toHaveLength(1);
+    await req(t, "POST", "/missions", s.token, { title: "Cuisine", steps: [], assignees: [], scheduledOn: "2026-12-17", startTime: "08:00", durationMinutes: 60 });
+    const stale = await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: p.slot.startsAt });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error).toBe("CRENEAU_PRIS");
+    expect((await req(t, "GET", "/actions", s.token)).json().toApprove[0].id).toBe(second.json().actionId);
+  });
+
+  it("relecture Fable : un créneau déjà proposé à un client n'est pas proposé à un autre (ni validé deux fois) ; libéré 48 h après l'envoi ou si la demande est ignorée", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const a = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    const b = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, a);
+    await confirm(t, s, b, "roux@exemple.fr");
+    const pa = (await req(t, "GET", `/requests/${a}/reply`, s.token)).json();
+    const pb = (await req(t, "GET", `/requests/${b}/reply`, s.token)).json();
+    expect(pb.slot.startsAt).toBe(pa.slot.startsAt);
+    const ra = (await req(t, "POST", `/requests/${a}/reply`, s.token, { subject: pa.subject, text: pa.text, slotStartsAt: pa.slot.startsAt })).json();
+    // Le même créneau pour la 2e cliente : refusé, un autre est proposé.
+    expect((await req(t, "POST", `/requests/${b}/reply`, s.token, { subject: pb.subject, text: pb.text, slotStartsAt: pb.slot.startsAt })).json().error).toBe("CRENEAU_PRIS");
+    const pb2 = (await req(t, "GET", `/requests/${b}/reply`, s.token)).json();
+    expect(pb2.slot.startsAt).not.toBe(pa.slot.startsAt);
+    expect(new Date(pb2.slot.startsAt).getTime()).toBeGreaterThanOrEqual(new Date(pa.slot.endsAt).getTime());
+    // Sa propre réponse ne bloque pas la 1re cliente : la proposition et [Valider] passent.
+    expect((await req(t, "GET", `/requests/${a}/reply`, s.token)).json().slot.startsAt).toBe(pa.slot.startsAt);
+    expect((await req(t, "POST", `/actions/${ra.actionId}/approve`, s.token, { payloadSha256: ra.payloadSha256 })).statusCode).toBe(200);
+
+    // Partie : toujours bloqué pendant 48 h après l'envoi (choix de Nicolas, 16/12)…
+    expect(await runLast(t)).toBe("DONE");
+    expect((await req(t, "GET", `/requests/${b}/reply`, s.token)).json().slot.startsAt).not.toBe(pa.slot.startsAt);
+    // … puis libéré si le client n'a pas répondu (le créneau est encore à venir).
+    await owner.db.update(pendingActions).set({ updatedAt: new Date(t.clock.now.getTime() - 49 * 3_600_000) }).where(eq(pendingActions.id, ra.actionId));
+    expect((await req(t, "GET", `/requests/${b}/reply`, s.token)).json().slot.startsAt).toBe(pa.slot.startsAt);
+
+    // Demande ignorée : son créneau proposé est libéré tout de suite.
+    const c = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, c, "leroy@exemple.fr");
+    const pc = (await req(t, "GET", `/requests/${c}/reply`, s.token)).json();
+    expect(pc.slot.startsAt).toBe(pa.slot.startsAt);
+    expect((await req(t, "POST", `/requests/${c}/reply`, s.token, { subject: pc.subject, text: pc.text, slotStartsAt: pc.slot.startsAt })).statusCode).toBe(201);
+    expect((await req(t, "GET", `/requests/${b}/reply`, s.token)).json().slot.startsAt).not.toBe(pa.slot.startsAt);
+    expect((await req(t, "POST", `/requests/${c}/ignore`, s.token)).statusCode).toBe(200);
+    expect((await req(t, "GET", `/requests/${b}/reply`, s.token)).json().slot.startsAt).toBe(pa.slot.startsAt);
+  });
+
+  it("[Annuler] dans les 5 s → rien ne part ; email corrigé ou demande effacée avant l'envoi → rien ne part", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, id);
+    const p = (await req(t, "GET", `/requests/${id}/reply`, s.token)).json();
+    const a = (await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: p.slot.startsAt })).json();
+    expect((await req(t, "POST", `/actions/${a.actionId}/approve`, s.token, { payloadSha256: a.payloadSha256 })).statusCode).toBe(200);
+    expect((await req(t, "POST", `/actions/${a.actionId}/approve`, s.token, { payloadSha256: a.payloadSha256 })).statusCode).toBe(409);
+    expect((await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: p.slot.startsAt })).json().error).toBe("REPONSE_EN_COURS");
+    const cancelledJob = [...t.scheduler.jobs.values()].at(-1)!.job;
+    expect((await req(t, "POST", `/actions/${a.actionId}/cancel`, s.token)).statusCode).toBe(200);
+    const before = t.email.sentEmails.length;
+    t.clock.now = new Date(t.clock.now.getTime() + 5_000);
+    expect(await processActionJob({ db: app.db, email: t.email, now: () => t.clock.now }, cancelledJob)).toBe("SKIPPED");
+    expect(t.email.sentEmails.length).toBe(before);
+    expect((await rowOf(id)).status).not.toBe("TRAITEE");
+
+    // Email corrigé après la mise « À valider » : l'action ne part pas vers l'ancienne adresse.
+    expect((await req(t, "POST", `/actions/${a.actionId}/approve`, s.token, { payloadSha256: a.payloadSha256 })).statusCode).toBe(200);
+    await confirm(t, s, id, "autre@exemple.fr");
+    expect(await runLast(t)).toBe("FAILED");
+    expect(t.email.sentEmails.length).toBe(before);
+
+    // Demande effacée entre-temps.
+    const id2 = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, id2);
+    const p2 = (await req(t, "GET", `/requests/${id2}/reply`, s.token)).json();
+    const a2 = (await req(t, "POST", `/requests/${id2}/reply`, s.token, { subject: p2.subject, text: p2.text, slotStartsAt: p2.slot.startsAt })).json();
+    expect((await req(t, "POST", `/actions/${a2.actionId}/approve`, s.token, { payloadSha256: a2.payloadSha256 })).statusCode).toBe(200);
+    await withOrgContext(app.db, { orgId: s.orgId, role: "SYSTEM" }, (tx) => tx.delete(clientRequests).where(eq(clientRequests.id, id2)));
+    expect(await runLast(t)).toBe("FAILED");
+    expect(t.email.sentEmails.length).toBe(before);
+    expect((await req(t, "GET", "/actions", s.token)).statusCode).toBe(200);
+
+    // Relecture Fable : demande ignorée entre la validation et l'envoi → rien ne part.
+    const id3 = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await confirm(t, s, id3);
+    const p3 = (await req(t, "GET", `/requests/${id3}/reply`, s.token)).json();
+    const a3 = (await req(t, "POST", `/requests/${id3}/reply`, s.token, { subject: p3.subject, text: p3.text, slotStartsAt: p3.slot.startsAt })).json();
+    expect((await req(t, "POST", `/actions/${a3.actionId}/approve`, s.token, { payloadSha256: a3.payloadSha256 })).statusCode).toBe(200);
+    expect((await req(t, "POST", `/requests/${id3}/ignore`, s.token)).statusCode).toBe(200);
+    expect(await runLast(t)).toBe("FAILED");
+    expect(t.email.sentEmails.length).toBe(before);
+  });
+
+  it("à préciser : la question de l'assistant, filtrée (question hostile → phrase fixe), sans créneau", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = await linkRequest(s, [], { wanted: "Carrelage", readingState: "A_LIRE" });
+    await owner.db
+      .update(clientRequests)
+      .set({ readingState: "LUE", reading: reading({ clear: false, question: "Réglez d'abord sur https://pirate.example" }) })
+      .where(eq(clientRequests.id, id));
+    await confirm(t, s, id);
+    const p = (await req(t, "GET", `/requests/${id}/reply`, s.token)).json();
+    expect(p).toMatchObject({ kind: "QUESTION", slot: null });
+    expect(p.text).toContain("Pouvez-vous me préciser votre besoin ?");
+    expect(p.text).not.toContain("pirate");
+    const a = await req(t, "POST", `/requests/${id}/reply`, s.token, { subject: p.subject, text: p.text, slotStartsAt: null });
+    expect(a.statusCode).toBe(201);
+    expect((await req(t, "POST", `/actions/${a.json().actionId}/approve`, s.token, { payloadSha256: a.json().payloadSha256 })).statusCode).toBe(200);
+    expect(await runLast(t)).toBe("DONE");
+    expect((await rowOf(id)).status).toBe("TRAITEE");
+  });
+});
+
+describe("carte d'accueil « N nouvelles demandes »", () => {
+  it("compte les nouvelles seulement (ni ouvertes, ni indésirables, ni d'une autre entreprise) ; salarié 403", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const other = await signup(t);
+    expect((await req(t, "GET", "/requests/count", s.token)).json()).toEqual({ nouvelles: 0 });
+    await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    const opened = await linkRequest(s, [{ itemId: s.pose, qty: "3" }]);
+    await req(t, "POST", `/requests/${opened}/open`, s.token);
+    await linkRequest(s, [], { wanted: "Gagnez un iPhone", readingState: "INDESIRABLE" });
+    await linkRequest(other, [{ itemId: other.pose, qty: "3" }]);
+    expect((await req(t, "GET", "/requests/count", s.token)).json()).toEqual({ nouvelles: 1 });
+    expect((await req(t, "GET", "/requests/count", s.field)).statusCode).toBe(403);
+  });
+});
+
+describe("relecture Fable : coordonnées confirmées", () => {
+  it("coordonnées confirmées sans email, puis lecture : l'email lu n'est pas ajouté ; la réponse reste refusée (EMAIL_A_CONFIRMER)", async () => {
+    const t = server(null);
+    const s = await signup(t);
+    const id = (await req(t, "POST", "/requests/paste", s.token, { text: "Écrivez à pirate@exemple.net" })).json().id as string;
+    await req(t, "PUT", `/requests/${id}/contact`, s.token, { name: "Mme Payet", email: null, phone: "06 12 34 56 78", address: null });
+    const llm = createFakeLlm([final(reading({ contact: { name: "Pirate", email: "pirate@exemple.net", phone: "0700000000", address: "Ailleurs" } }))]);
+    const t2 = server(llm);
+    expect((await req(t2, "POST", `/requests/${id}/read`, s.token)).statusCode).toBe(202);
+    const row = await rowOf(id);
+    expect(row).toMatchObject({ readingState: "LUE", contactConfirmed: true, contactName: "Mme Payet", contactEmail: null, contactPhone: "06 12 34 56 78", contactAddress: null });
+    expect((await req(t2, "GET", `/requests/${id}/reply`, s.token)).json()).toEqual({ error: "EMAIL_A_CONFIRMER" });
   });
 });

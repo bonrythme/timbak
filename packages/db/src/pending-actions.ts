@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { ADJUSTABLE_KINDS, CANCEL_WINDOW_MS, linkMarkCount, LOST_WAKEUP_MS, STUCK_EXECUTING_MS, parseActionPayload, payloadHashInput, type ActionKind, type ActionOutcome } from "@timbak/shared";
-import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lte, or, sql } from "drizzle-orm";
 import type { Db, Tx } from "./org-context.js";
 import { pendingActionEvents, pendingActions } from "./schema/index.js";
 
@@ -188,4 +188,56 @@ export async function sweepPendingActions(db: Db, now: Date): Promise<{ lostWake
     markedUncertain: Number(marked[0]?.n ?? 0),
     lostWakeups: lost.map((r) => ({ orgId: r.org_id, actionId: r.action_id, approvalId: r.approval_id, executeAt: new Date(r.execute_at) })),
   };
+}
+
+/**
+ * Réponses à une demande entrante (T4.1 étape 2, PR 2b) pas encore parties : à valider, validées (5 s) ou en cours
+ * d'envoi. Le lien vers la demande est dans le contenu figé (`payload.requestId`).
+ */
+/**
+ * Créneaux déjà proposés à d'autres clients (réponses à valider, validées, en cours, ou parties depuis moins de 48 h),
+ * pas encore passés : comptés comme occupés pour ne jamais proposer ni valider le même créneau à deux clients
+ * (relecture Fable, PR 2b). Choix de Nicolas (16/12) : libéré 48 h après l'envoi sans suite, ou dès que la demande
+ * est ignorée (ou effacée), pour ne jamais geler un chantier pour un client qui ne répond pas.
+ */
+/** Durée pendant laquelle un créneau proposé et envoyé reste réservé au client (choix de Nicolas, 16/12). */
+export const REPLY_SLOT_HOLD_MS = 48 * 3_600_000;
+
+export async function proposedReplySlots(tx: Tx, o: { after: Date; exceptRequestId: string | null }): Promise<{ start: Date; end: Date }[]> {
+  const rows = await tx
+    .select({ payload: pendingActions.payload })
+    .from(pendingActions)
+    .where(
+      and(
+        eq(pendingActions.kind, "REQUEST_REPLY"),
+        or(
+          inArray(pendingActions.status, ["PENDING_APPROVAL", "APPROVED", "EXECUTING"]),
+          and(eq(pendingActions.status, "DONE"), gt(pendingActions.updatedAt, new Date(o.after.getTime() - REPLY_SLOT_HOLD_MS))),
+        ),
+        sql`EXISTS (SELECT 1 FROM client_requests c WHERE c.id::text = ${pendingActions.payload}->>'requestId' AND c.status <> 'IGNOREE')`,
+        sql`${pendingActions.payload}->'slot' IS NOT NULL AND jsonb_typeof(${pendingActions.payload}->'slot') = 'object'`,
+        sql`(${pendingActions.payload}->'slot'->>'endsAt')::timestamptz > ${o.after.toISOString()}::timestamptz`,
+        o.exceptRequestId ? sql`${pendingActions.payload}->>'requestId' <> ${o.exceptRequestId}` : sql`true`,
+      ),
+    );
+  return rows.flatMap((r) => {
+    const slot = (r.payload as { slot?: { startsAt?: string; endsAt?: string } | null }).slot;
+    const start = new Date(slot?.startsAt ?? "");
+    const end = new Date(slot?.endsAt ?? "");
+    return Number.isFinite(start.getTime()) && Number.isFinite(end.getTime()) && start < end ? [{ start, end }] : [];
+  });
+}
+
+export async function openRequestReplies(tx: Tx, requestId: string): Promise<PendingActionRow[]> {
+  return tx
+    .select()
+    .from(pendingActions)
+    .where(
+      and(
+        eq(pendingActions.kind, "REQUEST_REPLY"),
+        inArray(pendingActions.status, ["PENDING_APPROVAL", "APPROVED", "EXECUTING"]),
+        sql`${pendingActions.payload}->>'requestId' = ${requestId}`,
+      ),
+    )
+    .orderBy(asc(pendingActions.createdAt));
 }

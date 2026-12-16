@@ -14,6 +14,7 @@ export function actionLabel(a: PendingActionDto): string {
   if (a.kind === "INVOICE_REMINDER")
     return `Relance ${a.payload.step}/3 · Facture ${a.payload.invoiceNumber} à ${a.payload.toName ?? a.payload.to} — ${formatCents(a.payload.balanceCents)} restant`;
   if (a.kind === "DOCUMENT_EMAIL") return `Document signé à ${a.payload.toName ?? a.payload.to} — ${a.payload.fileName}`;
+  if (a.kind === "REQUEST_REPLY") return `Réponse à ${a.payload.toName ?? a.payload.to} — ${a.payload.subject}`;
   if (a.kind === "DEPOT_EMAIL") return `${a.payload.variant === "RELANCE" ? "Rappel des pièces" : "Lien de dépôt"} à ${a.payload.toName ?? a.payload.to} — ${a.payload.subject}`;
   return `Email à ${a.payload.toName ?? a.payload.to} — ${a.payload.subject}`;
 }
@@ -72,6 +73,8 @@ export function ActionsListe(props: { api: ApiClient; refreshKey: number; onOpen
             <p className="text-base text-text-muted">Pièce jointe : {a.payload.fileName}. Pour réessayer, ouvrez le document et choisissez « Envoyer ».</p>
           ) : a.kind === "DEPOT_EMAIL" ? (
             <p className="text-base text-text-muted">Pour réessayer, ouvrez le dossier et choisissez « Envoyer le lien ».</p>
+          ) : a.kind === "REQUEST_REPLY" ? (
+            <p className="text-base text-text-muted">Pour réessayer, ouvrez la demande et choisissez « Répondre au client ».</p>
           ) : a.kind === "INVOICE_REMINDER" ? (
             <p className="text-base text-text-muted">{reminderRetryText(a.outcome)}</p>
           ) : (

@@ -1,8 +1,10 @@
-import { and, desc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { Db, Tx } from "./org-context.js";
+import { openRequestReplies, withdrawPendingAction } from "./pending-actions.js";
 import { catalogItems } from "./schema/catalog.js";
 import { clients } from "./schema/quotes.js";
-import { clientRequests, inboundEmails, requestDailyCounts, requestLinks } from "./schema/requests.js";
+import { clientRequests, inboundAddresses, inboundEmails, inboundSenders, requestDailyCounts, requestLinks } from "./schema/requests.js";
+import { users } from "./schema/users.js";
 
 /*
  * Demandes entrantes (T4.1 étape 2, ADR-045). Ce module écrit et lit sous le contexte déjà posé (ADMIN ou SYSTEM) :
@@ -149,8 +151,12 @@ export async function lockRequest(tx: Tx, id: string): Promise<ClientRequestRow 
   return r ? toRow(r) : null;
 }
 
+/** Nouvelles demandes de la carte d'accueil : les « probablement indésirables » ne comptent pas. */
 export async function countNewRequests(tx: Tx): Promise<number> {
-  const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(clientRequests).where(eq(clientRequests.status, "NOUVELLE"));
+  const [r] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(clientRequests)
+    .where(and(eq(clientRequests.status, "NOUVELLE"), ne(clientRequests.readingState, "INDESIRABLE")));
   return r?.n ?? 0;
 }
 
@@ -232,11 +238,12 @@ export async function finishReading(
         readClaimedAt: null,
         nextRetryAt: null,
         reading: out.reading,
-        // Coordonnées lues : proposées seulement, jamais confirmées par l'assistant ; celles déjà connues restent.
-        contactName: sql`coalesce(${clientRequests.contactName}, ${out.contact.name})`,
-        contactEmail: sql`coalesce(${clientRequests.contactEmail}, ${out.contact.email})`,
-        contactPhone: sql`coalesce(${clientRequests.contactPhone}, ${out.contact.phone})`,
-        contactAddress: sql`coalesce(${clientRequests.contactAddress}, ${out.contact.address})`,
+        // Coordonnées lues : proposées seulement, jamais confirmées par l'assistant ; celles déjà connues restent, et
+        // rien n'est ajouté à des coordonnées déjà confirmées par le dirigeant (relecture Fable PR 2b).
+        contactName: sql`case when ${clientRequests.contactConfirmed} then ${clientRequests.contactName} else coalesce(${clientRequests.contactName}, ${out.contact.name}) end`,
+        contactEmail: sql`case when ${clientRequests.contactConfirmed} then ${clientRequests.contactEmail} else coalesce(${clientRequests.contactEmail}, ${out.contact.email}) end`,
+        contactPhone: sql`case when ${clientRequests.contactConfirmed} then ${clientRequests.contactPhone} else coalesce(${clientRequests.contactPhone}, ${out.contact.phone}) end`,
+        contactAddress: sql`case when ${clientRequests.contactConfirmed} then ${clientRequests.contactAddress} else coalesce(${clientRequests.contactAddress}, ${out.contact.address}) end`,
         ...touch,
       })
       .where(and(eq(clientRequests.id, id), eq(clientRequests.readingState, "EN_COURS")));
@@ -345,9 +352,11 @@ export async function revokeRequestLink(tx: Tx, now: Date): Promise<boolean> {
 
 /**
  * Effacements (SYSTEM seulement, déclencheur de 0030) : brut des emails à 30 jours ; demandes indésirables à 30 jours ;
- * demandes sans suite (ignorées, nouvelles ou à traiter, sans devis) à 12 mois ; compteurs de plus de 7 jours.
+ * demandes sans suite (sans devis, même répondues — choix de Nicolas du 16/12) à 12 mois ; compteurs de plus de 7 jours.
+ * Relecture Fable : une indésirable que le dirigeant a reprise (à traiter, traitée) n'est plus effacée à 30 jours ;
+ * les traces d'emails (sans brut) partent à 12 mois ; les réponses en attente d'une demande effacée sont retirées.
  */
-export async function purgeRequests(tx: Tx, now: Date): Promise<{ raw: number; requests: number; counts: number }> {
+export async function purgeRequests(tx: Tx, now: Date): Promise<{ raw: number; requests: number; counts: number; emails: number }> {
   const d30 = new Date(now.getTime() - 30 * 86_400_000);
   const m12 = new Date(now);
   m12.setUTCFullYear(m12.getUTCFullYear() - 1);
@@ -357,13 +366,15 @@ export async function purgeRequests(tx: Tx, now: Date): Promise<{ raw: number; r
     .delete(clientRequests)
     .where(
       or(
-        and(eq(clientRequests.readingState, "INDESIRABLE"), lt(clientRequests.receivedAt, d30), isNull(clientRequests.quoteId)),
-        and(inArray(clientRequests.status, ["IGNOREE", "NOUVELLE", "A_TRAITER"]), isNull(clientRequests.quoteId), lt(clientRequests.receivedAt, m12)),
+        and(eq(clientRequests.readingState, "INDESIRABLE"), inArray(clientRequests.status, ["NOUVELLE", "IGNOREE"]), lt(clientRequests.receivedAt, d30), isNull(clientRequests.quoteId)),
+        and(inArray(clientRequests.status, ["IGNOREE", "NOUVELLE", "A_TRAITER", "TRAITEE"]), isNull(clientRequests.quoteId), lt(clientRequests.receivedAt, m12)),
       ),
     )
     .returning({ id: clientRequests.id });
+  for (const r of reqs) for (const a of await openRequestReplies(tx, r.id)) if (a.status === "PENDING_APPROVAL") await withdrawPendingAction(tx, a.id);
+  const emails = await tx.delete(inboundEmails).where(and(lt(inboundEmails.receivedAt, m12), isNull(inboundEmails.raw))).returning({ id: inboundEmails.id });
   const counts = await tx.delete(requestDailyCounts).where(lt(requestDailyCounts.day, d7)).returning({ d: requestDailyCounts.day });
-  return { raw: raw.length, requests: reqs.length, counts: counts.length };
+  return { raw: raw.length, requests: reqs.length, counts: counts.length, emails: emails.length };
 }
 
 /**
@@ -381,4 +392,67 @@ export async function clientsMatchingContact(tx: Tx, o: { email: string | null; 
     .where(and(isNull(clients.archivedAt), or(...conds)))
     .orderBy(clients.createdAt)
     .limit(20);
+}
+
+/* ——— Adresse de transfert des emails (T4.1 PR 2b, ADR-045) ——— */
+
+/** Entreprise d'une adresse de transfert active, par son empreinte (fonction `inbound_resolve`, lecture seule). */
+export async function resolveInbound(db: Db, tokenSha256: string): Promise<string | null> {
+  if (!/^[0-9a-f]{64}$/.test(tokenSha256)) return null;
+  const rows = await db.execute<{ org: string | null }>(sql`select request_private.inbound_resolve(${tokenSha256}) as org`);
+  return [...rows][0]?.org ?? null;
+}
+
+export async function getInboundAddress(tx: Tx): Promise<{ sealed: Buffer; revokedAt: Date | null } | null> {
+  const [r] = await tx.select({ sealed: inboundAddresses.sealed, revokedAt: inboundAddresses.revokedAt }).from(inboundAddresses);
+  return r ? { sealed: Buffer.from(r.sealed), revokedAt: r.revokedAt } : null;
+}
+
+/** Nouvelle adresse (ou la première) : l'ancienne ne marche plus. */
+export async function renewInboundAddress(tx: Tx, tokenSha256: string, sealed: Buffer, now: Date): Promise<void> {
+  const cur = await getInboundAddress(tx);
+  if (cur) await tx.update(inboundAddresses).set({ tokenSha256, sealed, createdAt: now, revokedAt: null });
+  else await tx.insert(inboundAddresses).values({ organizationId: orgId, tokenSha256, sealed, createdAt: now });
+}
+
+export async function revokeInboundAddress(tx: Tx, now: Date): Promise<boolean> {
+  const rows = await tx.update(inboundAddresses).set({ revokedAt: now }).where(isNull(inboundAddresses.revokedAt)).returning({ o: inboundAddresses.organizationId });
+  return rows.length > 0;
+}
+
+export async function listInboundSenders(tx: Tx): Promise<string[]> {
+  const rows = await tx.select({ email: inboundSenders.email }).from(inboundSenders).orderBy(inboundSenders.createdAt);
+  return rows.map((r) => r.email);
+}
+
+/** Remplace la liste (3 au plus, contrôlé aussi par la base) ; adresses en minuscules sans espaces. */
+export async function replaceInboundSenders(tx: Tx, emails: readonly string[]): Promise<void> {
+  await tx.delete(inboundSenders);
+  const clean = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter((e) => e !== ""))];
+  for (const email of clean) await tx.insert(inboundSenders).values({ organizationId: orgId, email });
+}
+
+/** Expéditeurs acceptés : l'email de chaque dirigeant et les adresses ajoutées (minuscules, sans espaces). */
+export async function allowedInboundSenders(tx: Tx): Promise<Set<string>> {
+  const admins = await tx.select({ email: users.email }).from(users).where(eq(users.role, "ADMIN"));
+  const extra = await listInboundSenders(tx);
+  return new Set([...admins.map((a) => a.email?.trim().toLowerCase() ?? ""), ...extra].filter((e) => e !== ""));
+}
+
+/** Email reçu, écrit une fois par `MessageId` : `null` si déjà reçu (réessai de Brevo). */
+export async function insertInboundEmail(tx: Tx, o: { messageId: string; raw: unknown; receivedAt: Date }): Promise<string | null> {
+  const rows = await tx
+    .insert(inboundEmails)
+    .values({ organizationId: orgId, messageId: o.messageId, raw: o.raw, receivedAt: o.receivedAt })
+    .onConflictDoNothing()
+    .returning({ id: inboundEmails.id });
+  return rows[0]?.id ?? null;
+}
+
+export async function deleteInboundEmail(tx: Tx, id: string): Promise<void> {
+  await tx.delete(inboundEmails).where(eq(inboundEmails.id, id));
+}
+
+export async function linkInboundEmail(tx: Tx, id: string, requestId: string): Promise<void> {
+  await tx.update(inboundEmails).set({ requestId }).where(eq(inboundEmails.id, id));
 }

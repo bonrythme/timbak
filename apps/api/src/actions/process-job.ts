@@ -3,6 +3,8 @@ import {
   depotSendState,
   finishPendingAction,
   getInvoicePdf,
+  getRequest,
+  setRequestStatus,
   getQuotePdf,
   organizations,
   readVersionFile,
@@ -63,7 +65,12 @@ export async function processActionJob(deps: ProcessDeps, job: ActionJob): Promi
       const s = await depotSendState(tx, folderId);
       return s ? { archived: s.archived, linkId: s.link?.id ?? null, url: validLinkUrl(deps.depot, s.link, deps.now()), openPieceIds: s.openPieceIds } : null;
     });
-  const result = await executeAction(action.kind, action.payload, { email: deps.email, loadQuotePdf, loadInvoicePdf, loadReminderState, loadDocumentFile, loadDepotState }, claim.context);
+  const loadRequestContact = (requestId: string) =>
+    withOrgContext(deps.db, system, async (tx) => {
+      const r = await getRequest(tx, requestId);
+      return r ? { email: r.contact.email, confirmed: r.contactConfirmed, status: r.status } : null;
+    });
+  const result = await executeAction(action.kind, action.payload, { email: deps.email, loadQuotePdf, loadInvoicePdf, loadReminderState, loadDocumentFile, loadDepotState, loadRequestContact }, claim.context);
   await withOrgContext(deps.db, system, async (tx) => {
     await finishPendingAction(tx, { id: job.actionId, outcome: result.ok ? null : result.outcome });
     if (result.ok && action.kind === "QUOTE_EMAIL") {
@@ -85,6 +92,10 @@ export async function processActionJob(deps: ProcessDeps, job: ActionJob): Promi
     if (result.ok && action.kind === "DEPOT_EMAIL") {
       const p = parseActionPayload("DEPOT_EMAIL", action.payload);
       if (p.ok) await recordDepotEmailed(tx, { folderId: p.payload.folderId, userId: action.approvedBy, now: deps.now() });
+    }
+    if (result.ok && action.kind === "REQUEST_REPLY") {
+      const p = parseActionPayload("REQUEST_REPLY", action.payload);
+      if (p.ok) await setRequestStatus(tx, p.payload.requestId, "TRAITEE", ["NOUVELLE", "A_TRAITER"]);
     }
   });
   return result.ok ? "DONE" : "FAILED";

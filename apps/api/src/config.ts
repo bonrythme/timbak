@@ -47,6 +47,19 @@ export interface Config {
   requestLink: RequestLinkConfig | null;
   /** Planning (T4.1, ADR-044) : agendas lus et flux publié. */
   agenda: AgendaConfig;
+  /** Adresse de transfert des emails (T4.1 PR 2b, ADR-045) ; null = indisponible. */
+  inbound: InboundConfig | null;
+}
+
+/**
+ * Adresse de transfert (T4.1 PR 2b, ADR-045) : `INBOUND_DOMAIN` (sous-domaine de réception Brevo), `INBOUND_ADDRESS_KEY`
+ * (32 octets en base64, chiffre la copie de l'adresse) et `BREVO_INBOUND_TOKEN` (≥ 32 octets, attendu à chaque appel
+ * de Brevo). Jamais journalisés.
+ */
+export interface InboundConfig {
+  domain: string;
+  addressKey: Buffer;
+  webhookToken: Buffer;
 }
 
 /**
@@ -131,6 +144,27 @@ export function loadRequestLink(env: NodeJS.ProcessEnv, isProduction: boolean): 
   return { publicUrl: url, secret: Buffer.from(secret, "utf8") };
 }
 
+export function loadInbound(env: NodeJS.ProcessEnv, isProduction: boolean): InboundConfig | null {
+  const domain = (env["INBOUND_DOMAIN"]?.trim() || "").toLowerCase().replace(/\.$/, "");
+  const keyB64 = env["INBOUND_ADDRESS_KEY"]?.trim() || "";
+  const token = env["BREVO_INBOUND_TOKEN"]?.trim() ?? "";
+  if (!domain && !keyB64 && !token) return null;
+  if (!domain || !keyB64 || !token) {
+    if (isProduction) throw new Error("INBOUND_DOMAIN, INBOUND_ADDRESS_KEY et BREVO_INBOUND_TOKEN vont ensemble.");
+    return null;
+  }
+  if (!/^(?=.{4,200}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(domain)) throw new Error("INBOUND_DOMAIN n'est pas un nom de domaine.");
+  const addressKey = Buffer.from(keyB64, "base64");
+  if (addressKey.length !== 32) throw new Error("INBOUND_ADDRESS_KEY doit faire 32 octets (en base64).");
+  if (Buffer.byteLength(token, "utf8") < 32) throw new Error("BREVO_INBOUND_TOKEN doit faire au moins 32 octets.");
+  for (const other of ["DEPOT_LINK_SECRET", "AGENDA_FEED_SECRET", "AUTH_SECRET", "CALENDAR_URL_KEY", "REQUEST_LINK_SECRET", "SUPERPDP_TOKEN_KEY"]) {
+    const v = (env[other] ?? "").trim();
+    if (v && (v === token.trim() || v === keyB64)) throw new Error(`INBOUND_ADDRESS_KEY et BREVO_INBOUND_TOKEN doivent être différents de ${other}.`);
+  }
+  if (token.trim() === keyB64) throw new Error("INBOUND_ADDRESS_KEY et BREVO_INBOUND_TOKEN doivent être différents.");
+  return { domain, addressKey, webhookToken: Buffer.from(token, "utf8") };
+}
+
 /** Clé de développement du mode simulé seulement (aucune donnée réelle n'est chiffrée avec). */
 const FAKE_EINVOICE_KEY = Buffer.alloc(32, 0x5a);
 
@@ -204,6 +238,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     einvoice,
     depot: loadDepot(env, isProduction),
     requestLink: loadRequestLink(env, isProduction),
+    inbound: loadInbound(env, isProduction),
     agenda: loadAgenda(env, isProduction),
     sirene,
     ai: { llm, transcriber, documents },

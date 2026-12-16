@@ -10,7 +10,7 @@ import { QuoteBody } from "./QuoteBody.js";
  * Aperçu avant signature (T2.2). Un seul bouton principal : « Signer et tamponner ».
  * C'est le serveur qui numérote, fige les prix et taux, appose signature et tampon (niveau 3 : jamais l'assistant).
  */
-export function DevisApercu(props: { api: ApiClient; id: string; onSigned: (q: QuoteDetailDto) => void; onEdit: (q: QuoteDetailDto) => void; onSignature: () => void; onTaxes: () => void; onBack: () => void }) {
+export function DevisApercu(props: { api: ApiClient; id: string; onSigned: (q: QuoteDetailDto) => void; onEdit: (q: QuoteDetailDto) => void; onSignature: () => void; onTaxes: () => void; onBack: () => void; backLabel?: string | undefined }) {
   const [q, setQ] = useState<QuoteDetailDto | null>(null);
   const [settings, setSettings] = useState<QuoteSettings | null>(null);
   const [sig, setSig] = useState<{ signature: string | null; stamp: string | null }>({ signature: null, stamp: null });
@@ -100,7 +100,7 @@ export function DevisApercu(props: { api: ApiClient; id: string; onSigned: (q: Q
           </Button>
         )}
         <Button variant="link" onClick={props.onBack}>
-          Retour à mes devis
+          {props.backLabel ?? "Retour à mes devis"}
         </Button>
       </BottomActions>
     </StepScreen>

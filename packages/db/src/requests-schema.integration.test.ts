@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { withOrgContext, type OrgContext } from "./org-context.js";
+import { createPendingAction } from "./pending-actions.js";
 import { bumpDailyCount, claimReading, finishReading, insertClientRequest, purgeRequests, type NewClientRequest } from "./requests.js";
 import { appDb, ownerDb, seedOrg, type SeededOrg } from "./test-helpers.js";
 
@@ -144,22 +145,36 @@ describe("demandes (migration 0030)", () => {
     expect(r).toEqual({ reading_state: "LUE", contact_name: "Mme Payet", contact_email: "client@exemple.fr", contact_confirmed: false });
   });
 
-  it("effacements planifiés : brut à 30 jours, indésirables à 30 jours, sans suite à 12 mois, traitées gardées", async () => {
+  it("effacements planifiés : brut à 30 jours, indésirables à 30 jours, sans suite (même répondues, sans devis) à 12 mois", async () => {
     const o = await seedOrg(owner, "DemPurge");
     const now = new Date("2027-12-20T03:00:00Z");
     const old = await newRequest(o, { receivedAt: new Date("2026-12-19T03:00:00Z") });
     const young = await newRequest(o, { receivedAt: new Date("2026-12-21T03:00:00Z") });
     const spam = await newRequest(o, { readingState: "INDESIRABLE", receivedAt: new Date("2027-11-19T03:00:00Z") });
     const spamYoung = await newRequest(o, { readingState: "INDESIRABLE", receivedAt: new Date("2027-11-21T03:00:00Z") });
+    // Répondue sans devis (choix de Nicolas, 16/12) : effacée à 12 mois comme les autres demandes sans suite.
     const done = await newRequest(o, { receivedAt: new Date("2025-12-01T03:00:00Z") });
     await rows(o, "SYSTEM", sql`update client_requests set status = 'TRAITEE' where id = ${done.id}`);
+    const doneYoung = await newRequest(o, { receivedAt: new Date("2027-06-01T03:00:00Z") });
+    await rows(o, "SYSTEM", sql`update client_requests set status = 'TRAITEE' where id = ${doneYoung.id}`);
     await rows(o, "SYSTEM", sql`insert into inbound_emails (organization_id, message_id, raw, received_at, request_id) values (${o.orgId}, '<old@x>', '{"a":1}'::jsonb, '2027-11-19T03:00Z', ${spam.id})`);
     await rows(o, "SYSTEM", sql`insert into request_daily_counts (organization_id, day) values (${o.orgId}, '2027-12-10'), (${o.orgId}, '2027-12-19')`);
+    // Relecture Fable : une demande classée indésirable mais que le dirigeant traite reste ; les vieilles traces d'emails partent ;
+    // une réponse en attente pour une demande effacée est retirée.
+    const spamWorked = await newRequest(o, { readingState: "INDESIRABLE", receivedAt: new Date("2027-11-19T03:00:00Z") });
+    await rows(o, "SYSTEM", sql`update client_requests set status = 'A_TRAITER' where id = ${spamWorked.id}`);
+    await rows(o, "SYSTEM", sql`insert into inbound_emails (organization_id, message_id, raw, received_at) values (${o.orgId}, '<ancien@x>', null, '2026-12-01T03:00Z'), (${o.orgId}, '<recent@x>', null, '2027-06-01T03:00Z')`);
+    const replyPayload = { requestId: old.id, to: "client@exemple.fr", subject: "Votre demande", text: "Bonjour", slot: null };
+    const pending = await as(o, "SYSTEM", (tx) => createPendingAction(tx, { orgId: o.orgId, kind: "REQUEST_REPLY", payload: replyPayload, source: "demande" }));
     await expect(as(o, "ADMIN", (tx) => purgeRequests(tx, now))).rejects.toThrow();
     const out = await as(o, "SYSTEM", (tx) => purgeRequests(tx, now));
-    expect(out).toEqual({ raw: 1, requests: 2, counts: 1 });
+    expect(out).toEqual({ raw: 1, requests: 3, counts: 1, emails: 1 });
     const left = (await rows(o, "SYSTEM", sql`select id from client_requests`)).map((r) => r["id"]);
-    expect(left.sort()).toEqual([young.id, spamYoung.id, done.id].sort());
+    expect(left.sort()).toEqual([young.id, spamYoung.id, doneYoung.id, spamWorked.id].sort());
+    const mails = (await rows(o, "SYSTEM", sql`select message_id from inbound_emails`)).map((r) => r["message_id"]);
+    expect(mails.sort()).toEqual(["<old@x>", "<recent@x>"]);
+    const [act] = await rows(o, "SYSTEM", sql`select status from pending_actions where id = ${pending.id}`);
+    expect(act).toEqual({ status: "REJECTED" });
     expect(left).not.toContain(old.id);
     const [mail] = await rows(o, "SYSTEM", sql`select raw, request_id from inbound_emails where message_id = '<old@x>'`);
     expect(mail).toEqual({ raw: null, request_id: null });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, einvoicePlatformFor, llmFor, loadAgenda, loadConfig, loadRequestLink, transcriberFor } from "./config.js";
+import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, einvoicePlatformFor, llmFor, loadAgenda, loadConfig, loadInbound, loadRequestLink, transcriberFor } from "./config.js";
 
 const base = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", EMAIL_MODE: "console" };
 const prod = {
@@ -226,5 +226,27 @@ describe("lien de demande (T4.1 étape 2, ADR-045)", () => {
     expect(() => loadRequestLink({ ...prod, DEPOT_PUBLIC_URL: "http://api.timbak.fr" }, true)).toThrow(/https/);
     expect(() => loadRequestLink({ ...prod, TRUST_PROXY: "" }, true)).toThrow(/TRUST_PROXY/);
     expect(() => loadRequestLink({ REQUEST_LINK_SECRET: secret }, true)).toThrow(/adresse/);
+  });
+});
+
+describe("adresse de transfert (T4.1 PR 2b, ADR-045)", () => {
+  const key = Buffer.alloc(32, 7).toString("base64");
+  const token = "t".repeat(40);
+  const all = { INBOUND_DOMAIN: "Recu.Timbak.fr.", INBOUND_ADDRESS_KEY: key, BREVO_INBOUND_TOKEN: token };
+  it("absente : indisponible (null) ; complète : domaine en minuscules sans point final", () => {
+    expect(loadInbound({}, true)).toBeNull();
+    expect(loadInbound(all, true)).toMatchObject({ domain: "recu.timbak.fr" });
+  });
+  it("relecture Fable : espace ou retour à la ligne collé autour du jeton → retirés (sinon Brevo serait refusé)", () => {
+    expect(loadInbound({ ...all, BREVO_INBOUND_TOKEN: ` ${token}\n` }, true)?.webhookToken.toString("utf8")).toBe(token);
+  });
+  it("incomplète en production, clé de mauvaise taille, jeton court, clés égales ou domaine invalide : refusé", () => {
+    expect(() => loadInbound({ INBOUND_DOMAIN: "recu.timbak.fr" }, true)).toThrow(/ensemble/);
+    expect(loadInbound({ INBOUND_DOMAIN: "recu.timbak.fr" }, false)).toBeNull();
+    expect(() => loadInbound({ ...all, INBOUND_ADDRESS_KEY: Buffer.alloc(16).toString("base64") }, true)).toThrow(/32 octets/);
+    expect(() => loadInbound({ ...all, BREVO_INBOUND_TOKEN: "court" }, true)).toThrow(/32 octets/);
+    expect(() => loadInbound({ ...all, AUTH_SECRET: token }, true)).toThrow(/différent/);
+    expect(() => loadInbound({ ...all, CALENDAR_URL_KEY: key }, true)).toThrow(/différent/);
+    expect(() => loadInbound({ ...all, INBOUND_DOMAIN: "pas un domaine" }, true)).toThrow(/domaine/);
   });
 });

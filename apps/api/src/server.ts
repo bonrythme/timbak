@@ -20,6 +20,7 @@ import { DEPOT_CSP, depotRoutes } from "./routes/depot.js";
 import { agendaFeedRoutes } from "./routes/agenda-feed.js";
 import { requestLinkRoutes } from "./routes/request-link.js";
 import { requestRoutes } from "./routes/requests.js";
+import { INBOUND_WEBHOOK_PATH, inboundRoutes } from "./routes/inbound.js";
 import { runRequestReading } from "./requests/read-job.js";
 import type { RequestLinkConfig } from "./requests/link-token.js";
 import type { RequestEnqueue } from "./requests/jobs.js";
@@ -34,7 +35,7 @@ import type { Transcriber } from "./providers/transcriber.js";
 import type { FieldEnqueue } from "./field-ai/jobs.js";
 import { aiBudgetRoutes } from "./routes/ai-budget.js";
 import { registerAuth } from "./auth/plugin.js";
-import { loadAgenda, type AgendaConfig, type Config } from "./config.js";
+import { loadAgenda, type AgendaConfig, type Config, type InboundConfig } from "./config.js";
 import type { DocumentReader } from "./providers/document-reader.js";
 import type { EmailSender } from "./providers/email.js";
 import type { CompanyDirectory } from "./providers/sirene.js";
@@ -72,6 +73,8 @@ export interface ServerDeps {
   depot?: DepotLinkConfig | null;
   /** Lien de demande public (T4.1 étape 2, ADR-045) : absent = lien indisponible. */
   requestLink?: RequestLinkConfig | null;
+  /** Adresse de transfert des emails (T4.1 PR 2b, ADR-045) ; absente = indisponible. */
+  inbound?: InboundConfig | null;
   /** Lecture des demandes par l'assistant (BullMQ) ; absente = rattrapage plus tard. */
   requestEnqueue?: RequestEnqueue | null;
   /** Planning (T4.1, ADR-044) : clés des agendas, adresse publique du flux. Absent : clés de développement. */
@@ -140,6 +143,12 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
         .header("cache-control", "no-store")
         .header("x-content-type-options", "nosniff")
         .header("content-security-policy", DEPOT_CSP);
+    }
+    // Appel de Brevo : corps trop gros ou illisible → 200 (rien n'est écrit ; un autre code ferait abandonner ou
+    // réessayer Brevo pour rien). Seule une panne répond 429, depuis la route.
+    if (status < 500 && request.url.split("?")[0] === INBOUND_WEBHOOK_PATH) {
+      request.log.warn({ status }, "email reçu : corps refusé");
+      return reply.code(200).send({ ok: true });
     }
     if (status >= 500) {
       const cause = (error as { cause?: { code?: unknown } }).cause;
@@ -219,6 +228,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   const requestEnqueue = deps.requestEnqueue ?? inlineRead;
   requestLinkRoutes(app, { db: deps.db, now, requestLink: deps.requestLink ?? null, requestEnqueue });
   requestRoutes(app, { db: deps.db, now, requestEnqueue });
+  inboundRoutes(app, { db: deps.db, now, inbound: deps.inbound ?? null, requestEnqueue });
   const agenda = deps.agenda ?? loadAgenda({}, false);
   agendaFeedRoutes(app, { db: deps.db, now, agenda });
   const inlineRefresh: CalendarEnqueue = async (orgId, sourceId) => {

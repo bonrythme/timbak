@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { devices, expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, randomSiret, signupViaApi, watchErrors } from "./support.js";
+import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, randomSiret, sentEmails, signupViaApi, watchErrors } from "./support.js";
 
 /*
  * T4.1 étape 2a — téléphone : le client remplit la page publique sur son téléphone (lien reçu par SMS, WhatsApp, QR) ;
@@ -109,5 +109,31 @@ test("page publique sur téléphone, demande « Prête » lue par le dirigeant s
   expect(await page.locator("main").innerText()).not.toMatch(FORBIDDEN_WORDS);
   expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
   await shot(page, "mobile-03-fiche");
+
+  // PR 2b : réponse au client depuis le téléphone (créneau proposé, texte retouchable), puis l'adresse de transfert.
+  // Téléphone seul : « Appeler » ; l'email donné ensuite au téléphone est saisi par le dirigeant.
+  await expect(page.getByRole("link", { name: "Appeler 06 12 34 56 78" })).toHaveAttribute("href", "tel:0612345678");
+  await page.getByRole("button", { name: "Vérifier les coordonnées" }).click();
+  await page.getByLabel("Email").fill("claire.martin@exemple.fr");
+  await page.getByRole("button", { name: "Enregistrer les coordonnées" }).click();
+  await expect(page.getByText("(à vérifier)")).toHaveCount(0);
+  await page.getByRole("button", { name: "Répondre au client" }).click();
+  await expect(page.getByRole("heading", { name: "Réponse au client" })).toBeVisible();
+  await expect(page.getByText(/^Créneau proposé : /)).toBeVisible();
+  expect(await page.locator("main").innerText()).not.toMatch(FORBIDDEN_WORDS);
+  expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
+  await shot(page, "mobile-04-reponse");
+  await page.getByRole("button", { name: "Mettre à valider" }).click();
+  await expect(page.getByRole("heading", { name: "Vérifier avant envoi" })).toBeVisible();
+  await page.getByRole("button", { name: "Valider et envoyer" }).click();
+  await expect.poll(async () => (await sentEmails()).filter((m) => m.to === "claire.martin@exemple.fr" && m.text.startsWith("Bonjour Claire Martin,")).length, { timeout: 30_000 }).toBeGreaterThan(0);
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Demandes" }).click();
+  await page.getByRole("button", { name: "Mon adresse de transfert" }).click();
+  await page.getByRole("button", { name: "Créer mon adresse" }).click();
+  await expect(page.getByLabel("Votre adresse de transfert")).toHaveText(/@demandes\.timbak\.test$/);
+  expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });
+  await shot(page, "mobile-05-adresse");
   expect(errors).toEqual([]);
 });

@@ -1,5 +1,5 @@
 import type { AdminMissionDTO, ExternalDocumentDto, FolderDto, MissionDraft, OverviewLine, OverviewSection, SearchGroup, SearchItem, TradePack } from "@timbak/shared";
-import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, ClientDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, StatusRequestBody } from "@timbak/shared";
+import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, ClientDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, RequestReplyProposal, StatusRequestBody } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient, errorMessage, type TokenStorage } from "./api/client.js";
 import { BandeauAnnuler, type Scheduled } from "./components/BandeauAnnuler.js";
@@ -75,7 +75,9 @@ import { MesMissions } from "./screens/missions/MesMissions.js";
 import { MonPlanning, type SlotPick } from "./screens/planning/MonPlanning.js";
 import { ReglagesPlanning } from "./screens/planning/ReglagesPlanning.js";
 import { Demandes } from "./screens/requests/Demandes.js";
+import { AdresseTransfert } from "./screens/requests/AdresseTransfert.js";
 import { FicheDemande } from "./screens/requests/FicheDemande.js";
+import { ReponseDemande } from "./screens/requests/ReponseDemande.js";
 import { LienDemande } from "./screens/requests/LienDemande.js";
 import { NouvelleMission } from "./screens/missions/NouvelleMission.js";
 import { missionTexts } from "./screens/missions/missions-label.js";
@@ -94,7 +96,7 @@ type View =
   | { name: "inscription" }
   | { name: "code-acces" }
   | { name: "parcours"; me: Me; only?: "TAXES" | "SIGNATURE" | "IDENTITY"; then?: View }
-  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; offlineSince?: number | null; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null }
+  | { name: "accueil"; me: Me; onboarding: OnboardingState | null; actionsToApprove: number; offlineSince?: number | null; budget?: AiBudgetDto | null; micro?: MicroHome | null; toMatch?: number; toReview?: number; newRequests?: number; refused?: RefusedHome | null; missingEmail?: MissingEmailHome | null; reports?: ReportsOverviewDto | null }
   | { name: "client-fiche"; client: ClientDto; back?: View }
   | { name: "clients"; archived: boolean }
   | { name: "client"; id: string }
@@ -148,6 +150,8 @@ type View =
   | { name: "planning-reglages" }
   | { name: "demandes" }
   | { name: "demande"; id: string }
+  | { name: "reponse-demande"; id: string; initial?: RequestReplyProposal | null; notice?: string | null }
+  | { name: "adresse-transfert" }
   | { name: "lien-demande" }
   | { name: "mission"; id: string }
   | { name: "documents" }
@@ -746,6 +750,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       const microData = profile && a?.declarationPeriod ? await microHome() : null;
       const toMatch = (await api.bankAvailable().catch(() => null))?.toMatchCount ?? 0;
       const toReview = (await api.einvoiceStatus().catch(() => null))?.toReview ?? 0;
+      const newRequests = (await api.requestsCount().catch(() => null))?.nouvelles ?? 0;
       // Factures rejetées ou refusées par le client, pas encore annulées par un avoir : une carte (T2.4 étape 3b).
       const bad = ((await api.invoices().catch(() => null)) ?? []).filter((i) => needsCorrection(i.einvoice) && i.state !== "ANNULEE_PAR_AVOIR");
       const refused: RefusedHome | null = bad.length > 0 ? { labels: bad.map((i) => (i.einvoice!.label === "REJETEE" ? "REJETEE" : "REFUSEE")), firstId: bad[0]!.id } : null;
@@ -753,7 +758,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       // Relances d'impayés (T2.5) : relances dues dont le client n'a pas d'adresse email.
       const missing = (await api.remindersMissingEmail().catch(() => null))?.items ?? [];
       const missingEmail: MissingEmailHome | null = missing.length > 0 ? { count: missing.length, firstClientId: missing[0]!.clientId } : null;
-      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, refused, missingEmail, reports });
+      setView({ name: "accueil", me: await api.me(), onboarding, actionsToApprove, budget: visibleBudget, micro: microData, toMatch, toReview, newRequests, refused, missingEmail, reports });
     } catch (e) {
       // Plus de réseau en cours de route : la personne déjà ouverte continue sur son cache (T3.2).
       const session = offlineRef.current;
@@ -867,6 +872,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           toMatch={view.toMatch ?? 0}
           onBank={bankTab}
           toReview={view.toReview ?? 0}
+          newRequests={view.newRequests ?? 0}
           onReceived={() => setView({ name: "recues" })}
           refused={view.refused ?? null}
           onRefused={(r) => (r.labels.length === 1 ? void openInvoice(r.firstId) : setView({ name: "factures" }))}
@@ -933,9 +939,32 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     case "planning-reglages":
       return <ReglagesPlanning api={api} pack={pack} onBack={() => setView({ name: "planning" })} />;
     case "demandes":
-      return <Demandes api={api} onOpen={(id) => setView({ name: "demande", id })} onLink={() => setView({ name: "lien-demande" })} onBack={() => void enter()} />;
+      return <Demandes api={api} onOpen={(id) => setView({ name: "demande", id })} onLink={() => setView({ name: "lien-demande" })} onInbound={() => setView({ name: "adresse-transfert" })} onBack={() => void enter()} />;
     case "demande":
-      return <FicheDemande key={view.id} api={api} id={view.id} onQuote={(quoteId) => openFrom({ name: "demande", id: view.id }, () => void openQuote(quoteId))} onBack={() => setView({ name: "demandes" })} />;
+      return (
+        <FicheDemande
+          key={view.id}
+          api={api}
+          id={view.id}
+          onQuote={(quoteId) => openFrom({ name: "demande", id: view.id }, () => void openQuote(quoteId))}
+          onReply={() => setView({ name: "reponse-demande", id: view.id })}
+          onBack={() => setView({ name: "demandes" })}
+        />
+      );
+    case "reponse-demande":
+      return (
+        <ReponseDemande
+          key={`${view.id}-${view.initial?.slot?.startsAt ?? ""}`}
+          api={api}
+          id={view.id}
+          initial={view.initial ?? null}
+          notice={view.notice ?? null}
+          onCreated={(actionId) => setView({ name: "verifier", id: actionId })}
+          onBack={() => setView({ name: "demande", id: view.id })}
+        />
+      );
+    case "adresse-transfert":
+      return <AdresseTransfert api={api} onBack={() => setView({ name: "demandes" })} />;
     case "lien-demande":
       return <LienDemande api={api} onIdentity={() => api.me().then((me) => setView({ name: "parcours", me, only: "IDENTITY", then: { name: "lien-demande" } }), () => undefined)} onBack={() => setView({ name: "demandes" })} />;
     case "mission":
@@ -1240,6 +1269,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
       if (!offline) return <main className="min-h-screen" aria-busy="true" />;
       return (
         <DevisBrouillon
+          backLabel={returnTo.current?.name === "demande" ? "Retour à la demande" : undefined}
           key={view.local?.localDraftId ?? view.quote?.localDraftId ?? view.quote?.id ?? "nouveau"}
           api={api}
           offline={offline}
@@ -1257,6 +1287,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     case "devis-apercu":
       return (
         <DevisApercu
+          backLabel={returnTo.current?.name === "demande" ? "Retour à la demande" : undefined}
           key={view.id}
           api={api}
           id={view.id}
@@ -1273,6 +1304,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     case "devis-signe":
       return (
         <DevisSigne
+          backLabel={returnTo.current?.name === "demande" ? "Retour à la demande" : undefined}
           key={view.quote.id}
           api={api}
           quote={view.quote}
@@ -1489,6 +1521,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           id={view.id}
           onApproved={onApproved}
           onAdjust={(action) => setView({ name: "ajuster", action })}
+          onNextSlot={(requestId, initial, notice) => setView({ name: "reponse-demande", id: requestId, initial, notice })}
           onDone={() => setView({ name: "actions" })}
         />
       );

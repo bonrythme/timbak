@@ -17,6 +17,8 @@ export interface MissionTexts {
   none: string;
   noneForWorker: string;
   closedNotice: string;
+  /** « du chantier », « de l'intervention », « de la commande », « du dossier ». */
+  ofThe: string;
   feminine: boolean;
 }
 
@@ -34,6 +36,7 @@ export function missionTexts(pack: TradePack | null): MissionTexts {
     none: `${f ? "Aucune" : "Aucun"} ${low} en cours.`,
     noneForWorker: `${f ? "Aucune" : "Aucun"} ${low} pour vous en ce moment.`,
     closedNotice: `${f ? "Cette" : "Ce"} ${low} n'est plus ${f ? "ouverte" : "ouvert"}.`,
+    ofThe: `${elide(low) ? "de l'" : f ? "de la " : "du "}${low}`,
     feminine: f,
   };
 }
