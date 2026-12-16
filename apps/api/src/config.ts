@@ -1,4 +1,5 @@
 import type { DepotLinkConfig } from "./folders/depot-link.js";
+import type { RequestLinkConfig } from "./requests/link-token.js";
 import { hasPrice } from "@timbak/shared";
 import { createBrevoSender } from "./providers/brevo.js";
 import { createConsoleSender, type EmailSender } from "./providers/email.js";
@@ -42,6 +43,8 @@ export interface Config {
     | { mode: "sandbox" | "production"; clientId: string; clientSecret: string; redirectUri: string; tokenKey: Buffer; dailyActivations: number };
   /** Lien de dépôt des dossiers administratifs (T3.3, ADR-042) : absent = dossiers utilisables, lien indisponible. */
   depot: DepotLinkConfig | null;
+  /** Lien de demande public (T4.1 étape 2, ADR-045) ; null = indisponible. */
+  requestLink: RequestLinkConfig | null;
   /** Planning (T4.1, ADR-044) : agendas lus et flux publié. */
   agenda: AgendaConfig;
 }
@@ -104,6 +107,28 @@ export function loadDepot(env: NodeJS.ProcessEnv, isProduction: boolean): DepotL
   const kv = env["DEPOT_LINK_KEY_VERSION"]?.trim() || "1";
   if (!/^[1-9]\d{0,3}$/.test(kv)) throw new Error("DEPOT_LINK_KEY_VERSION doit être un entier positif.");
   return { publicUrl: url.replace(/\/+$/, ""), secret: Buffer.from(secret, "utf8"), keyVersion: Number(kv) };
+}
+
+/**
+ * Lien de demande public (T4.1 étape 2, ADR-045) : `REQUEST_LINK_SECRET` (≥ 32 octets, différent de toute autre clé)
+ * + adresse publique (`REQUEST_PUBLIC_URL`, sinon `DEPOT_PUBLIC_URL`). Absent = lien indisponible. En production :
+ * adresse https et `TRUST_PROXY` exigés (limites par adresse IP). Le secret n'est jamais journalisé.
+ */
+export function loadRequestLink(env: NodeJS.ProcessEnv, isProduction: boolean): RequestLinkConfig | null {
+  const secret = env["REQUEST_LINK_SECRET"] ?? "";
+  if (!secret) return null;
+  if (Buffer.byteLength(secret, "utf8") < 32) throw new Error("REQUEST_LINK_SECRET doit faire au moins 32 octets.");
+  for (const other of ["DEPOT_LINK_SECRET", "AGENDA_FEED_SECRET", "AUTH_SECRET", "CALENDAR_URL_KEY", "INBOUND_ADDRESS_KEY", "SUPERPDP_TOKEN_KEY"]) {
+    if ((env[other] ?? "").trim() === secret.trim()) throw new Error(`REQUEST_LINK_SECRET doit être différent de ${other}.`);
+  }
+  const url = (env["REQUEST_PUBLIC_URL"]?.trim() || env["DEPOT_PUBLIC_URL"]?.trim() || "").replace(/\/+$/, "");
+  if (!url) {
+    if (isProduction) throw new Error("REQUEST_LINK_SECRET demande une adresse publique (REQUEST_PUBLIC_URL ou DEPOT_PUBLIC_URL).");
+    return null;
+  }
+  if (isProduction && !/^https:\/\/[^\s#?]+$/.test(url)) throw new Error("REQUEST_PUBLIC_URL doit être une adresse https.");
+  if (isProduction && !/^\d+$/.test(env["TRUST_PROXY"] ?? "")) throw new Error("Le lien de demande exige TRUST_PROXY en production.");
+  return { publicUrl: url, secret: Buffer.from(secret, "utf8") };
 }
 
 /** Clé de développement du mode simulé seulement (aucune donnée réelle n'est chiffrée avec). */
@@ -178,6 +203,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   return {
     einvoice,
     depot: loadDepot(env, isProduction),
+    requestLink: loadRequestLink(env, isProduction),
     agenda: loadAgenda(env, isProduction),
     sirene,
     ai: { llm, transcriber, documents },

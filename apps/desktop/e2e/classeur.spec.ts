@@ -99,7 +99,7 @@ test("Classeur : recherche (nom sans accent, numéro, montant), fiche client, ar
   const confirm = page.getByRole("alertdialog", { name: "Archiver ce client ?" });
   await expect(confirm).toContainText("Il reste : 1 facture à payer. Les relances et les dossiers continuent.");
   await confirm.getByRole("button", { name: "Archiver", exact: true }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Client archivé" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /^Client archivé$/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Nouveau devis" })).toHaveCount(0);
   await page.getByRole("button", { name: "Retour", exact: true }).click();
   await expect(page.getByRole("list", { name: "Mes clients" }).getByRole("button", { name: /Hélène Grondin/ })).toHaveCount(0);

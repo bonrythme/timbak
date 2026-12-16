@@ -6,6 +6,7 @@ import { assertAiReady, checkDocumentsReady, documentReaderFor, einvoicePlatform
 import { startEinvoiceWorker } from "./einvoice/bull-einvoice.js";
 import { startFieldWorker } from "./field-ai/bull-field.js";
 import { startFolderWorker } from "./folders/bull-folders.js";
+import { startRequestWorker } from "./requests/bull-requests.js";
 import { startCalendarWorker } from "./calendar/bull-calendar.js";
 import { fakeFetcher, liveFetcher } from "./calendar/refresh.js";
 import { parseInWorker } from "./calendar/parse-isolated.js";
@@ -61,6 +62,13 @@ const folderWorker = await startFolderWorker({
   reader: folderReader,
   log: (event, fields) => console.log(JSON.stringify({ dossiers: event, ...fields })),
 });
+// Demandes entrantes (T4.1 étape 2, ADR-045) : lecture par l'assistant (facultative), rattrapage 5 min.
+const requestWorker = await startRequestWorker({
+  db,
+  redisUrl: config.redisUrl,
+  llm: config.ai.llm.mode === "fake" ? createDictationFakeLlm() : llmFor(config),
+  log: (event, fields) => console.log(JSON.stringify({ demandes: event, ...fields })),
+});
 // Agendas (T4.1, ADR-044) : lecture des heures occupées toutes les 15 minutes ; adresse jamais journalisée.
 const calendarWorker = await startCalendarWorker({
   db,
@@ -82,6 +90,7 @@ async function stop(): Promise<void> {
   await reminderWorker.close();
   await fieldWorker.close();
   await folderWorker.close();
+  await requestWorker.close();
   await calendarWorker.close();
   await scheduler.close();
   await closeDb();

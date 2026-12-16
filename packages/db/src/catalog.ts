@@ -29,6 +29,9 @@ export interface CatalogRow {
   purchasePriceCents: number | null;
   archived: boolean;
   hasMovements: boolean;
+  onRequestLink: boolean;
+  restockDays: number | null;
+  durationMinutes: number | null;
   /** `null` pour une prestation. */
   level: StockLevel | null;
 }
@@ -65,6 +68,9 @@ function selectRows(tx: Tx) {
       vatCategory: catalogItems.vatCategory,
       purchasePriceCents: catalogItems.purchasePriceCents,
       archivedAt: catalogItems.archivedAt,
+      onRequestLink: catalogItems.onRequestLink,
+      restockDays: catalogItems.restockDays,
+      durationMinutes: catalogItems.durationMinutes,
       hasMovements: hasMovementsSql,
       physicalMilli: stockLevels.physicalMilli,
       reservedMilli: stockLevels.reservedMilli,
@@ -86,6 +92,9 @@ function toRow(r: RawRow): CatalogRow {
     purchasePriceCents: r.purchasePriceCents,
     archived: r.archivedAt !== null,
     hasMovements: Boolean(r.hasMovements),
+    onRequestLink: r.onRequestLink,
+    restockDays: r.restockDays,
+    durationMinutes: r.durationMinutes,
     level: r.kind === "ARTICLE" ? { physicalMilli: Number(r.physicalMilli ?? 0), reservedMilli: Number(r.reservedMilli ?? 0) } : null,
   };
 }

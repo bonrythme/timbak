@@ -102,6 +102,9 @@ import type {
   DocumentSignRequest,
   ExternalDocumentDto,
   ExternalDocumentListItemDto,
+  ClientRequestDetail,
+  ClientRequestListItem,
+  RequestContactInput,
 } from "@timbak/shared";
 import { clockOffsetMs } from "@timbak/shared";
 import type { EinvoiceCheck } from "../screens/einvoice/outgoing-label.js";
@@ -307,6 +310,20 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
     addCalendar: (url: string, label: string | null) => call<CalendarSourceView>("POST", "/planning/calendars", { url, label }),
     removeCalendar: (id: string) => call<void>("POST", `/planning/calendars/${id}/remove`, {}),
     refreshCalendar: (id: string) => call<{ ok: true }>("POST", `/planning/calendars/${id}/refresh`, {}),
+    // Demandes entrantes (T4.1 étape 2, ADR-045).
+    requests: (ignored = false) => call<ClientRequestListItem[]>("GET", `/requests?etat=${ignored ? "ignorees" : "actives"}`),
+    request: (id: string) => call<ClientRequestDetail>("GET", `/requests/${id}`),
+    openRequest: (id: string) => call<ClientRequestDetail>("POST", `/requests/${id}/open`, {}),
+    ignoreRequest: (id: string) => call<ClientRequestDetail>("POST", `/requests/${id}/ignore`, {}),
+    reopenRequest: (id: string) => call<ClientRequestDetail>("POST", `/requests/${id}/reopen`, {}),
+    saveRequestContact: (id: string, c: RequestContactInput) => call<ClientRequestDetail>("PUT", `/requests/${id}/contact`, c),
+    requestClient: (id: string) => call<ClientRequestDetail>("POST", `/requests/${id}/client`, {}),
+    requestQuote: (id: string) => call<{ quoteId: string }>("POST", `/requests/${id}/quote`, {}),
+    readRequest: (id: string) => call<{ state: string }>("POST", `/requests/${id}/read`, {}),
+    pasteRequest: (text: string) => call<{ id: string }>("POST", "/requests/paste", { text }),
+    requestLink: () => call<RequestLinkView>("GET", "/requests/link"),
+    renewRequestLink: () => call<RequestLinkView>("POST", "/requests/link/renew", {}),
+    revokeRequestLink: () => call<RequestLinkView>("POST", "/requests/link/revoke", {}),
     agendaFeed: () => call<AgendaFeedView>("GET", "/agenda/feed"),
     renewAgendaFeed: () => call<AgendaFeedView>("POST", "/agenda/feed/renew", {}),
     revokeAgendaFeed: () => call<AgendaFeedView>("POST", "/agenda/feed/revoke", {}),
@@ -673,6 +690,13 @@ const PLANNING_MESSAGES: Record<string, string> = {
   TROP_TOT: "Déjà actualisé il y a moins d'une minute.",
   INTROUVABLE: "Cet agenda a déjà été retiré. Rechargez la page.",
 };
+
+/** Lien de demande du dirigeant (T4.1 étape 2). */
+export interface RequestLinkView {
+  available: boolean;
+  active: boolean;
+  url: string | null;
+}
 
 /** Message simple pour le dirigeant ou le salarié, sans jargon. */
 export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" | "chiffres" | "banque" | "recues" | "frais" | "missions" | "planning" = "general"): string {

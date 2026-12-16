@@ -36,6 +36,10 @@ export const catalogItemInputSchema = z
     unitPriceCents: price,
     vatCategory: z.enum(VAT_CATEGORIES),
     purchasePriceCents: price.nullable(),
+    /** T4.1 étape 2 (ADR-045) : facultatifs ; absents à la modification = inchangés. */
+    onRequestLink: z.boolean().optional(),
+    restockDays: z.number().int().min(0).max(120).nullable().optional(),
+    durationMinutes: z.number().int().min(15).max(1440).nullable().optional(),
   })
   .strict();
 export type CatalogItemInput = z.infer<typeof catalogItemInputSchema>;
@@ -70,6 +74,9 @@ export const catalogItemAdminDtoSchema = z
     purchasePriceCents: price.nullable(),
     archived: z.boolean(),
     hasMovements: z.boolean(),
+    onRequestLink: z.boolean(),
+    restockDays: z.number().int().nullable(),
+    durationMinutes: z.number().int().nullable(),
     stock: stockSummarySchema.nullable(),
   })
   .strict();

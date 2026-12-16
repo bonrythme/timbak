@@ -31,7 +31,7 @@ export interface MissingEmailHome {
   firstClientId: string;
 }
 
-export function Accueil(props: { me: Me; offlineSince?: number | null; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; missingEmail?: MissingEmailHome | null; onMissingEmail?: (m: MissingEmailHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onAnalytics?: () => void; onExpenses?: () => void; missionsLabel?: string; onMissions?: () => void; onPlanning?: () => void; onDocuments?: () => void; onFolders?: () => void; onSearch?: (q: string) => void; onClients?: () => void; onAccountant?: () => void; onLogout: () => void }) {
+export function Accueil(props: { me: Me; offlineSince?: number | null; onboarding: OnboardingState | null; actionsToApprove: number; budget?: AiBudgetDto | null; onDismissBudget?: () => void; onActions: () => void; onConfirmTaxes: () => void; onSignature: () => void; onTeam: () => void; onCatalog?: () => void; onQuotes?: () => void; onInvoices?: () => void; micro?: MicroHome | null; onFigures?: (tab: MicroTab) => void; toMatch?: number; onBank?: (tab: BankTab) => void; toReview?: number; onReceived?: () => void; refused?: RefusedHome | null; onRefused?: (r: RefusedHome) => void; missingEmail?: MissingEmailHome | null; onMissingEmail?: (m: MissingEmailHome) => void; reports?: ReportsOverviewDto | null; onReports?: () => void; onAnalytics?: () => void; onExpenses?: () => void; missionsLabel?: string; onMissions?: () => void; onPlanning?: () => void; onRequests?: () => void; onDocuments?: () => void; onFolders?: () => void; onSearch?: (q: string) => void; onClients?: () => void; onAccountant?: () => void; onLogout: () => void }) {
   const o = props.onboarding;
   /** T3.2 (§ 5 bis) : hors connexion, seuls « Mes devis » et les missions restent actifs ; aucune carte. */
   const offline = props.offlineSince ?? null;
@@ -198,6 +198,7 @@ export function Accueil(props: { me: Me; offlineSince?: number | null; onboardin
       )}
       {props.me.role === "ADMIN" && props.onMissions && <SecondaryButton onClick={props.onMissions}>{props.missionsLabel ?? "Mes missions"}</SecondaryButton>}
       {props.me.role === "ADMIN" && props.onPlanning && <SecondaryButton onClick={props.onPlanning}>Mon planning</SecondaryButton>}
+      {props.me.role === "ADMIN" && props.onRequests && <Net label="Demandes" onClick={props.onRequests} />}
       {props.me.role === "ADMIN" && props.onQuotes && <SecondaryButton onClick={props.onQuotes}>Mes devis</SecondaryButton>}
       {props.me.role === "ADMIN" && props.onClients && <Net label={CLIENTS_TEXT.listTitle} onClick={props.onClients} />}
       {props.me.role === "ADMIN" && props.onInvoices && <Net label="Mes factures" onClick={props.onInvoices} />}

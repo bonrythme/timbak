@@ -30,5 +30,11 @@ Faits vérifiés sur la documentation officielle le 13/12/2026 ; la revérifier 
 - [ ] Pare-feu du serveur : sortie `https` vers `calendar.google.com`, `outlook.office365.com`, `outlook.live.com` (lecture des agendas).
 - À savoir : Google et Outlook relisent un agenda abonné à leur rythme (plusieurs heures possibles) ; les missions récentes peuvent tarder à y paraître. À dire au dirigeant dans l'aide.
 
+## Lien de demande (ADR-045)
+- [ ] `REQUEST_LINK_SECRET` : au moins 32 caractères aléatoires, **différent** de toutes les autres clés (`DEPOT_LINK_SECRET`, `AGENDA_FEED_SECRET`, `AUTH_SECRET`…). Le changer coupe tous les liens de demande (chaque dirigeant fait [Nouveau lien]).
+- [ ] `REQUEST_PUBLIC_URL` (sinon `DEPOT_PUBLIC_URL`) en `https`, et `TRUST_PROXY` réglé (sinon le serveur refuse de démarrer : les limites par adresse s'appliqueraient au proxy).
+- [ ] Proxy / hébergeur : ne pas journaliser l'en-tête `X-Demande-Token`.
+- [ ] **Avant toute impression** (carte de visite, camion, flyer) : essayer le lien `/demande#<jeton>` partagé par **WhatsApp**, par **réseaux sociaux** (Facebook, Instagram) et par **QR code** lu avec l'appareil photo d'un iPhone et d'un Android. La page doit montrer le formulaire au nom de l'entreprise. Si l'un d'eux perd la partie après `#` : prévenir Nicolas avant impression (exigence du 16/12).
+
 ## Changement de prix
 Ajouter une **nouvelle version** dans `packages/shared/src/ai/prices.ts` (jamais modifier une version existante), avec la source et la date, puis la passer en `CURRENT_PRICE_VERSION`.

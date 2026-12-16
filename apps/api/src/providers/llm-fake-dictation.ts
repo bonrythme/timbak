@@ -1,6 +1,7 @@
 import { normalizeName } from "@timbak/shared";
 import { FAKE_PIECE_SCHEMA, fakePieceVerdict } from "./fake-piece-verdict.js";
 import { messageText, type Llm, type LlmRequest } from "./llm.js";
+import { fakeRequestReading } from "./llm-fake-request.js";
 
 /**
  * Développement et tests de bout en bout uniquement (`MISTRAL_MODE=fake`) : imite la dictée d'un devis sans aucun
@@ -31,6 +32,8 @@ function dictatedText(req: LlmRequest): string {
 }
 
 const ROUTING = "Range-le dans une seule intention";
+/** Même texte que `REQUEST_READING_MARK` (tasks.ts) : recopié pour ne pas lier le simulateur aux tâches. */
+const REQUEST_READING_MARK = "Tu lis la demande d'un client";
 
 function fakeRouting(text: string) {
   const t = normalizeName(text);
@@ -57,6 +60,7 @@ export function createDictationFakeLlm(model = "mistral-small-latest"): Llm {
       }
       if (system.includes(FIGURES)) return { ok: true, json: { step: { kind: "final", final: fakeInsights(system) } }, usage: { inputTokens: 300, outputTokens: 60 } };
       const text = dictatedText(req);
+      if (system.includes(REQUEST_READING_MARK)) return { ok: true, json: { step: { kind: "final", final: fakeRequestReading(system, text) } }, usage: { inputTokens: 400, outputTokens: 80 } };
       if (system.includes(ROUTING)) return { ok: true, json: { step: { kind: "final", final: fakeRouting(text) } }, usage: { inputTokens: 200, outputTokens: 30 } };
       const norm = normalizeName(text);
       const lines: { catalogItemId: string | null; label: string; qty: string; unit: string }[] = [];

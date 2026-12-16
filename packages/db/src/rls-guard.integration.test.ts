@@ -232,6 +232,9 @@ describe("garde-fou RLS", () => {
       "folderjobs_private.orgs_with_folder_work",
       "public.stock_movements_apply",
       "reminders_private.orgs_with_open_invoices",
+      "request_private.inbound_resolve",
+      "request_private.link_resolve",
+      "request_private.orgs_with_request_work",
     ]);
   });
 
@@ -315,6 +318,47 @@ describe("garde-fou RLS", () => {
     expect(jobsCols.map((c) => c.c)).toEqual(["id:SELECT", "organization_id:SELECT"]);
     const jobsPol = await owner.db.execute<{ cmd: string; name: string }>(sql`select cmd, policyname as name from pg_policies where tablename = 'calendar_sources' and 'timbak_jobs' = any(roles)`);
     expect(jobsPol.map((x) => `${x.name}:${x.cmd}`)).toEqual(["jobs_definer:SELECT"]);
+  });
+
+  it("demandes (T4.1 étape 2, ADR-045) : entrées publiques résolues par timbak_requests (colonnes minimales) ; demandes à suivre listées par timbak_jobs", async () => {
+    const rows = await owner.db.execute<{ fn: string; owner: string; definer: boolean; volatile: string; config: string[] | null }>(sql`
+      select p.proname as fn, pg_get_userbyid(p.proowner) as owner, p.prosecdef as definer, p.provolatile as volatile, p.proconfig as config
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'request_private' order by p.proname`);
+    expect(rows.map((r) => ({ fn: r.fn, owner: r.owner, definer: r.definer, volatile: r.volatile, searchPath: r.config?.some((c) => c.startsWith("search_path=")) }))).toEqual([
+      { fn: "inbound_resolve", owner: "timbak_requests", definer: true, volatile: "s", searchPath: true },
+      { fn: "link_resolve", owner: "timbak_requests", definer: true, volatile: "s", searchPath: true },
+      { fn: "orgs_with_request_work", owner: "timbak_jobs", definer: true, volatile: "s", searchPath: true },
+    ]);
+    for (const f of ["request_private.inbound_resolve(text)", "request_private.link_resolve(text)", "request_private.orgs_with_request_work()"]) {
+      const pub = await owner.db.execute<{ ok: boolean }>(sql`select has_function_privilege('public', ${f}, 'EXECUTE') as ok`);
+      expect({ f, ok: pub[0]?.ok }).toEqual({ f, ok: false });
+    }
+    const role = await owner.db.execute<{ login: boolean; bypass: boolean; superuser: boolean }>(sql`
+      select rolcanlogin as login, rolbypassrls as bypass, rolsuper as superuser from pg_roles where rolname = 'timbak_requests'`);
+    expect(role[0]).toEqual({ login: false, bypass: false, superuser: false });
+    const tables = await owner.db.execute<{ n: number }>(sql`select count(*)::int as n from information_schema.role_table_grants where grantee = 'timbak_requests'`);
+    expect(tables[0]?.n).toBe(0);
+    const cols = await owner.db.execute<{ c: string }>(sql`
+      select table_name || '.' || column_name || ':' || privilege_type as c from information_schema.column_privileges where grantee = 'timbak_requests' order by 1`);
+    expect(cols.map((c) => c.c)).toEqual(
+      [
+        "inbound_addresses.organization_id", "inbound_addresses.revoked_at", "inbound_addresses.token_sha256",
+        "organizations.id", "organizations.legal_name", "organizations.name",
+        "request_links.organization_id", "request_links.revoked_at", "request_links.token_sha256",
+      ].map((c) => `${c}:SELECT`),
+    );
+    const pol = await owner.db.execute<{ cmd: string }>(sql`select distinct cmd from pg_policies where 'timbak_requests' = any(roles)`);
+    expect(pol.map((x) => x.cmd)).toEqual(["SELECT"]);
+    // timbak_jobs ne lit que l'identifiant d'entreprise des demandes, emails reçus et compteurs (ajustement 4 de Nicolas).
+    for (const t of ["client_requests", "inbound_emails", "request_daily_counts"]) {
+      const jobsTable = await owner.db.execute<{ n: number }>(sql`select count(*)::int as n from information_schema.role_table_grants where grantee = 'timbak_jobs' and table_name = ${t}`);
+      expect({ t, n: jobsTable[0]?.n }).toEqual({ t, n: 0 });
+      const jobsCols = await owner.db.execute<{ c: string }>(sql`
+        select column_name || ':' || privilege_type as c from information_schema.column_privileges where grantee = 'timbak_jobs' and table_name = ${t} order by 1`);
+      expect({ t, c: jobsCols.map((c) => c.c) }).toEqual({ t, c: ["organization_id:SELECT"] });
+      const jobsPol = await owner.db.execute<{ cmd: string; name: string }>(sql`select cmd, policyname as name from pg_policies where tablename = ${t} and 'timbak_jobs' = any(roles)`);
+      expect({ t, p: jobsPol.map((x) => `${x.name}:${x.cmd}`) }).toEqual({ t, p: ["jobs_definer:SELECT"] });
+    }
   });
 
   it("le rôle de l'API ne possède aucune table", async () => {
