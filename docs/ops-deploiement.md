@@ -87,7 +87,7 @@ age-keygen -o cle-test.txt      # affiche « Public key: age1… »
 | `REDIS_URL` | `redis://redis:6379` |
 | `AUTH_SECRET` | 64 caractères aléatoires |
 | `APP_ORIGINS` | `tauri://localhost,http://tauri.localhost,capacitor://localhost,https://localhost` (Desktop Mac, Desktop Windows, iPhone, Android ; ADR-049, à confirmer au premier lancement de chaque application) |
-| `REVIEW_DEMO_EMAIL`, `REVIEW_DEMO_CODE` | **vides** (normal). Seulement pendant la relecture d'Apple : adresse du compte de démonstration et son code fixe de 6 chiffres (`docs/pilotes-construction.md`) ; à vider dès la relecture passée, puis redéployer |
+| `REVIEW_DEMO_EMAIL`, `REVIEW_DEMO_CODE`, `REVIEW_DEMO_UNTIL` | **vides** (normal). Seulement pendant la relecture d'Apple : adresse du compte de démonstration, son code fixe de 6 chiffres et son dernier jour valable (`AAAA-MM-JJ`, heure de Paris, 30 jours au plus : l'API refuse de démarrer au-delà). Passé ce jour, le code fixe ne marche plus tout seul ; vider quand même les trois variables dès la relecture passée, puis redéployer (`docs/pilotes-construction.md`) |
 | `BREVO_API_KEY`, `EMAIL_FROM` | clé Brevo, `ne-pas-repondre@timbak.app` |
 | `SIRENE_API_KEY`, `MISTRAL_API_KEY`, `MISTRAL_MODEL`, `MISTRAL_OCR_MODEL`, `GLADIA_API_KEY` | voir `docs/ops-fournisseurs-ia.md` |
 | `SUPERPDP_MODE` (`off` tant que non activé), `SUPERPDP_CLIENT_ID`, `SUPERPDP_CLIENT_SECRET`, `SUPERPDP_REDIRECT_URI`, `SUPERPDP_TOKEN_KEY`, `SUPERPDP_DAILY_ACTIVATIONS` | voir ADR-032 |

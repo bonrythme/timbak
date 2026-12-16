@@ -159,10 +159,11 @@ describe("connexion du dirigeant", () => {
 
 describe("compte de démonstration pour la relecture d'Apple (T4.3 1c, ADR-049)", () => {
   const DEMO_CODE = "482917";
+  const UNTIL = "2999-12-31";
 
   it("activé : l'adresse de démonstration se connecte avec le code fixe, par le parcours normal", async () => {
     const email = uniqueEmail();
-    const t = testServer(app.db, new Date(), { reviewDemo: { email, code: DEMO_CODE } });
+    const t = testServer(app.db, new Date(), { reviewDemo: { email, code: DEMO_CODE, until: UNTIL } });
     await post(t, "/auth/signup", { organizationName: "Démo Timbak", displayName: "Démo", email });
     await t.waitForEmails(1);
     expect(t.email.sent.at(-1)!.code).toBe(DEMO_CODE);
@@ -178,8 +179,25 @@ describe("compte de démonstration pour la relecture d'Apple (T4.3 1c, ADR-049)"
 
   it("le code fixe ne vaut pour aucune autre adresse", async () => {
     const demo = uniqueEmail();
-    const t = testServer(app.db, new Date(), { reviewDemo: { email: demo, code: DEMO_CODE } });
+    const t = testServer(app.db, new Date(), { reviewDemo: { email: demo, code: DEMO_CODE, until: UNTIL } });
     const { email } = await signupAndLogin(t);
+    await post(t, "/auth/login/request", { email });
+    await t.waitForEmails(2);
+    expect(t.email.sent.at(-1)!.code).not.toBe(DEMO_CODE);
+    expect((await post(t, "/auth/login/verify", { email, code: DEMO_CODE })).statusCode).toBe(401);
+    await t.server.close();
+  });
+
+  it("date de fin passée (heure de Paris) : le code fixe ne marche plus, un code au hasard part à sa place", async () => {
+    const email = uniqueEmail();
+    // 31/12/2026 à 23 h 30 à Paris = encore valable ; 1er janvier 2027 à 00 h 30 à Paris = expiré.
+    const before = new Date("2026-12-31T22:30:00Z");
+    const after = new Date("2027-01-01T00:30:00Z");
+    const t = testServer(app.db, before, { reviewDemo: { email, code: DEMO_CODE, until: "2026-12-31" } });
+    await post(t, "/auth/signup", { organizationName: "Démo Timbak", displayName: "Démo", email });
+    await t.waitForEmails(1);
+    expect(t.email.sent.at(-1)!.code).toBe(DEMO_CODE);
+    t.clock.now = after;
     await post(t, "/auth/login/request", { email });
     await t.waitForEmails(2);
     expect(t.email.sent.at(-1)!.code).not.toBe(DEMO_CODE);
@@ -189,13 +207,13 @@ describe("compte de démonstration pour la relecture d'Apple (T4.3 1c, ADR-049)"
 
   it("les plafonds restent : 5 essais faux bloquent aussi le code fixe ; sans compte, rien n'est créé", async () => {
     const email = uniqueEmail();
-    const t = testServer(app.db, new Date(), { reviewDemo: { email, code: DEMO_CODE } });
+    const t = testServer(app.db, new Date(), { reviewDemo: { email, code: DEMO_CODE, until: UNTIL } });
     await post(t, "/auth/signup", { organizationName: "Démo Timbak", displayName: "Démo", email });
     await t.waitForEmails(1);
     for (let i = 0; i < 5; i++) await post(t, "/auth/login/verify", { email, code: "000001" });
     expect((await post(t, "/auth/login/verify", { email, code: DEMO_CODE })).statusCode).toBe(401);
     const absent = uniqueEmail();
-    const t2 = testServer(app.db, new Date(), { reviewDemo: { email: absent, code: DEMO_CODE } });
+    const t2 = testServer(app.db, new Date(), { reviewDemo: { email: absent, code: DEMO_CODE, until: UNTIL } });
     await post(t2, "/auth/login/request", { email: absent });
     expect((await post(t2, "/auth/login/verify", { email: absent, code: DEMO_CODE })).statusCode).toBe(401);
     await t.server.close();

@@ -20,6 +20,7 @@ x-app-env: &app-env
   # Compte de démonstration pour la relecture d'Apple (ADR-049) : vides = désactivé (normal).
   REVIEW_DEMO_EMAIL: ${REVIEW_DEMO_EMAIL}
   REVIEW_DEMO_CODE: ${REVIEW_DEMO_CODE}
+  REVIEW_DEMO_UNTIL: ${REVIEW_DEMO_UNTIL}
   EMAIL_MODE: ${EMAIL_MODE}
   BREVO_API_KEY: ${BREVO_API_KEY}
   EMAIL_FROM: ${EMAIL_FROM}
