@@ -128,6 +128,8 @@
     if (!body.items.length && !body.other && !body.details) return "Indiquez ce dont vous avez besoin.";
     if (!body.name) return "Indiquez votre nom.";
     if (!body.phone && !body.email) return "Indiquez un téléphone ou un email pour qu'on vous réponde.";
+    // Vérifiée ici : une faute de frappe ne consomme pas l'un des quelques envois permis par heure.
+    if (body.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(body.email)) return "Vérifiez votre email.";
     if (body.when === "DATE" && !body.date) return "Choisissez la date souhaitée.";
     return null;
   }

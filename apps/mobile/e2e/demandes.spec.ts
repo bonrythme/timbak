@@ -85,6 +85,11 @@ test("page publique sur téléphone, demande « Prête » lue par le dirigeant s
   );
   expect(small).toEqual([]);
   await shot(pub, "mobile-client-01-page");
+  // Email mal tapé : signalé sur la page, rien n'est envoyé (aucun des envois permis par heure n'est consommé).
+  await pub.getByLabel("Email").fill("claire@exemple");
+  await pub.getByRole("button", { name: "Envoyer ma demande" }).click();
+  await expect(pub.getByText("Vérifiez votre email.")).toBeVisible();
+  await pub.getByLabel("Email").fill("");
   await pub.waitForTimeout(3_200);
   await pub.getByRole("button", { name: "Envoyer ma demande" }).click();
   await expect(pub.getByText("Merci, votre demande est bien arrivée chez Menuiserie Paul.")).toBeVisible();
