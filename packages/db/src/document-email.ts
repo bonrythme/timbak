@@ -16,7 +16,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function versionOf(tx: Tx, documentId: string, seq: number | "latest") {
   const [v] = await tx
-    .select({ seq: externalDocumentVersions.seq, sha256: externalDocumentVersions.sha256, byteSize: externalDocumentVersions.byteSize, purged: sql<boolean>`${externalDocumentFiles.content} IS NULL` })
+    .select({ seq: externalDocumentVersions.seq, sha256: externalDocumentVersions.sha256, byteSize: externalDocumentVersions.byteSize, purged: sql<boolean>`${externalDocumentFiles.purgedAt} IS NOT NULL` })
     .from(externalDocumentVersions)
     .innerJoin(externalDocumentFiles, eq(externalDocumentFiles.versionId, externalDocumentVersions.id))
     .where(and(eq(externalDocumentVersions.documentId, documentId), seq === "latest" ? undefined : eq(externalDocumentVersions.seq, seq)))

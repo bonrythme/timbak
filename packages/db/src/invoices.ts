@@ -1,3 +1,4 @@
+import { invoicePdfs } from "./file-stores/index.js";
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import {
@@ -949,7 +950,7 @@ async function emit(tx: Tx, e: EmitInput): Promise<{ number: string; sha256: str
   await e.stock();
   const pdf = Buffer.from(await e.deps.buildPdf(frozen));
   const sha256 = createHash("sha256").update(pdf).digest("hex");
-  await tx.insert(invoiceDocuments).values({ organizationId: ORG, invoiceId: inv.id, pdf, sha256 });
+  await invoicePdfs.put(tx, inv.id, pdf, sha256);
   // T2.4 étape 3b (ADR-033) : la copie figée qui a servi au PDF, pour fabriquer les données officielles au dépôt.
   await tx.insert(einvoiceInvoiceData).values({ organizationId: ORG, invoiceId: inv.id, frozen });
   await tx.insert(auditLogs).values({ organizationId: ORG, userId: USER, action: inv.kind === "AVOIR" ? "CREDIT_NOTE_ISSUED" : "INVOICE_ISSUED", entityType: "INVOICE", entityId: inv.id, sha256 });
@@ -1307,9 +1308,11 @@ export async function lastInvoiceEmail(tx: Tx, invoiceId: string): Promise<{ to:
 /** Le PDF tel qu'il a été émis : ses octets sont ceux dont l'empreinte est au journal. */
 export async function getInvoicePdf(tx: Tx, id: string): Promise<{ number: string; kind: InvoiceKind; status: string; pdf: Buffer; sha256: string } | null> {
   const [r] = await tx
-    .select({ number: invoices.number, kind: invoices.kind, status: invoices.status, pdf: invoiceDocuments.pdf, sha256: invoiceDocuments.sha256 })
+    .select({ number: invoices.number, kind: invoices.kind, status: invoices.status, sha256: invoiceDocuments.sha256 })
     .from(invoiceDocuments)
     .innerJoin(invoices, eq(invoices.id, invoiceDocuments.invoiceId))
     .where(eq(invoiceDocuments.invoiceId, id));
-  return r && r.number ? { number: r.number, kind: r.kind, status: r.status, pdf: r.pdf, sha256: r.sha256 } : null;
+  if (!r || !r.number) return null;
+  const pdf = await invoicePdfs.get(tx, id);
+  return pdf ? { number: r.number, kind: r.kind, status: r.status, pdf, sha256: r.sha256 } : null;
 }

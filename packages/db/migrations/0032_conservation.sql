@@ -174,3 +174,15 @@ $$;--> statement-breakpoint
 ALTER FUNCTION auth_private.purge_unconfirmed_accounts(timestamptz) OWNER TO timbak_auth;--> statement-breakpoint
 REVOKE ALL ON FUNCTION auth_private.purge_unconfirmed_accounts(timestamptz) FROM PUBLIC;--> statement-breakpoint
 GRANT EXECUTE ON FUNCTION auth_private.purge_unconfirmed_accounts(timestamptz) TO timbak_app;
+--> statement-breakpoint
+-- Ce qu'a écrit le client ne change jamais : seulement effacé (texte vide, formulaire retiré) à l'anonymisation.
+CREATE FUNCTION client_requests_erase_only() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF (NEW.wanted IS DISTINCT FROM OLD.wanted AND NEW.wanted <> '') OR (NEW.form IS DISTINCT FROM OLD.form AND NEW.form IS NOT NULL) THEN
+    RAISE EXCEPTION 'client_requests : le texte du client ne s''efface qu''en entier';
+  END IF;
+  RETURN NEW;
+END
+$$;--> statement-breakpoint
+CREATE TRIGGER client_requests_erase_only BEFORE UPDATE OF wanted, form ON client_requests FOR EACH ROW EXECUTE FUNCTION client_requests_erase_only();--> statement-breakpoint
+ALTER TABLE client_requests ENABLE ALWAYS TRIGGER client_requests_erase_only;

@@ -69,6 +69,9 @@ describe("demandes (migration 0030)", () => {
     expect(await rows(A, "FIELD", sql`update client_requests set status = 'IGNOREE' where id = ${id} returning 1`)).toHaveLength(0);
     // Ce qu'a écrit le client, sa source et sa date ne changent jamais.
     await expect(rows(A, "ADMIN", sql`update client_requests set wanted = 'autre' where id = ${id}`)).rejects.toThrow();
+    await expect(rows(A, "ADMIN", sql`update client_requests set form = '{"x":1}'::jsonb where id = ${id}`)).rejects.toThrow();
+    // Seul l'effacement complet passe (anonymisation du client, ADR-048).
+    expect(await rows(A, "ADMIN", sql`update client_requests set wanted = '', form = null where id = ${id} returning 1`)).toHaveLength(1);
     await expect(rows(A, "ADMIN", sql`update client_requests set source = 'LIEN' where id = ${id}`)).rejects.toThrow();
   });
 

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { leaderSignatures, organizations, withOrgContext, type Db, type OrgContext, type Role } from "@timbak/db";
+import { organizations, signatureImages, withOrgContext, type Db, type OrgContext, type Role } from "@timbak/db";
 import { checkSignaturePng, saveSignatureRequestSchema, signatureInfoSchema, stampSvg } from "@timbak/shared";
-import { eq, isNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { authOf, type AuthContext } from "../auth/plugin.js";
 import { markCompletedIfDone } from "./onboarding.js";
@@ -37,24 +37,18 @@ export function signatureRoutes(app: FastifyInstance, deps: SignatureDeps): void
     const saved = await withOrgContext(deps.db, ctxOf(auth), async (tx) => {
       // Verrou sur l'entreprise : deux envois simultanés passent l'un après l'autre.
       await tx.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, auth.orgId)).for("update");
-      await tx.update(leaderSignatures).set({ replacedAt: now }).where(isNull(leaderSignatures.replacedAt));
-      const [row] = await tx
-        .insert(leaderSignatures)
-        .values({ organizationId: auth.orgId, userId: auth.userId, imagePng: image, source: parsed.data.source, sha256, createdAt: now })
-        .returning({ source: leaderSignatures.source, createdAt: leaderSignatures.createdAt });
+      const row = await signatureImages.put(tx, { organizationId: auth.orgId, userId: auth.userId, image, source: parsed.data.source, sha256, now });
       await markCompletedIfDone(tx, auth.orgId, now);
-      return row!;
+      return row;
     });
     return signatureInfoSchema.parse({ source: saved.source, createdAt: saved.createdAt.toISOString() });
   });
 
   app.get("/company/signature", { config: ADMIN_ONLY }, async (request, reply) => {
     const auth = authOf(request);
-    const [row] = await withOrgContext(deps.db, ctxOf(auth), (tx) =>
-      tx.select({ imagePng: leaderSignatures.imagePng }).from(leaderSignatures).where(isNull(leaderSignatures.replacedAt)),
-    );
+    const row = await withOrgContext(deps.db, ctxOf(auth), (tx) => signatureImages.current(tx));
     if (!row) return reply.code(404).send({ error: "AUCUNE_SIGNATURE" });
-    return privateHeaders(reply).type("image/png").send(Buffer.from(row.imagePng));
+    return privateHeaders(reply).type("image/png").send(row.png);
   });
 
   app.get("/company/stamp", { config: ADMIN_ONLY }, async (request, reply) => {

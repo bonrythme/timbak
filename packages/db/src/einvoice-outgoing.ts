@@ -1,3 +1,4 @@
+import { einvoiceOutgoingFileStore } from "./file-stores/index.js";
 import { createHash } from "node:crypto";
 import { paymentReportDue, type FrozenInvoice, type InvoiceKind, type LineNature } from "@timbak/shared";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -95,10 +96,7 @@ export async function claimOutgoing(tx: Tx, id: string, now: Date): Promise<Clai
 
 /** Fichier officiel, gardé dès sa fabrication, AVANT le dépôt : le document déposé n'est jamais perdu. */
 export async function keepOutgoingFile(tx: Tx, id: string, file: Uint8Array): Promise<void> {
-  await tx
-    .insert(einvoiceOutgoingFiles)
-    .values({ organizationId: ORG, outgoingId: id, content: Buffer.from(file), sha256: sha256(file) })
-    .onConflictDoNothing();
+  await einvoiceOutgoingFileStore.put(tx, id, Buffer.from(file), sha256(file));
 }
 
 export type OutgoingResult = { deposited: { platformId: number } } | { failed: string };

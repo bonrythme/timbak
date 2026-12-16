@@ -1,3 +1,4 @@
+import { externalDocumentFileStore } from "./file-stores/index.js";
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, ilike, isNotNull, isNull, max, sql } from "drizzle-orm";
 import { EXTERNAL_DOC_LIMITS, type ExternalDocumentDto, type ExternalDocumentListItemDto, type Placement } from "@timbak/shared";
@@ -22,7 +23,7 @@ async function usedBytes(tx: Tx): Promise<number> {
     .select({ n: sql<string>`coalesce(sum(${externalDocumentVersions.byteSize}), 0)` })
     .from(externalDocumentVersions)
     .innerJoin(externalDocumentFiles, eq(externalDocumentFiles.versionId, externalDocumentVersions.id))
-    .where(isNotNull(externalDocumentFiles.content));
+    .where(isNull(externalDocumentFiles.purgedAt));
   return Number(r?.n ?? 0);
 }
 
@@ -58,7 +59,7 @@ export async function createExternalDocument(tx: Tx, d: NewExternalDocument): Pr
     .insert(externalDocumentVersions)
     .values({ organizationId: ORG, documentId: doc!.id, seq: 0, sha256: sha256(d.pdf), byteSize: d.pdf.length, createdAt: d.now })
     .returning({ id: externalDocumentVersions.id });
-  await tx.insert(externalDocumentFiles).values({ versionId: v!.id, organizationId: ORG, content: Buffer.from(d.pdf) });
+  await externalDocumentFileStore.put(tx, v!.id, d.pdf);
   return { id: doc!.id };
 }
 
@@ -94,18 +95,18 @@ export async function appendSignedVersion(
   const latestSeq = latest?.seq ?? 0;
   if (i.expectedLatestSeq !== latestSeq || (i.baseSeq !== latestSeq && i.baseSeq !== 0)) return { error: "DOCUMENT_CHANGE" };
   const [base] = await tx
-    .select({ sha256: externalDocumentVersions.sha256, content: externalDocumentFiles.content })
+    .select({ id: externalDocumentVersions.id, sha256: externalDocumentVersions.sha256 })
     .from(externalDocumentVersions)
-    .innerJoin(externalDocumentFiles, eq(externalDocumentFiles.versionId, externalDocumentVersions.id))
     .where(and(eq(externalDocumentVersions.documentId, i.documentId), eq(externalDocumentVersions.seq, i.baseSeq)));
   if (!base || base.sha256 !== i.expectedSha256) return { error: "DOCUMENT_CHANGE" };
-  if (!base.content) return { error: "FICHIER_PURGE" };
+  const baseContent = await externalDocumentFileStore.get(tx, base.id);
+  if (!baseContent) return { error: "FICHIER_PURGE" };
   // Original compris : `maxVersions` versions au plus par document.
   if (latestSeq + 1 >= (i.maxVersions ?? EXTERNAL_DOC_LIMITS.maxVersions)) return { error: "TROP_DE_VERSIONS" };
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('external_documents:' || ${ORG}::text, 0))`);
   const quota = i.quotaBytes ?? EXTERNAL_DOC_LIMITS.orgQuotaBytes;
-  if ((await usedBytes(tx)) + base.content.length > quota) return { error: "PLACE_PLEINE" };
-  const signed = await i.sign(base.content);
+  if ((await usedBytes(tx)) + baseContent.length > quota) return { error: "PLACE_PLEINE" };
+  const signed = await i.sign(baseContent);
   if ((await usedBytes(tx)) + signed.pdf.length > quota) return { error: "PLACE_PLEINE" };
   const seq = latestSeq + 1;
   const hash = sha256(signed.pdf);
@@ -113,7 +114,7 @@ export async function appendSignedVersion(
     .insert(externalDocumentVersions)
     .values({ organizationId: ORG, documentId: i.documentId, seq, baseSeq: i.baseSeq, sha256: hash, byteSize: signed.pdf.length, placements: i.placements, signatureSha256: signed.signatureSha256, signedBy: i.by, signedAt: i.now, createdAt: i.now })
     .returning({ id: externalDocumentVersions.id });
-  await tx.insert(externalDocumentFiles).values({ versionId: v!.id, organizationId: ORG, content: Buffer.from(signed.pdf) });
+  await externalDocumentFileStore.put(tx, v!.id, signed.pdf);
   await tx.update(externalDocuments).set({ state: "SIGNE", updatedAt: i.now }).where(eq(externalDocuments.id, i.documentId));
   await tx.insert(auditLogs).values({ organizationId: ORG, userId: i.by, action: "EXTERNAL_DOCUMENT_SIGNED", entityType: "EXTERNAL_DOCUMENT", entityId: i.documentId, sha256: hash, baseSha256: base.sha256, at: i.now });
   // Pièce d'un dossier administratif : la version signée y revient, dans la même transaction (tâche 12).
@@ -186,7 +187,7 @@ export async function getExternalDocument(tx: Tx, id: string): Promise<ExternalD
       byteSize: externalDocumentVersions.byteSize,
       placementCount: sql<number>`jsonb_array_length(${externalDocumentVersions.placements})`,
       signedAt: externalDocumentVersions.signedAt,
-      purged: sql<boolean>`${externalDocumentFiles.content} IS NULL`,
+      purged: sql<boolean>`${externalDocumentFiles.purgedAt} IS NOT NULL`,
     })
     .from(externalDocumentVersions)
     .innerJoin(externalDocumentFiles, eq(externalDocumentFiles.versionId, externalDocumentVersions.id))
@@ -203,12 +204,12 @@ export async function getExternalDocument(tx: Tx, id: string): Promise<ExternalD
 export async function readVersionFile(tx: Tx, id: string, seq: number): Promise<{ title: string; sha256: string; content: Buffer | null } | null> {
   if (!UUID.test(id) || !Number.isInteger(seq) || seq < 0 || seq > 99) return null;
   const [r] = await tx
-    .select({ title: externalDocuments.title, sha256: externalDocumentVersions.sha256, content: externalDocumentFiles.content })
+    .select({ versionId: externalDocumentVersions.id, title: externalDocuments.title, sha256: externalDocumentVersions.sha256 })
     .from(externalDocumentVersions)
     .innerJoin(externalDocuments, eq(externalDocuments.id, externalDocumentVersions.documentId))
-    .innerJoin(externalDocumentFiles, eq(externalDocumentFiles.versionId, externalDocumentVersions.id))
     .where(and(eq(externalDocumentVersions.documentId, id), eq(externalDocumentVersions.seq, seq)));
-  return r ?? null;
+  if (!r) return null;
+  return { title: r.title, sha256: r.sha256, content: await externalDocumentFileStore.get(tx, r.versionId) };
 }
 
 /** « Ranger » : masque de la liste, ne supprime rien. */

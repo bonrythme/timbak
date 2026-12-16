@@ -10,7 +10,7 @@ const app = appDb();
 let A: SeededOrg;
 let B: SeededOrg;
 const as = <T>(o: SeededOrg, role: ContextRole, fn: Parameters<typeof withOrgContext<T>>[2]) =>
-  withOrgContext(app.db, { orgId: o.orgId, userId: role === "FIELD" ? o.fieldId : role === "ADMIN" ? o.adminId : undefined, role }, fn);
+  withOrgContext(app.db, { orgId: o.orgId, role, ...(role === "SYSTEM" ? {} : { userId: role === "FIELD" ? o.fieldId : o.adminId }) }, fn);
 /** Message de PostgreSQL (Drizzle l'enveloppe dans « Failed query »). */
 const pgError = async (p: Promise<unknown>): Promise<string> => {
   try {

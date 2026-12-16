@@ -103,7 +103,8 @@ describe("transcriptions et propositions (migration 0026)", () => {
     const v = await vocal(A);
     await transcript(A, v.report);
     const id = await suggestion(A, v);
-    await failsWith(rows(A, "ADMIN", sql`update mission_suggestions set summary = 'autre' where id = ${id} returning id`), /permission denied|seule la décision change/);
+    await failsWith(rows(A, "ADMIN", sql`update mission_suggestions set summary = 'autre' where id = ${id} returning id`), /permission denied|seule la décision change|résumé ne s'efface/);
+    await failsWith(rows(A, "ADMIN", sql`update mission_suggestions set summary = '—' where id = ${id} returning id`), /résumé ne s'efface/);
     await failsWith(rows(A, "ADMIN", sql`update mission_suggestions set state = 'FAITE', decided_by = ${A.fieldId}, decided_at = now() where id = ${id} returning id`), /décision/);
     await expect(rows(A, "FIELD", sql`update mission_suggestions set state = 'ECARTEE', decided_by = ${A.fieldId}, decided_at = now() where id = ${id} returning id`)).resolves.toHaveLength(0);
     await expect(rows(A, "ADMIN", sql`update mission_suggestions set state = 'ECARTEE', decided_by = ${A.adminId}, decided_at = now() where id = ${id} returning id`)).resolves.toHaveLength(1);
