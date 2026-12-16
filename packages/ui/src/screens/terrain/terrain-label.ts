@@ -24,6 +24,15 @@ export function pendingLabel(n: number): string | null {
   return n > 0 ? `En attente de réseau (${n})` : null;
 }
 
+/** Texte validé par Nicolas (16/12) : une prise attend le réseau depuis plus d'un jour (T4.3 1c, ADR-049). */
+export const STALE_PENDING_TEXT = "Des envois attendent depuis plus d'un jour : retrouvez du réseau pour qu'ils partent.";
+const DAY_MS = 24 * 3600_000;
+
+/** Une prise encore à envoyer a été faite il y a plus de 24 h (heure de l'appareil, comme la prise elle-même). */
+export function oldestPendingOver24h(items: readonly { state: string; capturedAtLocal: number }[], now: number): boolean {
+  return items.some((i) => (i.state === "A_ENVOYER" || i.state === "ENVOI") && now - i.capturedAtLocal > DAY_MS);
+}
+
 /** Pourquoi une prise n'est pas partie (refus définitif, T3.2). `closedNotice` : « Ce chantier n'est plus ouvert. » */
 export function notSentLabel(code: string | null, closedNotice = "Ce travail n'est plus ouvert."): string {
   switch (code) {

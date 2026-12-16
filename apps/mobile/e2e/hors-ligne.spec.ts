@@ -177,3 +177,29 @@ test("hors-ligne refusé par le téléphone (navigation privée) : l'application
   await expect(page.getByRole("region", { name: "Envoyé aujourd'hui" }).getByText(/✓ Photo/)).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => reportsOf(request, headers, missionId)).toBe(1);
 });
+
+test("T4.3 1c : une prise attend le réseau depuis plus d'un jour → ligne ambre dans la mission, qui disparaît une fois partie", async ({ page, context, request }) => {
+  test.setTimeout(90_000);
+  const errors = watchErrors(page);
+  await page.clock.install({ time: new Date() });
+  const { karim } = await adminWithMission(request);
+  await pair(page, karim.code);
+  await expect(page.getByRole("heading", { name: "Salle de bain Martin" })).toBeVisible();
+  const stale = page.getByText("Des envois attendent depuis plus d'un jour : retrouvez du réseau pour qu'ils partent.");
+
+  await offline(context, true);
+  await photo(page, 1);
+  await expect(page.getByText(/En attente de réseau \(1\)/)).toBeVisible();
+  await expect(stale).toHaveCount(0);
+  // Un jour et une heure plus tard, toujours sans réseau : la mission rouverte le dit.
+  await page.clock.fastForward("25:00:00");
+  await page.getByRole("button", { name: "Retour à la liste" }).click();
+  await page.getByRole("button", { name: /Salle de bain Martin/ }).click();
+  await expect(stale).toBeVisible();
+  await shot(page, "terrain-03-attente-plus-d-un-jour");
+
+  await offline(context, false);
+  await expect(page.getByText(/En attente de réseau/)).toHaveCount(0, { timeout: 20_000 });
+  await expect(stale).toHaveCount(0);
+  expect(errors.filter((e) => !/Failed to fetch|ERR_INTERNET_DISCONNECTED|net::/.test(e))).toEqual([]);
+});

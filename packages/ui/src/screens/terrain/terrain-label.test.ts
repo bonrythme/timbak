@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { earlierLabel, orgDay, notSentLabel, pendingLabel, sentLabel } from "./terrain-label.js";
+import { earlierLabel, oldestPendingOver24h, orgDay, STALE_PENDING_TEXT, notSentLabel, pendingLabel, sentLabel } from "./terrain-label.js";
 
 describe("textes du Mode Terrain", () => {
   it("envoyé aujourd'hui : photo à l'heure de prise, vocal avec sa durée", () => {
@@ -29,5 +29,16 @@ describe("textes du Mode Terrain", () => {
     // 21 h UTC le 15 : déjà le 16 à La Réunion, encore le 15 à Paris.
     expect(orgDay("2026-12-15T21:00:00Z", "Indian/Reunion")).toBe("2026-12-16");
     expect(orgDay("2026-12-15T21:00:00Z", "Europe/Paris")).toBe("2026-12-15");
+  });
+  it("avertissement 24 h (T4.3 1c) : seulement pour une prise encore à envoyer, faite il y a plus d'un jour", () => {
+    const now = Date.parse("2026-12-16T12:00:00Z");
+    const h = 3600_000;
+    expect(oldestPendingOver24h([], now)).toBe(false);
+    expect(oldestPendingOver24h([{ state: "A_ENVOYER", capturedAtLocal: now - 23 * h }], now)).toBe(false);
+    expect(oldestPendingOver24h([{ state: "A_ENVOYER", capturedAtLocal: now - 25 * h }], now)).toBe(true);
+    expect(oldestPendingOver24h([{ state: "ENVOI", capturedAtLocal: now - 25 * h }], now)).toBe(true);
+    // Déjà partie, refusée ou encore dans les 5 s : pas d'avertissement.
+    for (const state of ["ENVOYE", "PAS_ENVOYE", "PROGRAMME"]) expect(oldestPendingOver24h([{ state, capturedAtLocal: now - 48 * h }], now)).toBe(false);
+    expect(STALE_PENDING_TEXT).toBe("Des envois attendent depuis plus d'un jour : retrouvez du réseau pour qu'ils partent.");
   });
 });

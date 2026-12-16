@@ -5,7 +5,7 @@ import { OfflineFull, type OutboxItem } from "../../offline/store.js";
 import { useOfflineTick, type OfflineSession } from "../../offline/session.js";
 import { clock, useRecorder, type Recording } from "../quotes/use-recorder.js";
 import { resizePhoto } from "./resize-photo.js";
-import { notSentLabel, pendingLabel } from "./terrain-label.js";
+import { notSentLabel, oldestPendingOver24h, pendingLabel, STALE_PENDING_TEXT } from "./terrain-label.js";
 import { retryStuck } from "../../offline/sync.js";
 
 type Scheduled = { id: string; deadline: number; label: string };
@@ -101,6 +101,7 @@ export function CaptureButtons(props: { offline: OfflineSession; missionId: stri
   const notSent = items.filter((i) => i.state === "PAS_ENVOYE");
   const recording = rec.state === "recording";
   const waitingText = pendingLabel(pending);
+  const stale = oldestPendingOver24h(items, Date.now());
 
   return (
     <>
@@ -108,6 +109,12 @@ export function CaptureButtons(props: { offline: OfflineSession; missionId: stri
         <p role="status" className="flex items-center gap-2 text-base text-text-primary tabular-nums">
           <span aria-hidden className="inline-block size-3 rounded-full bg-status-pending" />
           {waitingText}
+        </p>
+      )}
+      {stale && (
+        <p role="status" className="flex items-center gap-2 text-base text-text-primary">
+          <span aria-hidden className="inline-block size-3 shrink-0 rounded-full bg-status-pending" />
+          {STALE_PENDING_TEXT}
         </p>
       )}
       {offline.volatile && <p className="text-base text-text-body">Hors-ligne indisponible sur cet appareil : gardez l'application ouverte jusqu'à l'envoi.</p>}
