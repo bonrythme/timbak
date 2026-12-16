@@ -1,5 +1,5 @@
 import type { AdminMissionDTO, ExternalDocumentDto, FolderDto, MissionDraft, OverviewLine, OverviewSection, SearchGroup, SearchItem, TradePack } from "@timbak/shared";
-import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, ClientDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, StatusRequestBody } from "@timbak/shared";
+import type { AcceptResultDto, AiBudgetDto, CatalogItemAdminDto, ClientDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, RequestReplyProposal, StatusRequestBody } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient, errorMessage, type TokenStorage } from "./api/client.js";
 import { BandeauAnnuler, type Scheduled } from "./components/BandeauAnnuler.js";
@@ -75,7 +75,9 @@ import { MesMissions } from "./screens/missions/MesMissions.js";
 import { MonPlanning, type SlotPick } from "./screens/planning/MonPlanning.js";
 import { ReglagesPlanning } from "./screens/planning/ReglagesPlanning.js";
 import { Demandes } from "./screens/requests/Demandes.js";
+import { AdresseTransfert } from "./screens/requests/AdresseTransfert.js";
 import { FicheDemande } from "./screens/requests/FicheDemande.js";
+import { ReponseDemande } from "./screens/requests/ReponseDemande.js";
 import { LienDemande } from "./screens/requests/LienDemande.js";
 import { NouvelleMission } from "./screens/missions/NouvelleMission.js";
 import { missionTexts } from "./screens/missions/missions-label.js";
@@ -148,6 +150,8 @@ type View =
   | { name: "planning-reglages" }
   | { name: "demandes" }
   | { name: "demande"; id: string }
+  | { name: "reponse-demande"; id: string; initial?: RequestReplyProposal | null; notice?: string | null }
+  | { name: "adresse-transfert" }
   | { name: "lien-demande" }
   | { name: "mission"; id: string }
   | { name: "documents" }
@@ -935,9 +939,32 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
     case "planning-reglages":
       return <ReglagesPlanning api={api} pack={pack} onBack={() => setView({ name: "planning" })} />;
     case "demandes":
-      return <Demandes api={api} onOpen={(id) => setView({ name: "demande", id })} onLink={() => setView({ name: "lien-demande" })} onBack={() => void enter()} />;
+      return <Demandes api={api} onOpen={(id) => setView({ name: "demande", id })} onLink={() => setView({ name: "lien-demande" })} onInbound={() => setView({ name: "adresse-transfert" })} onBack={() => void enter()} />;
     case "demande":
-      return <FicheDemande key={view.id} api={api} id={view.id} onQuote={(quoteId) => openFrom({ name: "demande", id: view.id }, () => void openQuote(quoteId))} onBack={() => setView({ name: "demandes" })} />;
+      return (
+        <FicheDemande
+          key={view.id}
+          api={api}
+          id={view.id}
+          onQuote={(quoteId) => openFrom({ name: "demande", id: view.id }, () => void openQuote(quoteId))}
+          onReply={() => setView({ name: "reponse-demande", id: view.id })}
+          onBack={() => setView({ name: "demandes" })}
+        />
+      );
+    case "reponse-demande":
+      return (
+        <ReponseDemande
+          key={`${view.id}-${view.initial?.slot?.startsAt ?? ""}`}
+          api={api}
+          id={view.id}
+          initial={view.initial ?? null}
+          notice={view.notice ?? null}
+          onCreated={(actionId) => setView({ name: "verifier", id: actionId })}
+          onBack={() => setView({ name: "demande", id: view.id })}
+        />
+      );
+    case "adresse-transfert":
+      return <AdresseTransfert api={api} onBack={() => setView({ name: "demandes" })} />;
     case "lien-demande":
       return <LienDemande api={api} onIdentity={() => api.me().then((me) => setView({ name: "parcours", me, only: "IDENTITY", then: { name: "lien-demande" } }), () => undefined)} onBack={() => setView({ name: "demandes" })} />;
     case "mission":
@@ -1494,6 +1521,7 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore }: AppPr
           id={view.id}
           onApproved={onApproved}
           onAdjust={(action) => setView({ name: "ajuster", action })}
+          onNextSlot={(requestId, initial, notice) => setView({ name: "reponse-demande", id: requestId, initial, notice })}
           onDone={() => setView({ name: "actions" })}
         />
       );

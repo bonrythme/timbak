@@ -32,7 +32,7 @@ function Row(props: { r: ClientRequestListItem; onOpen: (id: string) => void }) 
  * « Demandes » (T4.1 étape 2, ADR-045) : nouvelles d'abord, une pastille en mots par demande, indésirables repliées.
  * [Coller un email] lit un email reçu ailleurs ; rien n'est envoyé au client depuis cet écran.
  */
-export function Demandes(props: { api: ApiClient; onOpen: (id: string) => void; onLink: () => void; onBack: () => void }) {
+export function Demandes(props: { api: ApiClient; onOpen: (id: string) => void; onLink: () => void; onInbound: () => void; onBack: () => void }) {
   const [ignored, setIgnored] = useState(false);
   const [list, setList] = useState<ClientRequestListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -126,6 +126,9 @@ export function Demandes(props: { api: ApiClient; onOpen: (id: string) => void; 
             )}
             <Button variant="secondary" onClick={props.onLink}>
               {REQUEST_TEXT.myLink}
+            </Button>
+            <Button variant="secondary" onClick={props.onInbound}>
+              {REQUEST_TEXT.myInbound}
             </Button>
             <Button variant="link" onClick={() => setIgnored((v) => !v)}>
               {ignored ? REQUEST_TEXT.showCurrent : REQUEST_TEXT.showIgnored}

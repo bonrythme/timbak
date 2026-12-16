@@ -8,7 +8,7 @@ import { TONE_CLASS } from "../catalog/stock-label.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import { agendaStaleLabel } from "../planning/planning-text.js";
 import { frDateParis, frTimeParis } from "../quotes/quote-label.js";
-import { lightSentence, REQUEST_TEXT, requestBadge, requestErrorText, SOURCE_TEXT, wishedText } from "./requests-text.js";
+import { lightSentence, REQUEST_TEXT, replyMode, requestBadge, requestErrorText, SOURCE_TEXT, wishedText } from "./requests-text.js";
 
 const errText = (e: unknown) => {
   const code = typeof e === "object" && e !== null && "code" in e ? String((e as { code: unknown }).code) : "";
@@ -24,7 +24,7 @@ const POLL_MAX = 20;
  * Timbak a compris (lignes, période, couleur calculée par le code), coordonnées « à vérifier » tant que le dirigeant
  * ne les a pas confirmées. Un seul bouton principal.
  */
-export function FicheDemande(props: { api: ApiClient; id: string; onQuote: (quoteId: string) => void; onBack: () => void }) {
+export function FicheDemande(props: { api: ApiClient; id: string; onQuote: (quoteId: string) => void; onReply: () => void; onBack: () => void }) {
   const [d, setD] = useState<ClientRequestDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -115,6 +115,9 @@ export function FicheDemande(props: { api: ApiClient; id: string; onQuote: (quot
   // Jamais bloqué : « à préciser » ou « à lire vous-même » → devis quand même, en bouton secondaire (lignes reconnues ou vide).
   const quoteAnyway = !d.quoteId && !canQuote && d.readingState !== "A_LIRE" && d.readingState !== "EN_COURS";
   const title = d.contact.name ?? REQUEST_TEXT.noName;
+  // Répondre : par email confirmé seulement. « À préciser » sans devis : [Poser la question] devient le bouton principal.
+  const mode = replyMode(d);
+  const askFirst = mode?.kind === "QUESTION" && !d.quoteId && d.readingState !== "A_LIRE_VOUS_MEME" && !canQuote;
 
   return (
     <StepScreen step={null} title={title}>
@@ -224,7 +227,38 @@ export function FicheDemande(props: { api: ApiClient; id: string; onQuote: (quot
               <Button disabled={busy} onClick={prepareQuote}>
                 {REQUEST_TEXT.prepareQuote}
               </Button>
+            ) : askFirst ? (
+              <Button disabled={busy} onClick={props.onReply}>
+                {REQUEST_TEXT.ask}
+              </Button>
             ) : null}
+            {mode?.kind === "REPONDRE" && (
+              <Button variant="secondary" disabled={busy} onClick={props.onReply}>
+                {REQUEST_TEXT.reply}
+              </Button>
+            )}
+            {mode?.kind === "QUESTION" && !askFirst && (
+              <Button variant="secondary" disabled={busy} onClick={props.onReply}>
+                {REQUEST_TEXT.ask}
+              </Button>
+            )}
+            {mode?.kind === "VERIFIER_EMAIL" && (
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() => {
+                  startEdit();
+                  setError(REQUEST_TEXT.checkEmail);
+                }}
+              >
+                {d.light === "ROUGE" ? REQUEST_TEXT.ask : REQUEST_TEXT.reply}
+              </Button>
+            )}
+            {mode?.kind === "APPELER" && (
+              <Button asChild variant="secondary">
+                <a href={`tel:${mode.phone.replace(/[^\d+]/g, "")}`}>{REQUEST_TEXT.call(mode.phone)}</a>
+              </Button>
+            )}
             {quoteAnyway && (
               <Button variant="secondary" disabled={busy} onClick={prepareQuote}>
                 {REQUEST_TEXT.prepareQuote}

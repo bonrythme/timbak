@@ -49,6 +49,41 @@ export const REQUEST_TEXT = {
   yesRevoke: "Oui, couper le lien",
   cancel: "Annuler",
   completeCompany: "Compléter mon entreprise",
+  reply: "Répondre au client",
+  ask: "Poser la question",
+  call: (phone: string) => `Appeler ${phone}`,
+  checkEmail: "Vérifiez l'email du client avant de lui répondre.",
+  replyTitle: "Réponse au client",
+  replyTo: "Pour",
+  replySlot: "Créneau proposé",
+  replySubject: "Objet",
+  replyText: "Texte",
+  replyHint: "Relisez et retouchez le texte si besoin. Il passera ensuite dans « À valider » : rien ne part sans votre accord.",
+  replySubmit: "Mettre à valider",
+  slotTaken: "Ce créneau vient d'être pris.",
+  slotTakenNext: (slot: string) => `Ce créneau vient d'être pris. Nouveau créneau proposé : ${slot}. Le texte a été réécrit, relisez-le.`,
+  nextSlot: "Proposer le créneau suivant",
+  myInbound: "Mon adresse de transfert",
+  inboundTitle: "Mon adresse de transfert",
+  inboundIntro: "Transférez à cette adresse un email reçu d'un client : il arrive dans vos demandes, prêt à être lu. Rien ne part sans vous.",
+  inboundSteps: [
+    "Ouvrez l'email du client dans votre messagerie.",
+    "Choisissez « Transférer ».",
+    "Mettez cette adresse comme destinataire, puis envoyez.",
+  ],
+  inboundCreate: "Créer mon adresse",
+  inboundRenew: "Nouvelle adresse",
+  inboundRevoke: "Couper l'adresse",
+  inboundRenewConfirm: "L'ancienne adresse ne marchera plus. Continuer ?",
+  inboundRevokeConfirm: "Plus aucun email ne sera reçu à cette adresse. Continuer ?",
+  yesRenewInbound: "Oui, nouvelle adresse",
+  yesRevokeInbound: "Oui, couper l'adresse",
+  inboundUnavailable: "Pas encore disponible.",
+  inboundSenders: "Emails autorisés à transférer",
+  inboundSendersHint: "Votre email de connexion est toujours accepté. Ajoutez jusqu'à 3 autres adresses (par exemple votre adresse pro). Les emails venus d'ailleurs sont écartés.",
+  inboundSenderLabel: (n: number) => `Adresse autorisée ${n}`,
+  inboundSaveSenders: "Enregistrer les adresses",
+  inboundPerDay: "30 emails par jour au plus. Les pièces jointes restent dans votre messagerie.",
 } as const;
 
 export function requestBadge(r: { readingState: string; light: string | null }): { text: string; tone: Tone } {
@@ -96,8 +131,24 @@ const ERRORS: Record<string, string> = {
   LECTURE_EN_COURS: "Timbak lit déjà cette demande.",
   DEJA_LUE: "Cette demande est déjà lue.",
   ETAT_CHANGE: "Cette demande a changé entre-temps. Rechargez la page.",
+  EMAIL_A_CONFIRMER: "Vérifiez l'email du client avant de lui répondre.",
+  CRENEAU_PRIS: "Ce créneau vient d'être pris.",
+  REPONSE_EN_COURS: "Une réponse part déjà pour cette demande.",
+  ADRESSE_INDISPONIBLE: "L'adresse de transfert n'est pas encore disponible.",
 };
 
 export function requestErrorText(code: string): string | null {
   return ERRORS[code] ?? null;
+}
+
+export type ReplyMode = { kind: "REPONDRE" } | { kind: "QUESTION" } | { kind: "VERIFIER_EMAIL" } | { kind: "APPELER"; phone: string } | null;
+
+/** Comment répondre au client depuis la fiche : par email confirmé seulement ; sinon vérifier l'email, ou appeler. */
+export function replyMode(d: { readingState: string; light: string | null; contactConfirmed: boolean; contact: { email: string | null; phone: string | null } }): ReplyMode {
+  if (d.readingState === "A_LIRE" || d.readingState === "EN_COURS" || d.readingState === "INDESIRABLE") return null;
+  if (d.contact.email) {
+    if (!d.contactConfirmed) return { kind: "VERIFIER_EMAIL" };
+    return d.light === "ROUGE" ? { kind: "QUESTION" } : { kind: "REPONDRE" };
+  }
+  return d.contact.phone ? { kind: "APPELER", phone: d.contact.phone } : null;
 }

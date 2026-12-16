@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LightDetail } from "@timbak/shared";
-import { requestBadge, requestErrorText, lightSentence, wishedText, REQUEST_TEXT } from "./requests-text.js";
+import { requestBadge, requestErrorText, lightSentence, wishedText, REQUEST_TEXT, replyMode } from "./requests-text.js";
 
 const detail = (over: Partial<LightDetail> = {}): LightDetail => ({ reason: null, lines: [], missing: [], restockKnown: true, slot: null, staleAgenda: null, question: null, ...over });
 const slot = { date: "2026-12-17", debut: "09:00", fin: "10:30" };
@@ -40,5 +40,23 @@ describe("textes des demandes", () => {
   it("aucun mot interdit", () => {
     const all = JSON.stringify(REQUEST_TEXT);
     for (const bad of ["OCR", "ICS", "URL", "IA ", "LLM", "token", "jeton"]) expect(all).not.toContain(bad);
+  });
+});
+
+describe("replyMode : que propose la fiche pour répondre ?", () => {
+  const d = (over: object = {}) => ({ readingState: "LUE", light: "VERT", contactConfirmed: true, contact: { email: "a@b.fr", phone: "0612345678" }, ...over }) as Parameters<typeof replyMode>[0];
+  it("email confirmé : répondre (vert, orange, à lire vous-même) ou poser la question (à préciser)", () => {
+    expect(replyMode(d())).toEqual({ kind: "REPONDRE" });
+    expect(replyMode(d({ light: "ORANGE" }))).toEqual({ kind: "REPONDRE" });
+    expect(replyMode(d({ readingState: "A_LIRE_VOUS_MEME", light: null }))).toEqual({ kind: "REPONDRE" });
+    expect(replyMode(d({ light: "ROUGE" }))).toEqual({ kind: "QUESTION" });
+  });
+  it("email pas encore vérifié : le dire ; téléphone seul : appeler", () => {
+    expect(replyMode(d({ contactConfirmed: false }))).toEqual({ kind: "VERIFIER_EMAIL" });
+    expect(replyMode(d({ contact: { email: null, phone: "06 12 34 56 78" } }))).toEqual({ kind: "APPELER", phone: "06 12 34 56 78" });
+    expect(replyMode(d({ contact: { email: null, phone: null } }))).toBeNull();
+  });
+  it("lecture en cours ou indésirable : rien", () => {
+    for (const readingState of ["A_LIRE", "EN_COURS", "INDESIRABLE"]) expect(replyMode(d({ readingState, light: null }))).toBeNull();
   });
 });
