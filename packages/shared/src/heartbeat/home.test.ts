@@ -13,8 +13,8 @@ const card = (family: HomeFamily, subjects: string[] = [], over: Partial<HomeCan
 const fams = (cs: readonly HomeCandidate[]) => cs.map((c) => c.family);
 
 describe("choix des cartes de l'accueil", () => {
-  it("21 familles, dans l'ordre validé", () => {
-    expect(HOME_FAMILY_ORDER).toHaveLength(21);
+  it("22 familles, dans l'ordre validé (conservation après les taux, ADR-048)", () => {
+    expect(HOME_FAMILY_ORDER).toHaveLength(22);
     expect(HOME_FAMILY_ORDER.slice(0, 7)).toEqual(["TVA_MAJOREE", "TVA_AN_DERNIER", "MISSION_DU_JOUR", "ACTIONS", "FACTURES_REFUSEES", "DEMANDES", "AGENDA"]);
     expect(HOME_FAMILY_ORDER.at(-1)).toBe("SIGNATURE");
   });
