@@ -39,14 +39,14 @@ test("accueil : 3 cartes sans doublon, « Et 1 autre point », mes points du jou
   await expect(page.getByRole("button", { name: "Masquer jusqu'à demain" })).toHaveCount(3);
   expect(await page.locator("body").innerText()).not.toMatch(FORBIDDEN_WORDS);
   expect((await checkReadable(page)).smallButtons).toEqual([]);
-  await shot(page, "desktop-01-accueil");
+  await shot(page, "briefing-desktop-01-accueil");
 
   // Tous les points du jour, mêmes gestes.
   await page.getByRole("button", { name: "Et 1 autre point" }).click();
   await expect(page.getByRole("heading", { name: "Mes points du jour" })).toBeVisible();
   await expect(page.getByText("Enregistrer votre signature")).toBeVisible();
   await expect(page.getByRole("button", { name: "Masquer jusqu'à demain" })).toHaveCount(4);
-  await shot(page, "desktop-02-mes-points");
+  await shot(page, "briefing-desktop-02-mes-points");
   await page.getByRole("button", { name: "Retour" }).click();
   await expect(page.getByRole("heading", { name: /^Bonjour / })).toBeVisible();
 
@@ -59,7 +59,7 @@ test("accueil : 3 cartes sans doublon, « Et 1 autre point », mes points du jou
   await expect(page.getByText("1 nouvelle demande", { exact: true })).toBeVisible();
   await expect(page.getByText("1 action à valider", { exact: true })).toHaveCount(0);
   if (briefing) await expect(line).toBeVisible();
-  await shot(page, "desktop-03-masque");
+  await shot(page, "briefing-desktop-03-masque");
 
   // Une carte garde son geste : la demande s'ouvre.
   await page.getByText("1 nouvelle demande", { exact: true }).locator("..").getByRole("button", { name: "Voir" }).click();
