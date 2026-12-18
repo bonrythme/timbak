@@ -321,12 +321,18 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   };
 }
 
-/** `FEEDBACK_TO_EMAIL` : vide = retours indisponibles ; une adresse mal écrite empêche l'API de démarrer. */
-export function loadFeedbackTo(env: NodeJS.ProcessEnv): string | null {
+/**
+ * `FEEDBACK_TO_EMAIL` : vide = retours indisponibles. Une adresse mal écrite rend aussi les retours indisponibles, avec
+ * un avertissement au démarrage (valeur jamais affichée) : une fonction annexe n'arrête pas la facturation ni le terrain.
+ */
+export function loadFeedbackTo(env: NodeJS.ProcessEnv, warn: (line: string) => void = (l) => console.warn(l)): string | null {
   const raw = env["FEEDBACK_TO_EMAIL"]?.trim() ?? "";
   if (!raw) return null;
   const email = emailSchema.safeParse(raw);
-  if (!email.success) throw new Error("FEEDBACK_TO_EMAIL n'est pas une adresse valable.");
+  if (!email.success) {
+    warn("FEEDBACK_TO_EMAIL n'est pas une adresse valable : « Faire un retour » reste indisponible.");
+    return null;
+  }
   return email.data;
 }
 

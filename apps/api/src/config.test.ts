@@ -301,7 +301,11 @@ describe("adresse des retours des pilotes (FEEDBACK_TO_EMAIL, 18/12)", () => {
   it("adresse lue et mise en minuscules", () => {
     expect(loadFeedbackTo({ FEEDBACK_TO_EMAIL: " Retours@Timbak.app " })).toBe("retours@timbak.app");
   });
-  it("adresse mal écrite : l'API refuse de démarrer", () => {
-    expect(() => loadFeedbackTo({ FEEDBACK_TO_EMAIL: "pas-une-adresse" })).toThrow(/FEEDBACK_TO_EMAIL/);
+  it("adresse mal écrite : retours indisponibles, avertissement sans la valeur, l'API démarre", () => {
+    const lines: string[] = [];
+    expect(loadFeedbackTo({ FEEDBACK_TO_EMAIL: "pas-une-adresse" }, (l) => lines.push(l))).toBeNull();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("FEEDBACK_TO_EMAIL");
+    expect(lines[0]).not.toContain("pas-une-adresse");
   });
 });

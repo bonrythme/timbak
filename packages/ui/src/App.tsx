@@ -1156,6 +1156,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
   );
 
   function openPalette() {
+    // Une seule fenêtre à la fois : pas de palette par-dessus « Faire un retour » (deux pièges de focus se battraient).
+    if (feedbackOpen) return;
     setPaletteOpen(true);
   }
   /** Un clic dans la barre ou la palette repart de zéro : aucun « Retour » détourné vers une fiche ouverte avant. */
@@ -1165,6 +1167,11 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
   }
   /** Entrée de la barre latérale : mêmes écrans que les boutons de l'accueil (T4.4). */
   function navTo(id: NavId) {
+    // « Faire un retour » s'ouvre par-dessus l'écran : le chemin de retour de la fiche ouverte est gardé.
+    if (id === "retour") {
+      setPaletteOpen(false);
+      return setFeedbackOpen(true);
+    }
     clearReturns();
     setPaletteOpen(false);
     switch (id) {
@@ -1204,8 +1211,6 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
         return me ? setView({ name: "comptable", company: me.organization.name }) : undefined;
       case "equipe":
         return me ? setView({ name: "equipe", me }) : undefined;
-      case "retour":
-        return setFeedbackOpen(true);
       case "reglages":
         return setView({ name: "reglages" });
       case "deconnexion":

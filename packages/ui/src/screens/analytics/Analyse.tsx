@@ -334,7 +334,7 @@ export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: 
       )}
       {f && (
         <div className="flex flex-col gap-1">
-          {(props.canDownload || (props.isMicro && props.onLedger)) && (
+          {(props.canDownload || (shell && props.isMicro && props.onLedger)) && (
             <div data-links className={`flex flex-wrap items-center ${shell ? "gap-x-6 gap-y-1" : "gap-2"}`}>
               {props.canDownload && (
                 <>
@@ -347,14 +347,20 @@ export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: 
                   </Button>
                 </>
               )}
-              {props.isMicro && props.onLedger && (
-                <Button variant="link" className={shell ? "px-0" : "self-start px-0"} onClick={props.onLedger}>
+              {shell && props.isMicro && props.onLedger && (
+                <Button variant="link" className="px-0" onClick={props.onLedger}>
                   Voir mon livre des recettes
                 </Button>
               )}
             </div>
           )}
           {prof && !prof.hasAccountant && <p className="text-base text-text-muted">{L.KEEP_PROOFS}</p>}
+          {/* Téléphone et fenêtre étroite : même ordre qu'avant. */}
+          {!shell && props.isMicro && props.onLedger && (
+            <Button variant="link" className="self-start px-0" onClick={props.onLedger}>
+              Voir mon livre des recettes
+            </Button>
+          )}
           <p className="text-base text-text-muted">{L.SOURCE_NOTE}</p>
         </div>
       )}

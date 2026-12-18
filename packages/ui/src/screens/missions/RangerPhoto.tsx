@@ -56,7 +56,7 @@ export function RangerPhoto(props: { api: ApiClient; missionId: string; reportId
     <div className="flex flex-col gap-2" role="group" aria-label="Choisir la pièce">
       <p className="text-base text-text-body">Dans quelle pièce ranger cette photo ?</p>
       {props.targets.map((t) => (
-        <Button key={t.pieceId} variant="secondary" disabled={busy} className="justify-start" onClick={() => void file(t)}>
+        <Button key={t.pieceId} data-full variant="secondary" disabled={busy} className="justify-start" onClick={() => void file(t)}>
           {several ? `${t.label} · ${t.folderTitle}` : t.label}
         </Button>
       ))}

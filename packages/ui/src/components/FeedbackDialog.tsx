@@ -1,5 +1,5 @@
 import { FEEDBACK_LIMITS, type FeedbackKind } from "@timbak/shared";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ApiError, type ApiClient } from "../api/client.js";
 import { feedbackPlatform, isNativeShell } from "./feedback-platform.js";
 import { Button } from "./shadcn/button.js";
@@ -16,7 +16,9 @@ export const FEEDBACK_TEXT = {
   sending: "Envoi…",
   close: "Fermer",
   done: "Merci, votre retour a bien été envoyé.",
-  tooMany: "Vous avez déjà envoyé plusieurs retours. Réessayez dans une heure.",
+  tooMany: "Vous avez déjà envoyé plusieurs retours. Réessayez plus tard.",
+  kindLabel: "Type de retour",
+  context: "Votre nom, votre adresse email, l'écran ouvert et votre appareil sont joints au message pour vous répondre.",
   off: "Les retours ne sont pas encore ouverts.",
   failed: "Le retour n'est pas parti. Réessayez dans un instant.",
 } as const;
@@ -43,11 +45,15 @@ export function FeedbackDialog(props: { api: ApiClient; screen: string; appVersi
   const field = useRef<HTMLTextAreaElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
   const { onClose } = props;
+  const busyRef = useRef(false);
+  busyRef.current = busy;
 
   useEffect(() => {
+    // Le focus revient là où il était (entrée de la barre, lien de l'accueil) à la fermeture.
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     field.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !busyRef.current) {
         e.preventDefault();
         onClose();
       }
@@ -61,6 +67,7 @@ export function FeedbackDialog(props: { api: ApiClient; screen: string; appVersi
     return () => {
       window.removeEventListener("keydown", onKey);
       document.removeEventListener("focusin", keepFocus);
+      opener?.focus();
     };
   }, [onClose]);
   useEffect(() => {
@@ -90,11 +97,21 @@ export function FeedbackDialog(props: { api: ApiClient; screen: string; appVersi
     }
   }
 
+  // Groupe de choix au clavier : flèches pour passer de l'un à l'autre, un seul arrêt de tabulation.
+  const onChoiceKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    e.preventDefault();
+    const next: FeedbackKind = kind === "SOUCI" ? "AMELIORATION" : "SOUCI";
+    setKind(next);
+    e.currentTarget.querySelector<HTMLButtonElement>(`[data-kind="${next}"]`)?.focus();
+  };
   const choice = (k: FeedbackKind, label: string) => (
     <button
       type="button"
       role="radio"
+      data-kind={k}
       aria-checked={kind === k}
+      tabIndex={kind === k ? 0 : -1}
       onClick={() => setKind(k)}
       className={`min-h-12 flex-1 rounded-full border px-4 text-base ${kind === k ? "border-accent-primary bg-chrome-hover text-text-primary" : "border-line-subtle text-text-body hover:bg-chrome-hover"}`}
     >
@@ -114,7 +131,7 @@ export function FeedbackDialog(props: { api: ApiClient; screen: string; appVersi
         role="dialog"
         aria-modal="true"
         aria-labelledby="retour-titre"
-        className="flex w-full max-w-[560px] flex-col gap-4 rounded-t-[var(--radius-lg)] border border-line bg-elevated p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-[0_16px_40px_rgba(0,0,0,0.45)] sm:rounded-[var(--radius-lg)]"
+        className="flex max-h-[100dvh] w-full max-w-[560px] flex-col gap-4 overflow-y-auto rounded-t-[var(--radius-lg)] border border-line bg-elevated p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-[0_16px_40px_rgba(0,0,0,0.45)] sm:rounded-[var(--radius-lg)]"
       >
         <h2 id="retour-titre" className="text-xl font-semibold text-text-primary">
           {FEEDBACK_TEXT.title}
@@ -132,7 +149,7 @@ export function FeedbackDialog(props: { api: ApiClient; screen: string; appVersi
           </>
         ) : (
           <form onSubmit={(e) => void send(e)} className="flex flex-col gap-4">
-            <div role="radiogroup" aria-label={FEEDBACK_TEXT.title} className="flex flex-col gap-2 sm:flex-row">
+            <div role="radiogroup" aria-label={FEEDBACK_TEXT.kindLabel} onKeyDown={onChoiceKey} className="flex flex-col gap-2 sm:flex-row">
               {choice("SOUCI", FEEDBACK_TEXT.souci)}
               {choice("AMELIORATION", FEEDBACK_TEXT.amelioration)}
             </div>
@@ -148,6 +165,7 @@ export function FeedbackDialog(props: { api: ApiClient; screen: string; appVersi
                 className="w-full rounded-[16px] border border-line-subtle bg-chrome-surface p-4 text-base text-text-primary outline-none placeholder:text-text-muted focus:border-accent-primary"
               />
             </label>
+            <p className="text-base text-text-muted">{FEEDBACK_TEXT.context}</p>
             {error && (
               <p role="alert" className="text-base text-status-pending">
                 {error}

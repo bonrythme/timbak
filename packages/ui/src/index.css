@@ -6,11 +6,16 @@
  * pleine largeur. Hors couche : l'emporte sur les classes Tailwind `w-full` / `flex-col`. Le téléphone et la fenêtre
  * étroite (pas de barre) et le Mode Terrain ne changent pas.
  */
-[data-shell="on"] main:not(.terrain-theme) :is([data-variant], [data-ui-button]) {
+/* `data-full` : bouton qui garde toute la largeur (listes de choix). */
+[data-shell="on"] main:not(.terrain-theme) :is([data-variant], [data-ui-button]):not([data-full]) {
   width: auto;
 }
-[data-shell="on"] main:not(.terrain-theme) :is(.flex-col:not(.items-center), [data-actions]) > :is([data-variant], [data-ui-button]) {
+[data-shell="on"] main:not(.terrain-theme) :is(.flex-col:not(.items-center), [data-actions]) > :is([data-variant], [data-ui-button]):not([data-full]) {
   align-self: flex-start;
+}
+/* Dans une ligne de boutons, tout ce qui n'est pas un bouton (message, confirmation, explication) garde sa ligne. */
+[data-shell="on"] main:not(.terrain-theme) [data-actions] > :not(button, a) {
+  flex-basis: 100%;
 }
 [data-shell="on"] main:not(.terrain-theme) [data-actions] {
   flex-direction: row;

@@ -48,6 +48,11 @@ describe("feedbackEmail", () => {
     expect(subject).not.toMatch(/[\r\n]/);
     expect(subject.startsWith("[Timbak pilote] Amélioration · ")).toBe(true);
   });
+  it("contexte avant le message : un faux « Compte : » écrit dans le message vient après le vrai", () => {
+    const { text } = feedbackEmail(feedbackInputSchema.parse({ ...ok, message: "Compte : Patron <faux@exemple.fr>" }), ctx);
+    expect(text.indexOf("Compte : Paul")).toBeLessThan(text.indexOf("Message (écrit par le pilote) :"));
+    expect(text.indexOf("Compte : Paul")).toBeLessThan(text.indexOf("Compte : Patron"));
+  });
   it("salarié sans email", () => {
     const { text } = feedbackEmail(feedbackInputSchema.parse(ok), { ...ctx, userEmail: null, role: "FIELD" });
     expect(text).toContain("Compte : Paul (salarié)");

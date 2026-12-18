@@ -7,6 +7,8 @@ export const CALM_TEXT = {
   invoices: (ok: boolean) => (ok ? "Aucune facture à reprendre." : "Une facture est à reprendre."),
   actions: (n: number) => (n === 0 ? "Rien n'attend votre accord." : n === 1 ? "1 envoi attend votre accord." : `${n} envois attendent votre accord.`),
   quick: "Pour continuer",
+  hidden: "Vos points du jour sont masqués jusqu'à demain.",
+  seeHidden: "Voir mes points du jour",
 } as const;
 
 function Line(props: { ok: boolean; text: string }) {
@@ -29,10 +31,11 @@ export function CalmHome(props: { newRequests: number; actionsToApprove: number;
     props.onDictateQuote && { label: "Dicter un devis", go: props.onDictateQuote },
     props.onNewClient && { label: "Nouveau client", go: props.onNewClient },
   ].filter((x): x is { label: string; go: () => void } => Boolean(x));
+  const allOk = props.newRequests === 0 && props.invoicesOk && props.actionsToApprove === 0;
   return (
-    <section data-calm-home aria-label={CALM_TEXT.title} className="flex flex-col gap-6">
+    <section data-calm-home aria-label="Résumé du jour" className="flex flex-col gap-6">
       <Card>
-        <p className="text-base font-semibold text-text-primary">{CALM_TEXT.title}</p>
+        {allOk && <p className="text-base font-semibold text-text-primary">{CALM_TEXT.title}</p>}
         <ul className="flex flex-col gap-2">
           <Line ok={props.newRequests === 0} text={CALM_TEXT.requests(props.newRequests)} />
           <Line ok={props.invoicesOk} text={CALM_TEXT.invoices(props.invoicesOk)} />

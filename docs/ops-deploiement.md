@@ -89,7 +89,7 @@ age-keygen -o cle-test.txt      # affiche « Public key: age1… »
 | `APP_ORIGINS` | `tauri://localhost,http://tauri.localhost,capacitor://localhost,https://localhost` (Desktop Mac, Desktop Windows, iPhone, Android ; ADR-049, à confirmer au premier lancement de chaque application) |
 | `REVIEW_DEMO_EMAIL`, `REVIEW_DEMO_CODE`, `REVIEW_DEMO_UNTIL` | **vides** (normal). Seulement pendant la relecture d'Apple : adresse du compte de démonstration, son code fixe de 6 chiffres et son dernier jour valable (`AAAA-MM-JJ`, heure de Paris, 30 jours au plus : l'API refuse de démarrer au-delà). Passé ce jour, le code fixe ne marche plus tout seul ; vider quand même les trois variables dès la relecture passée, puis redéployer (`docs/pilotes-construction.md`) |
 | `BREVO_API_KEY`, `EMAIL_FROM` | clé Brevo, `no-reply@timbak.app` (adresse validée en production le 17/12) |
-| `FEEDBACK_TO_EMAIL` | adresse qui reçoit les retours des pilotes (« Faire un retour »), par exemple votre adresse. Vide = le bouton répond « pas encore ouvert ». Une adresse mal écrite empêche l'API de démarrer |
+| `FEEDBACK_TO_EMAIL` | adresse qui reçoit les retours des pilotes (« Faire un retour »), par exemple votre adresse. Vide = le bouton répond « pas encore ouvert ». Une adresse mal écrite fait pareil, avec un avertissement dans le journal de l'API |
 | `SIRENE_API_KEY`, `MISTRAL_API_KEY`, `MISTRAL_MODEL`, `MISTRAL_OCR_MODEL`, `GLADIA_API_KEY` | voir `docs/ops-fournisseurs-ia.md` |
 | `SUPERPDP_MODE` (`off` tant que non activé), `SUPERPDP_CLIENT_ID`, `SUPERPDP_CLIENT_SECRET`, `SUPERPDP_REDIRECT_URI`, `SUPERPDP_TOKEN_KEY`, `SUPERPDP_DAILY_ACTIVATIONS` | voir ADR-032 |
 | `DEPOT_PUBLIC_URL`, `DEPOT_LINK_SECRET`, `DEPOT_LINK_KEY_VERSION` | `https://api.timbak.app`, 64 caractères, `1` |

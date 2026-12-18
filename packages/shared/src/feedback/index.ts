@@ -8,7 +8,7 @@ export const FEEDBACK_KINDS = ["SOUCI", "AMELIORATION"] as const;
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
 export const FEEDBACK_PLATFORMS = ["Windows", "Mac", "Linux", "iOS", "Android", "Web"] as const;
 export type FeedbackPlatform = (typeof FEEDBACK_PLATFORMS)[number];
-export const FEEDBACK_LIMITS = { minChars: 3, maxChars: 4000, perHour: 5, perDay: 20 } as const;
+export const FEEDBACK_LIMITS = { minChars: 3, maxChars: 4000, perHour: 5, perDay: 20, orgPerDay: 30 } as const;
 
 /** Une ligne d'information : sans retour à la ligne ni caractère de contrôle, coupée court. */
 const shortLine = (max: number) =>
@@ -48,22 +48,21 @@ export interface FeedbackContext {
 
 /** Objet et texte de l'email de retour (texte brut ; le module d'envoi échappe la version HTML). */
 export function feedbackEmail(input: FeedbackInput, ctx: FeedbackContext): { subject: string; text: string } {
-  const oneLine = (s: string) => s.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  const oneLine = (s: string) => s.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, " ").trim();
   const kind = input.kind === "SOUCI" ? "Souci" : "Amélioration";
   const subject = `[Timbak pilote] ${kind} · ${oneLine(ctx.organizationName).slice(0, 80)}`;
+  // Contexte d'abord (pris dans la session), message ensuite : le texte libre ne peut pas imiter le bloc d'en haut.
   const text = [
     `Type : ${FEEDBACK_KIND_LABEL[input.kind]}`,
-    "",
-    "Message :",
-    input.message,
-    "",
-    "—",
     `Compte : ${oneLine(ctx.userName)}${ctx.userEmail ? ` <${ctx.userEmail}>` : ""} (${ctx.role === "ADMIN" ? "dirigeant" : "salarié"})`,
     `Entreprise : ${oneLine(ctx.organizationName)}`,
     `Écran : ${input.screen || "inconnu"}`,
     `Version : ${input.appVersion || "inconnue"}`,
     `Appareil : ${input.platform}`,
     `Envoyé le : ${ctx.sentAt.toISOString()}`,
+    "",
+    "Message (écrit par le pilote) :",
+    input.message,
   ].join("\n");
   return { subject, text };
 }

@@ -3,7 +3,7 @@ import { FEEDBACK_LIMITS, feedbackEmail, feedbackInputSchema } from "@timbak/sha
 import { eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { authOf } from "../auth/plugin.js";
-import { createRateLimiter } from "../auth/rate-limit.js";
+import { createBoundedRateLimiter } from "../auth/rate-limit.js";
 import type { EmailSender } from "../providers/email.js";
 
 export interface FeedbackDeps {
@@ -17,12 +17,16 @@ export interface FeedbackDeps {
 /**
  * « Faire un retour » (pilotes, 18/12) : un email à l'équipe Timbak par le module d'envoi habituel ; rien n'est écrit
  * en base. Le compte et l'entreprise viennent de la session (jamais du corps), l'adresse du compte sert de réponse.
- * Anti-abus : 5 retours par heure et 20 par jour pour un même compte (mémoire de l'API, une seule instance en V1).
+ * Anti-abus : 5 retours par heure et 20 par jour pour un même compte, 30 par jour pour une entreprise (mémoire de
+ * l'API, une seule instance en V1). Un envoi raté compte aussi : le message de l'écran reste « réessayez plus tard ».
  */
 export function feedbackRoutes(app: FastifyInstance, deps: FeedbackDeps): void {
   const now = () => deps.now().getTime();
-  const perHour = createRateLimiter({ max: FEEDBACK_LIMITS.perHour, windowMs: 60 * 60_000, now });
-  const perDay = createRateLimiter({ max: FEEDBACK_LIMITS.perDay, windowMs: 24 * 60 * 60_000, now });
+  // Bornés : un compte qui insiste ne fait pas grossir la mémoire. Par compte, et par entreprise (un dirigeant peut
+  // créer des salariés à volonté).
+  const perHour = createBoundedRateLimiter({ max: FEEDBACK_LIMITS.perHour, windowMs: 60 * 60_000, maxKeys: 10_000, now });
+  const perDay = createBoundedRateLimiter({ max: FEEDBACK_LIMITS.perDay, windowMs: 24 * 60 * 60_000, maxKeys: 10_000, now });
+  const orgPerDay = createBoundedRateLimiter({ max: FEEDBACK_LIMITS.orgPerDay, windowMs: 24 * 60 * 60_000, maxKeys: 10_000, now });
 
   app.post("/feedback", { config: { access: "auth", roles: ["ADMIN", "FIELD"] }, bodyLimit: 16 * 1024 }, async (request, reply) => {
     const auth = authOf(request);
@@ -30,7 +34,7 @@ export function feedbackRoutes(app: FastifyInstance, deps: FeedbackDeps): void {
     if (!parsed.success) return reply.code(400).send({ error: "DONNEES_INVALIDES" });
     if (!deps.to) return reply.code(503).send({ error: "RETOUR_INDISPONIBLE" });
     // Les deux limites comptent chaque essai : on vérifie l'heure d'abord pour ne pas user le quota du jour en rafale.
-    if (!perHour.hit(auth.userId) || !perDay.hit(auth.userId)) return reply.code(429).send({ error: "TROP_DE_RETOURS" });
+    if (!perHour.hit(auth.userId) || !perDay.hit(auth.userId) || !orgPerDay.hit(auth.orgId)) return reply.code(429).send({ error: "TROP_DE_RETOURS" });
 
     const who = await withOrgContext(deps.db, { orgId: auth.orgId, userId: auth.userId, role: auth.role }, async (tx) => {
       const [user] = await tx.select({ displayName: users.displayName, email: users.email }).from(users).where(eq(users.id, auth.userId));

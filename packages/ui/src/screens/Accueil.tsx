@@ -4,9 +4,9 @@ import { LinkButton, PrimaryButton, Screen, SecondaryButton } from "../component
 import type { MicroTab } from "./micro/MicroNav.js";
 import type { BankTab } from "./bank/BankNav.js";
 import { CLIENTS_TEXT } from "./clients/clients-text.js";
-import { homeView } from "./home/home-cards.js";
+import { homeCandidates, homeView } from "./home/home-cards.js";
 import { HOME_TEXT, HomeCard } from "./home/HomeCard.js";
-import { CalmHome } from "./home/CalmHome.js";
+import { CALM_TEXT, CalmHome } from "./home/CalmHome.js";
 import { FEEDBACK_TEXT } from "../components/FeedbackDialog.js";
 import { useOrgTimeZone } from "../lib/org-time-zone.js";
 
@@ -46,8 +46,7 @@ export function Accueil(props: { me: Me; offlineSince?: number | null; onboardin
   const home = props.home ?? null;
   const budget = props.budget ?? null;
   // T4.2 (ADR-046) : cartes d'avant + radar, une seule règle (une carte par famille, sujet jamais en double, 3 au plus).
-  const view = homeView(
-    {
+  const facts = {
       onboarding: props.onboarding,
       actionsToApprove: props.actionsToApprove,
       micro: props.micro ?? null,
@@ -58,10 +57,11 @@ export function Accueil(props: { me: Me; offlineSince?: number | null; onboardin
       toMatch: props.toMatch ?? 0,
       newRequests: props.newRequests ?? 0,
       budget,
-    },
-    home,
-    props.pack ?? null,
-  );
+    };
+  const view = homeView(facts, home, props.pack ?? null);
+  // Accueil calme (pilotes, 18/12) : seulement si l'accueil est bien chargé et qu'aucun point n'existe, même masqué.
+  const nothingAtAll = home !== null && homeCandidates(facts, home, props.pack ?? null).length === 0;
+  const allHidden = home !== null && !nothingAtAll && view.cards.length === 0 && view.more.length === 0;
   return (
     <Screen title={`Bonjour ${props.me.user.displayName}`}>
       {!props.inShell && <p className="text-base text-text-muted">{props.me.organization.name}</p>}
@@ -71,7 +71,13 @@ export function Accueil(props: { me: Me; offlineSince?: number | null; onboardin
           <HomeCard key={`${c.family}|${c.subjects.join(",")}`} card={c} budget={budget} canHide={home !== null && props.onHide !== undefined} onTarget={props.onTarget} onHide={(x) => props.onHide?.(x)} onDismissBudget={() => props.onDismissBudget?.()} />
         ))}
       {offline === null && view.more.length > 0 && props.onMore && <LinkButton onClick={props.onMore}>{HOME_TEXT.more(view.more.length)}</LinkButton>}
-      {props.inShell && offline === null && view.cards.length === 0 && view.more.length === 0 && (
+      {props.inShell && offline === null && allHidden && (
+        <div className="flex flex-col gap-2">
+          <p className="text-base text-text-body">{CALM_TEXT.hidden}</p>
+          {props.onMore && <LinkButton onClick={props.onMore}>{CALM_TEXT.seeHidden}</LinkButton>}
+        </div>
+      )}
+      {props.inShell && offline === null && nothingAtAll && (
         <CalmHome
           newRequests={props.newRequests ?? 0}
           actionsToApprove={props.actionsToApprove}
