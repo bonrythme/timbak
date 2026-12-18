@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import { parseSearchQuery, type SearchGroup, type SearchItem, type SearchResultDto, type TradePack } from "@timbak/shared";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
@@ -73,9 +74,9 @@ export function Recherche(props: { api: ApiClient; initial: string; pack: TradeP
         );
       })}
       <BottomActions>
-        <Button variant="secondary" onClick={props.onBack}>
+        <HomeBackButton onClick={props.onBack}>
           {CLIENTS_TEXT.backHome}
-        </Button>
+        </HomeBackButton>
       </BottomActions>
     </StepScreen>
   );

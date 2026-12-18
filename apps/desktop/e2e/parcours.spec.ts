@@ -121,7 +121,7 @@ test("informations masquées : saisie manuelle, taux confirmés plus tard", asyn
   await expect(page.getByRole("heading", { name: "Votre signature" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Plus tard" })).toHaveCount(0);
   // Changer d'avis : « Retour » ramène à l'accueil sans rien envoyer.
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await expect(page.getByText("Enregistrer votre signature")).toBeVisible();
   await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Votre signature" })).toBeVisible();
@@ -173,5 +173,5 @@ test("photo impossible à traiter sur l'appareil : message, et l'écran reste ut
   await page.getByLabel("Photo de votre signature").setInputFiles({ name: "signature.png", mimeType: "image/png", buffer: png });
   await expect(page.getByText("Une erreur est survenue. Réessayez.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Effacer" })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Retour" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Retour", exact: true })).toBeEnabled();
 });

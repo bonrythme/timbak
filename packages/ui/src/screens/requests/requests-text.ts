@@ -5,6 +5,10 @@ import type { Tone } from "../catalog/stock-label.js";
 export const REQUEST_TEXT = {
   listTitle: "Demandes",
   empty: "Aucune demande pour l'instant. Partagez votre lien de demande ou collez un email reçu.",
+  emptyShell: "Aucune demande pour l'instant. Trois façons d'en recevoir :",
+  pasteCard: "Copiez le texte d'un email reçu : il est lu et rangé ici.",
+  linkCard: "Un lien à partager : vos clients y décrivent leur besoin.",
+  inboundCard: "Transférez l'email d'un client : il arrive ici, prêt à être lu.",
   ignoredTitle: "Demandes ignorées",
   showIgnored: "Voir les demandes ignorées",
   showCurrent: "Voir les demandes en cours",

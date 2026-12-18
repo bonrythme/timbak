@@ -1,3 +1,5 @@
+import { useLayout } from "../../shell/layout.js";
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import { REQUEST_LIMITS, type ClientRequestListItem } from "@timbak/shared";
 import { useEffect, useState, type FormEvent } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
@@ -29,11 +31,21 @@ function Row(props: { r: ClientRequestListItem; onOpen: (id: string) => void }) 
   );
 }
 
+function StartCard(props: { title: string; text: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={props.onClick} className="flex min-h-12 flex-col gap-2 rounded-[16px] border border-line-subtle bg-chrome-surface p-5 text-left hover:bg-chrome-hover">
+      <span className="text-base font-semibold text-text-primary">{props.title}</span>
+      <span className="text-base text-text-muted">{props.text}</span>
+    </button>
+  );
+}
+
 /**
  * « Demandes » (T4.1 étape 2, ADR-045) : nouvelles d'abord, une pastille en mots par demande, indésirables repliées.
  * [Coller un email] lit un email reçu ailleurs ; rien n'est envoyé au client depuis cet écran.
  */
 export function Demandes(props: { api: ApiClient; onOpen: (id: string) => void; onLink: () => void; onInbound: () => void; onBack: () => void }) {
+  const layout = useLayout();
   const [ignored, setIgnored] = useState(false);
   const [list, setList] = useState<ClientRequestListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +81,9 @@ export function Demandes(props: { api: ApiClient; onOpen: (id: string) => void; 
 
   const spam = list?.filter((r) => r.readingState === "INDESIRABLE") ?? [];
   const main = list?.filter((r) => r.readingState !== "INDESIRABLE") ?? [];
+  const empty = list !== null && main.length === 0 && spam.length === 0;
+  /** Ordinateur large, aucune demande : les 3 façons d'en recevoir, côte à côte (pilotes, 18/12). */
+  const startCards = layout === "shell" && empty && !ignored && !pasting;
   return (
     <Page
       title={ignored ? REQUEST_TEXT.ignoredTitle : REQUEST_TEXT.listTitle}
@@ -88,23 +103,27 @@ export function Demandes(props: { api: ApiClient; onOpen: (id: string) => void; 
           </>
         ) : (
           <>
-            {!ignored && (
+            {!ignored && !startCards && (
               <Button variant="secondary" onClick={() => setPasting(true)}>
                 {REQUEST_TEXT.paste}
               </Button>
             )}
-            <Button variant="secondary" onClick={props.onLink}>
-              {REQUEST_TEXT.myLink}
-            </Button>
-            <Button variant="secondary" onClick={props.onInbound}>
-              {REQUEST_TEXT.myInbound}
-            </Button>
+            {!startCards && (
+              <Button variant="secondary" onClick={props.onLink}>
+                {REQUEST_TEXT.myLink}
+              </Button>
+            )}
+            {!startCards && (
+              <Button variant="secondary" onClick={props.onInbound}>
+                {REQUEST_TEXT.myInbound}
+              </Button>
+            )}
             <Button variant="link" onClick={() => setIgnored((v) => !v)}>
               {ignored ? REQUEST_TEXT.showCurrent : REQUEST_TEXT.showIgnored}
             </Button>
-            <Button variant="secondary" onClick={props.onBack}>
+            <HomeBackButton onClick={props.onBack}>
               {REQUEST_TEXT.backHome}
-            </Button>
+            </HomeBackButton>
           </>
         )
       }
@@ -126,7 +145,17 @@ export function Demandes(props: { api: ApiClient; onOpen: (id: string) => void; 
         </form>
       ) : (
         <>
-          {list !== null && main.length === 0 && spam.length === 0 && <p className="text-base text-text-body">{REQUEST_TEXT.empty}</p>}
+          {empty && !startCards && <p className="text-base text-text-body">{REQUEST_TEXT.empty}</p>}
+          {startCards && (
+            <>
+              <p className="text-base text-text-body">{REQUEST_TEXT.emptyShell}</p>
+              <div data-start-cards className="grid grid-cols-3 gap-4">
+                <StartCard title={REQUEST_TEXT.paste} text={REQUEST_TEXT.pasteCard} onClick={() => setPasting(true)} />
+                <StartCard title={REQUEST_TEXT.myLink} text={REQUEST_TEXT.linkCard} onClick={props.onLink} />
+                <StartCard title={REQUEST_TEXT.myInbound} text={REQUEST_TEXT.inboundCard} onClick={props.onInbound} />
+              </div>
+            </>
+          )}
           <ul className="flex flex-col gap-2" aria-label={REQUEST_TEXT.listTitle}>
             {main.map((r) => (
               <Row key={r.id} r={r} onOpen={props.onOpen} />

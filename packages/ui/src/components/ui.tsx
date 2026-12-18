@@ -29,7 +29,7 @@ export function BrandHeader({ layout, aside }: { layout: Layout; aside?: ReactNo
 /** Classes de la zone d'écran : colonne centrée (téléphone, entrée) ou zone de droite de la coque (ordinateur large). */
 export function screenClass(layout: Layout, wide = false): string {
   return layout === "shell"
-    ? "flex w-full max-w-[1200px] flex-col gap-6 px-10 py-8"
+    ? "mx-auto flex w-full max-w-[1080px] flex-col gap-6 px-10 py-8"
     : `mx-auto flex min-h-screen w-full ${wide ? "max-w-md md:max-w-5xl" : "max-w-md"} flex-col gap-6 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]`;
 }
 
@@ -53,6 +53,7 @@ export function PrimaryButton({ children, disabled, type = "submit", onClick }: 
 }) {
   return (
     <button
+      data-ui-button
       type={type}
       disabled={disabled}
       onClick={onClick}
@@ -66,6 +67,7 @@ export function PrimaryButton({ children, disabled, type = "submit", onClick }: 
 export function SecondaryButton({ children, onClick }: { children: ReactNode; onClick: () => void }) {
   return (
     <button
+      data-ui-button
       type="button"
       onClick={onClick}
       className="min-h-12 w-full rounded-full border border-[var(--border-strong)] px-6 text-base text-text-body hover:bg-chrome-hover"
@@ -77,7 +79,7 @@ export function SecondaryButton({ children, onClick }: { children: ReactNode; on
 
 export function LinkButton({ children, onClick }: { children: ReactNode; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="min-h-12 w-full text-base text-accent-primary underline-offset-4 hover:underline">
+    <button data-ui-button type="button" onClick={onClick} className="min-h-12 w-full text-base text-accent-primary underline-offset-4 hover:underline">
       {children}
     </button>
   );

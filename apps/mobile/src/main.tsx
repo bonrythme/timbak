@@ -35,7 +35,7 @@ void requestPersistentStorage();
 void storageWithin(tokenStorage(), () => window.localStorage, 3000).then((storage) =>
   createRoot(root).render(
     <StrictMode>
-      <App apiUrl={apiUrl} storage={storage} canDownload={false} />
+      <App apiUrl={apiUrl} storage={storage} canDownload={false} appVersion={import.meta.env["VITE_APP_VERSION"]} />
     </StrictMode>,
   ),
 );

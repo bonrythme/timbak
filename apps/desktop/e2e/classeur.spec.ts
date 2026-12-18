@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, photoPng, randomSiret, signupViaApi, watchErrors } from "./support.js";
+import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, photoPng, randomSiret, signupViaApi, watchErrors, goHome } from "./support.js";
 
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/Classeur";
 mkdirSync(CAPTURES, { recursive: true });
@@ -72,7 +72,7 @@ test("Classeur : recherche (nom sans accent, numéro, montant), fiche client, ar
   await page.getByRole("region", { name: "Factures" }).getByRole("button", { name: new RegExp(numbers[2]!) }).click();
   await page.getByRole("button", { name: "Retour à mes factures" }).click();
   await expect(page.getByRole("heading", { name: "Chercher" })).toBeVisible();
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
 
   // Mes clients : résumé en une ligne ; fiche regroupée.
   await page.getByRole("button", { name: "Mes clients" }).click();
@@ -109,7 +109,7 @@ test("Classeur : recherche (nom sans accent, numéro, montant), fiche client, ar
   await page.getByRole("button", { name: "Ressortir ce client" }).click();
   await expect(page.getByRole("button", { name: "Nouveau devis" })).toBeVisible();
   await page.getByRole("button", { name: "Retour", exact: true }).click();
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
 
   // Pour mon comptable : mois en cours, case des dossiers décochée, fichier téléchargé et relu.
   await page.getByRole("button", { name: "Pour mon comptable" }).click();

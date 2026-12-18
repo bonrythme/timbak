@@ -84,7 +84,7 @@ test("Mes frais : relevé importé, sortie classée avec TVA 20 %, frais ajouté
   await expect(page.getByRole("button", { name: "Télécharger le tableur" })).toHaveCount(0);
 
   // Analyse d'activité : les frais classés arrivent dans la carte « Après vos frais » et le tableau par catégorie.
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await page.getByRole("button", { name: "Analyse d'activité" }).click();
   await expect(page.getByText("Après tous vos frais").first()).toBeVisible();
   await expect(page.getByRole("heading", { name: "Vos frais par catégorie" })).toBeVisible();

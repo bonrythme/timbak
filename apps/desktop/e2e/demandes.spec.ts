@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, randomSiret, sentEmails, signupViaApi, watchErrors } from "./support.js";
+import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, randomSiret, sentEmails, signupViaApi, watchErrors, goHome } from "./support.js";
 
 /*
  * T4.1 étape 2a — dirigeant : lien de demande activé (raison sociale + SIRET exigés), un client remplit la page publique,
@@ -105,7 +105,7 @@ test("lien activé, demande du client par la page publique → « Prête », coo
   await client.close();
 
   // Côté dirigeant : la demande est « Prête », avec un créneau proposé.
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Demandes" })).toBeVisible();
   const row = page.getByRole("button", { name: /Claire Martin/ });
   await expect(row).toBeVisible();
@@ -225,8 +225,8 @@ test("adresse de transfert : email transféré reçu, question posée au client 
   await ok(request.post(`${API}/webhooks/brevo/inbound`, { headers: BREVO, data: mail("inconnu@ailleurs.fr", `b-${Date.now()}`) }), "expéditeur inconnu");
 
   // Accueil : une carte « 1 nouvelle demande », sans pastille rouge.
-  await page.getByRole("button", { name: "Retour" }).click();
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
+  await goHome(page);
   await expect(page.getByText("1 nouvelle demande")).toBeVisible();
   await shot(page, "desktop-08-accueil");
   await page.getByText("1 nouvelle demande").locator("..").getByRole("button", { name: "Voir" }).click();

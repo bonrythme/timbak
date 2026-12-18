@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import { balanceGap, formatCents, formatIsoDate, MAX_BANK_FILE_BYTES, parseEuros, type BankAccountsDto, type BankImportsDto, type CsvMapping, type ImportCommitRequest, type ImportPreviewDto } from "@timbak/shared";
 import { useEffect, useState, type ChangeEvent } from "react";
 import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
@@ -449,9 +450,9 @@ export function ImporterReleve(props: {
             {importButtonLabel(count)}
           </Button>
         )}
-        <Button variant="secondary" onClick={props.onBack}>
+        <HomeBackButton onClick={props.onBack}>
           Retour à l'accueil
-        </Button>
+        </HomeBackButton>
       </BottomActions>
     </StepScreen>
   );

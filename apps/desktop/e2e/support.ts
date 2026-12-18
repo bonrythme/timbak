@@ -511,3 +511,8 @@ export async function checkContrast(page: Page, min = 4.5, scope = "body"): Prom
     { min, scope },
   );
 }
+
+/** Retour à l'accueil par la barre latérale : sur ordinateur large, l'écran n'a plus son bouton « Retour à l'accueil ». */
+export async function goHome(page: Page): Promise<void> {
+  await page.getByRole("navigation", { name: "Navigation principale" }).getByRole("button", { name: "Accueil", exact: true }).click();
+}

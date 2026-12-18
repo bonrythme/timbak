@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, reminderPassAfter, sentEmails, sentInvoicesViaApi, signupViaApi, watchErrors } from "./support.js";
+import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, reminderPassAfter, sentEmails, sentInvoicesViaApi, signupViaApi, watchErrors, goHome } from "./support.js";
 
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T2.5";
 mkdirSync(CAPTURES, { recursive: true });
@@ -68,7 +68,7 @@ test("Relances d'impayés : préparée, ajustée, annulée puis envoyée ; arrê
   }).toPass({ timeout: 15_000 });
 
   // Fiche de la facture : historique, puis « Ne plus relancer » et « Reprendre ».
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
   await page.getByRole("button", { name: "Mes factures" }).click();
   await page.getByRole("button", { name: new RegExp(a.number) }).click();
   await expect(page.getByText(/^1re relance envoyée le \d\d\/\d\d$/)).toBeVisible({ timeout: 10_000 });
@@ -81,7 +81,7 @@ test("Relances d'impayés : préparée, ajustée, annulée puis envoyée ; arrê
   await page.getByRole("button", { name: "Reprendre les relances" }).click();
   await expect(page.getByRole("button", { name: "Ne plus relancer cette facture" })).toBeVisible();
   await page.getByRole("button", { name: "Retour à mes factures" }).click();
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
 
   // Carte « attend l'email » → [Compléter] → fiche du client → au passage suivant, la relance est prête.
   await page.getByRole("button", { name: "Compléter" }).click();

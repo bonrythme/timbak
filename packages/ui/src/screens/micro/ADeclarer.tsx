@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import { formatCents, formatIsoDate, type DeclarationDtoOut } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
@@ -131,9 +132,9 @@ export function ADeclarer(props: {
             Période en cours
           </Button>
         )}
-        <Button variant="secondary" onClick={props.onBack}>
+        <HomeBackButton onClick={props.onBack}>
           Retour à l'accueil
-        </Button>
+        </HomeBackButton>
       </BottomActions>
     </StepScreen>
   );

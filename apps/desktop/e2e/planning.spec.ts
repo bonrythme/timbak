@@ -48,7 +48,7 @@ test("horaires réglés, agenda lu (« Occupé »), créneau libre → chantier 
   await shot(page, "desktop-01-reglages");
 
   // Semaine : rendez-vous simulé demain 10 h – 11 h (heure de Paris) → « Occupé ».
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Mon planning" })).toBeVisible();
   const occupied = page.locator("p").filter({ hasText: /^Occupé\s*10 h 00 – 11 h 00$/ });
   if (!(await occupied.isVisible().catch(() => false))) await page.getByRole("button", { name: "Semaine suivante →" }).click();

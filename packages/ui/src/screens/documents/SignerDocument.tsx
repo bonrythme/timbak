@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import { EXTERNAL_DOC_LIMITS, paraphAllPages, withPlacement, type ClientDto, type ExternalDocumentDto, type ImportRefusal, type Placement } from "@timbak/shared";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
@@ -131,9 +132,9 @@ function ImportDocument(props: { api: ApiClient; onImported: (id: string) => voi
         <Button variant="secondary" onClick={props.onList} disabled={busy}>
           {DOC_TEXT.listTitle}
         </Button>
-        <Button variant="secondary" onClick={props.onBack} disabled={busy}>
+        <HomeBackButton onClick={props.onBack} disabled={busy}>
           Retour à l'accueil
-        </Button>
+        </HomeBackButton>
       </BottomActions>
     </StepScreen>
   );

@@ -15,7 +15,7 @@ describe("barre latérale (T4.4)", () => {
         ["Commercial", "Mes devis", "Mes factures", "Mes clients", "Mon catalogue"],
         ["Gestion et pièces", "Mes chiffres", "Analyse d'activité", "Mes frais", "Factures reçues", "Ma banque", "Dossiers administratifs", "Signer un document", "Mes déclarations", "Pour mon comptable"],
       ],
-      footer: ["Mon équipe", "Réglages", "Me déconnecter"],
+      footer: ["Mon équipe", "Faire un retour", "Réglages", "Me déconnecter"],
     });
   });
 

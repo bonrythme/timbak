@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { API, checkReadable, folderReminderPassAfter, finishOnboardingViaApi, FORBIDDEN_WORDS, randomSiret, sentEmails, signedQuoteViaApi, signupViaApi, testPdf, watchErrors } from "./support.js";
+import { API, checkReadable, folderReminderPassAfter, finishOnboardingViaApi, FORBIDDEN_WORDS, randomSiret, sentEmails, signedQuoteViaApi, signupViaApi, testPdf, watchErrors, goHome } from "./support.js";
 
 /*
  * T3.3 étape 2 (PR 2a) — dossiers administratifs : liste de pièces liée à une prestation, dossier ouvert à l'accord du
@@ -80,8 +80,8 @@ test("dossier administratif : liste liée, accord du devis, lien envoyé, dépô
   await expect(page.getByRole("button", { name: /Dossier de pose/ })).toContainText("2 pièces · 1 prestation liée");
 
   // 2. Accord du devis : le dossier s'ouvre seul.
-  await page.getByRole("button", { name: "Retour" }).click();
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
+  await goHome(page);
   await page.getByRole("button", { name: "Mes devis" }).click();
   await page.getByRole("button", { name: new RegExp(q.number) }).click();
   await page.getByRole("button", { name: "Le client a accepté" }).click();

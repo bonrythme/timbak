@@ -1,5 +1,6 @@
 import type {
   ActivityInsight,
+  FeedbackInput,
   ClassifyInput,
   DelayNoticeDto,
   HomeDto,
@@ -250,6 +251,8 @@ export function createApiClient(baseUrl: string, storage: TokenStorage) {
       }
     },
     me: () => call<Me>("GET", "/me", undefined, { timeoutMs: 20_000 }),
+    /** « Faire un retour » des pilotes (18/12) : email à l'équipe Timbak ; le serveur ajoute le compte et l'entreprise. */
+    sendFeedback: (input: FeedbackInput) => call<{ ok: true }>("POST", "/feedback", input, { timeoutMs: 30_000 }),
     team: () => call<TeamMember[]>("GET", "/team"),
     addFieldUser: (displayName: string) => call<PairingCodeResponse>("POST", "/team/field-users", { displayName }),
     newPairingCode: (userId: string) => call<PairingCodeResponse>("POST", `/team/${userId}/pairing-code`, {}),

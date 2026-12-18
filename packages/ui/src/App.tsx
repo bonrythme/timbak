@@ -1,3 +1,4 @@
+import { FeedbackDialog } from "./components/FeedbackDialog.js";
 import type { AdminMissionDTO, ExternalDocumentDto, FolderDto, MissionDraft, OverviewLine, OverviewSection, SearchGroup, SearchItem, TradePack } from "@timbak/shared";
 import type { AcceptResultDto, AiBudgetDto, HomeCandidate, HomeDto, HomeTarget, CatalogItemAdminDto, ClientDto, CreditNoteRequest, InvoiceDetailDto, Me, OnboardingState, PaymentRequest, PendingActionDto, QuoteDetailDto, ReceivedInvoiceDetailDto, ReportsOverviewDto, RequestReplyProposal, StatusRequestBody } from "@timbak/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -213,6 +214,8 @@ export interface AppProps {
   offlineStore?: OfflineStore;
   /** « desktop » : application ordinateur, barre latérale à partir de 1024 px (T4.4). Mobile par défaut. */
   layout?: "desktop" | "mobile";
+  /** Version de l'application installée (construction des pilotes) ; « dev » sinon. Jointe aux retours. */
+  appVersion?: string | undefined;
 }
 
 /** Écrans d'entrée : logo centré, jamais de barre latérale (le parcours complet d'accueil en fait partie). */
@@ -244,7 +247,7 @@ function deviceToday(): string {
 }
 
 /** Navigation simple par état (pas de routeur en T0.2). */
-export function App({ apiUrl, storage, canDownload = true, offlineStore, layout = "mobile" }: AppProps) {
+export function App({ apiUrl, storage, canDownload = true, offlineStore, layout = "mobile", appVersion }: AppProps) {
   const api = useMemo(() => createApiClient(apiUrl, storage ?? window.localStorage), [apiUrl, storage]);
   /** Attend l'écriture du jeton sur le téléphone, s'il y en a une en cours (T4.3 1c, ADR-049). */
   const flushToken = () => (storage as Partial<CachedTokenStorage> | undefined)?.flush?.() ?? Promise.resolve();
@@ -305,6 +308,8 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
   /** Plateforme de facture électronique branchée : « Mes déclarations » dans la barre (T4.4). */
   const [einvoiceConnected, setEinvoiceConnected] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  /** Fenêtre « Faire un retour » (pilotes, 18/12) : par-dessus l'écran ouvert, qui reste tel quel. */
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const wide = useWide();
   // Envois validés en délai d'annulation (bandeau), et message bref après coup.
   const [scheduled, setScheduled] = useState<Scheduled[]>([]);
@@ -1144,12 +1149,15 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
       >
         {screen()}
       </Shell>
+      {feedbackOpen && <FeedbackDialog api={api} screen={view.name} appVersion={appVersion ?? "dev"} onClose={() => setFeedbackOpen(false)} />}
       <BandeauAnnuler scheduled={scheduled} message={message} onCancel={(id) => void cancelScheduled(id)} onElapsed={elapsed} offsetLeft={shellOn} />
     </LayoutContext.Provider>
     </OrgTimeZoneContext.Provider>
   );
 
   function openPalette() {
+    // Une seule fenêtre à la fois : pas de palette par-dessus « Faire un retour » (deux pièges de focus se battraient).
+    if (feedbackOpen) return;
     setPaletteOpen(true);
   }
   /** Un clic dans la barre ou la palette repart de zéro : aucun « Retour » détourné vers une fiche ouverte avant. */
@@ -1159,6 +1167,11 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
   }
   /** Entrée de la barre latérale : mêmes écrans que les boutons de l'accueil (T4.4). */
   function navTo(id: NavId) {
+    // « Faire un retour » s'ouvre par-dessus l'écran : le chemin de retour de la fiche ouverte est gardé.
+    if (id === "retour") {
+      setPaletteOpen(false);
+      return setFeedbackOpen(true);
+    }
     clearReturns();
     setPaletteOpen(false);
     switch (id) {
@@ -1324,6 +1337,10 @@ export function App({ apiUrl, storage, canDownload = true, offlineStore, layout 
           onClients={() => setView({ name: "clients", archived: false })}
           {...(canDownload ? { onAccountant: () => setView({ name: "comptable", company: view.me.organization.name }) } : {})}
           onLogout={() => void askLogout(view)}
+          onFeedback={() => setFeedbackOpen(true)}
+          onNewQuote={() => runQuickAction("nouveau-devis")}
+          onDictateQuote={() => runQuickAction("dicter-devis")}
+          onNewClient={() => runQuickAction("nouveau-client")}
           inShell={shellOn}
         />
       );

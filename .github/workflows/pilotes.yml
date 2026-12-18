@@ -38,6 +38,8 @@ env:
   # Adresse de l'API des pilotes : variable du dépôt (Settings > Secrets and variables > Actions > Variables).
   VITE_API_URL: ${{ vars.TIMBAK_API_URL }}
   TIMBAK_VERSION: ${{ inputs.version }}
+  # Version lue par l'application et jointe à « Faire un retour ».
+  VITE_APP_VERSION: ${{ inputs.version }}
   TIMBAK_BUILD_NUMBER: ${{ github.run_number }}
 
 jobs:

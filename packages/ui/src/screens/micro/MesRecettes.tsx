@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import { formatCents, formatIsoDate, type LedgerDtoOut } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
@@ -138,9 +139,9 @@ export function MesRecettes(props: {
       <BottomActions>
         {/* T2.4 3c : avec la TVA, le taux est demandé à la saisie (le livre retient le montant hors taxe). */}
         <Button onClick={props.onAdd}>Ajouter une recette sans facture</Button>
-        <Button variant="secondary" onClick={props.onBack}>
+        <HomeBackButton onClick={props.onBack}>
           Retour à l'accueil
-        </Button>
+        </HomeBackButton>
       </BottomActions>
     </StepScreen>
   );

@@ -97,7 +97,7 @@ test("page publique sur téléphone, demande « Prête » lue par le dirigeant s
   expect(pubErrors).toEqual([]);
   await client.close();
 
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   const row = page.getByRole("button", { name: /Claire Martin/ });
   await expect(row).toContainText("Prête");
   expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });

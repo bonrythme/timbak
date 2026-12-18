@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import { formatCents, type QuoteListItemDto } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
@@ -99,9 +100,9 @@ export function MesDevis(props: {
           <Button variant="link" onClick={props.onSettings}>
             Réglages des devis
           </Button>
-          <Button variant="secondary" onClick={props.onBack}>
+          <HomeBackButton onClick={props.onBack}>
             Retour à l'accueil
-          </Button>
+          </HomeBackButton>
         </>
       }
     >

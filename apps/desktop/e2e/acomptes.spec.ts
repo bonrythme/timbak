@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, photoPng, signupViaApi, watchErrors } from "./support.js";
+import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, photoPng, signupViaApi, watchErrors, goHome } from "./support.js";
 
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T2.3-etape2";
 mkdirSync(CAPTURES, { recursive: true });
@@ -86,7 +86,7 @@ test("acompte de 30 % puis facture de solde qui le déduit ; l'acompte déduit n
   // Mes factures : « Acompte » devant le numéro.
   await page.getByRole("button", { name: "Retour à mes factures" }).click();
   await expect(page.getByRole("button", { name: new RegExp(`Acompte ${depNumber}`) })).toBeVisible();
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
 
   // Le devis liste l'acompte ; l'action principale devient « Facturer le solde ».
   await openQuote();

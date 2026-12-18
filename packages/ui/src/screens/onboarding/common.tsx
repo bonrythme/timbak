@@ -16,7 +16,7 @@ export function StepScreen(props: { step: number | null; title: string; wide?: b
 
 /** Zone basse : actions principales (pouce sur mobile). */
 export function BottomActions({ children }: { children: ReactNode }) {
-  return <div className="mt-auto flex flex-col gap-2 pt-4">{children}</div>;
+  return <div data-actions className="mt-auto flex flex-col gap-2 pt-4">{children}</div>;
 }
 
 export function Question({ children }: { children: ReactNode }) {

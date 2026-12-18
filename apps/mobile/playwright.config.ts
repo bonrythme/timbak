@@ -41,6 +41,8 @@ export default defineConfig({
         GLADIA_MODE: "fake",
         REDIS_URL: process.env["REDIS_URL"] ?? "redis://localhost:6379",
         DEV_EMAIL_OUTBOX: OUTBOX,
+        // « Faire un retour » des pilotes : adresse de test (les envois restent dans la boîte de développement).
+        FEEDBACK_TO_EMAIL: "retours@timbak.test",
         PORT: "3000",
         // Les tests qui créent leur compte par l'API envoient leur propre adresse : le plafond d'essais par adresse reste celui de la production.
         TRUST_PROXY: "1",

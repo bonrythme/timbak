@@ -14,7 +14,7 @@ Dans le dépôt `bonrythme/timbak` : **Settings > Secrets and variables > Action
 
 | Nom | Valeur | Pourquoi |
 | :--- | :--- | :--- |
-| `TIMBAK_API_URL` | `https://api.timbak.app` | Adresse de l'API inscrite dans les 4 applications. La construction s'arrête si elle ne commence pas par `https://`. |
+| `TIMBAK_API_URL` | `https://api.timbak.app` | Adresse de l'API inscrite dans les 4 applications, **sans barre oblique finale**. La construction s'arrête si elle ne commence pas par `https://`. |
 | `APPLE_TEAM_ID` | l'identifiant d'équipe Apple (10 caractères, visible dans developer.apple.com > Membership) | Seulement pour l'iPhone. |
 
 ### Secrets (onglet « Secrets »)
@@ -107,7 +107,7 @@ Tant que ce n'est pas fait, laisse la case « iPhone » décochée : la construc
 ## 5. Lancer une construction
 
 1. GitHub > onglet **Actions** > « Installateurs pilotes » > **Run workflow**.
-2. Choisir la branche `main`, écrire la version (trois nombres, par exemple `0.1.0` ; augmenter à chaque nouvelle distribution), cocher les systèmes voulus.
+2. Choisir la branche `main`, écrire la version (trois nombres, par exemple `0.1.0` ; augmenter à chaque nouvelle distribution), cocher les systèmes voulus et **décocher les autres** (Mac et Android sont cochés par défaut : les décocher tant que leurs accès ne sont pas prêts).
 3. Attendre (environ 15 à 30 minutes ; le Mac est le plus long).
 4. En bas de la page de l'exécution, rubrique **Artifacts** : `timbak-windows-0.1.0`, `timbak-mac-0.1.0`, `timbak-android-0.1.0` (fichiers zip à ouvrir). L'iPhone n'a pas de fichier : la version apparaît dans TestFlight après le traitement d'Apple (10 à 30 minutes de plus).
 5. Renommer les fichiers comme au § 3 et les déposer dans le compartiment.

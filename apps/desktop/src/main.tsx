@@ -13,6 +13,6 @@ void requestPersistentStorage();
 
 createRoot(root).render(
   <StrictMode>
-    <App apiUrl={apiUrl} layout="desktop" />
+    <App apiUrl={apiUrl} layout="desktop" appVersion={import.meta.env["VITE_APP_VERSION"]} />
   </StrictMode>,
 );

@@ -1,6 +1,6 @@
 import { addDays, localDate } from "@timbak/shared";
 import { describe, expect, it } from "vitest";
-import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, einvoicePlatformFor, llmFor, loadAgenda, loadConfig, loadInbound, loadRequestLink, transcriberFor } from "./config.js";
+import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, einvoicePlatformFor, llmFor, loadAgenda, loadConfig, loadFeedbackTo, loadInbound, loadRequestLink, transcriberFor } from "./config.js";
 
 const base = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", EMAIL_MODE: "console" };
 const prod = {
@@ -289,5 +289,23 @@ describe("adresse de transfert (T4.1 PR 2b, ADR-045)", () => {
     expect(() => loadInbound({ ...all, AUTH_SECRET: token }, true)).toThrow(/différent/);
     expect(() => loadInbound({ ...all, CALENDAR_URL_KEY: key }, true)).toThrow(/différent/);
     expect(() => loadInbound({ ...all, INBOUND_DOMAIN: "pas un domaine" }, true)).toThrow(/domaine/);
+  });
+});
+
+describe("adresse des retours des pilotes (FEEDBACK_TO_EMAIL, 18/12)", () => {
+  it("vide = retours indisponibles", () => {
+    expect(loadFeedbackTo({})).toBeNull();
+    expect(loadFeedbackTo({ FEEDBACK_TO_EMAIL: "  " })).toBeNull();
+    expect(loadConfig(base).feedbackTo).toBeNull();
+  });
+  it("adresse lue et mise en minuscules", () => {
+    expect(loadFeedbackTo({ FEEDBACK_TO_EMAIL: " Retours@Timbak.app " })).toBe("retours@timbak.app");
+  });
+  it("adresse mal écrite : retours indisponibles, avertissement sans la valeur, l'API démarre", () => {
+    const lines: string[] = [];
+    expect(loadFeedbackTo({ FEEDBACK_TO_EMAIL: "pas-une-adresse" }, (l) => lines.push(l))).toBeNull();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("FEEDBACK_TO_EMAIL");
+    expect(lines[0]).not.toContain("pas-une-adresse");
   });
 });

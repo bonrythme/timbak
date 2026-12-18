@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, seedConservationNotice, signupViaApi, watchErrors } from "./support.js";
+import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, seedConservationNotice, signupViaApi, watchErrors, goHome } from "./support.js";
 
 /* T4.3 1b (ADR-048) : anonymiser un client depuis sa fiche ; avis « ce qui sera effacé » sur l'accueil. */
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/Conservation";
@@ -46,7 +46,7 @@ test("anonymiser un client depuis sa fiche : confirmation, bandeau, plus de Modi
   expect(await page.locator("main").innerText()).not.toMatch(FORBIDDEN_WORDS);
 
   await page.getByRole("button", { name: "Retour", exact: true }).click();
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
   await page.getByRole("button", { name: /^Aller à un écran ou chercher/ }).click();
   await page.getByRole("combobox", { name: "Rechercher ou aller à" }).pressSequentially("grondin");
   await expect(page.getByText("Rien trouvé pour « grondin ».")).toBeVisible();

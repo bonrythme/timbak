@@ -66,8 +66,8 @@ age-keygen -o cle-test.txt      # affiche « Public key: age1… »
 | Nom | Type | Vers |
 |---|---|---|
 | `api.timbak.app` | A (et AAAA si IPv6) | adresse publique de `timbak-prod` |
-| `demandes.timbak.app` | MX | les deux serveurs de réception indiqués par Brevo (`inbound1…`, `inbound2…`) |
-| `timbak.app` | TXT / CNAME | enregistrements d'expéditeur donnés par Brevo (SPF, DKIM, DMARC) pour `ne-pas-repondre@timbak.app` |
+| `inbound.timbak.app` | MX | les deux serveurs de réception indiqués par Brevo (`inbound1…`, `inbound2…`) |
+| `timbak.app` | TXT / CNAME | enregistrements d'expéditeur donnés par Brevo (SPF, DKIM, DMARC) pour `no-reply@timbak.app` |
 | `dl.timbak.app` | CNAME | adresse **Edge Services** placée devant le compartiment `timbak-telechargements` (HTTPS obligatoire sur `.app`, voir `docs/pilotes-construction.md` § 3) |
 
 ---
@@ -88,12 +88,13 @@ age-keygen -o cle-test.txt      # affiche « Public key: age1… »
 | `AUTH_SECRET` | 64 caractères aléatoires |
 | `APP_ORIGINS` | `tauri://localhost,http://tauri.localhost,capacitor://localhost,https://localhost` (Desktop Mac, Desktop Windows, iPhone, Android ; ADR-049, à confirmer au premier lancement de chaque application) |
 | `REVIEW_DEMO_EMAIL`, `REVIEW_DEMO_CODE`, `REVIEW_DEMO_UNTIL` | **vides** (normal). Seulement pendant la relecture d'Apple : adresse du compte de démonstration, son code fixe de 6 chiffres et son dernier jour valable (`AAAA-MM-JJ`, heure de Paris, 30 jours au plus : l'API refuse de démarrer au-delà). Passé ce jour, le code fixe ne marche plus tout seul ; vider quand même les trois variables dès la relecture passée, puis redéployer (`docs/pilotes-construction.md`) |
-| `BREVO_API_KEY`, `EMAIL_FROM` | clé Brevo, `ne-pas-repondre@timbak.app` |
+| `BREVO_API_KEY`, `EMAIL_FROM` | clé Brevo, `no-reply@timbak.app` (adresse validée en production le 17/12) |
+| `FEEDBACK_TO_EMAIL` | adresse qui reçoit les retours des pilotes (« Faire un retour »), par exemple votre adresse. Vide = le bouton répond « pas encore ouvert ». Une adresse mal écrite fait pareil, avec un avertissement dans le journal de l'API |
 | `SIRENE_API_KEY`, `MISTRAL_API_KEY`, `MISTRAL_MODEL`, `MISTRAL_OCR_MODEL`, `GLADIA_API_KEY` | voir `docs/ops-fournisseurs-ia.md` |
 | `SUPERPDP_MODE` (`off` tant que non activé), `SUPERPDP_CLIENT_ID`, `SUPERPDP_CLIENT_SECRET`, `SUPERPDP_REDIRECT_URI`, `SUPERPDP_TOKEN_KEY`, `SUPERPDP_DAILY_ACTIVATIONS` | voir ADR-032 |
 | `DEPOT_PUBLIC_URL`, `DEPOT_LINK_SECRET`, `DEPOT_LINK_KEY_VERSION` | `https://api.timbak.app`, 64 caractères, `1` |
 | `REQUEST_PUBLIC_URL`, `REQUEST_LINK_SECRET` | `https://api.timbak.app`, 64 caractères |
-| `INBOUND_DOMAIN`, `INBOUND_ADDRESS_KEY`, `BREVO_INBOUND_TOKEN` | `demandes.timbak.app`, 64 caractères, 64 caractères |
+| `INBOUND_DOMAIN`, `INBOUND_ADDRESS_KEY`, `BREVO_INBOUND_TOKEN` | `inbound.timbak.app`, 32 octets en base64 (44 caractères, `openssl rand -base64 32`), 64 caractères |
 | `CALENDAR_URL_KEY`, `AGENDA_FEED_SECRET`, `AGENDA_PUBLIC_URL` | 64 caractères, 64 caractères, `https://api.timbak.app` |
 | `BACKUP_RECIPIENTS` | `age1…(vous),age1…(test)` |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET` | `https://s3.fr-par.scw.cloud`, `fr-par`, `timbak-sauvegardes` |
@@ -133,7 +134,7 @@ Elle est **aussi sensible que la production** : avec la clé de test, elle peut 
    S3_ACCESS_KEY=<clé de timbak-controle-lecture>
    S3_SECRET_KEY=<secret de timbak-controle-lecture>
    BREVO_API_KEY=<clé Brevo>
-   EMAIL_FROM=ne-pas-repondre@timbak.app
+   EMAIL_FROM=no-reply@timbak.app
    OPS_EMAIL=<votre adresse>
    RESTORE_IDENTITY_HOST_PATH=/etc/timbak/cle-test.txt
    ```

@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import type { ClientDto, ClientSummary } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
@@ -39,9 +40,9 @@ export function MesClients(props: { api: ApiClient; refreshKey: number; archived
           <Button variant="link" onClick={props.onToggleArchived}>
             {props.archived ? CLIENTS_TEXT.showCurrent : CLIENTS_TEXT.showArchived}
           </Button>
-          <Button variant="secondary" onClick={props.onBack}>
+          <HomeBackButton onClick={props.onBack}>
             {CLIENTS_TEXT.backHome}
-          </Button>
+          </HomeBackButton>
         </>
       }
     >
