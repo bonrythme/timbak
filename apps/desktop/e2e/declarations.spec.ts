@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, readyToSendViaApi, signupViaApi, watchErrors } from "./support.js";
+import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, readyToSendViaApi, signupViaApi, watchErrors, goHome } from "./support.js";
 
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T2.4-etape3c";
 mkdirSync(CAPTURES, { recursive: true });
@@ -59,7 +59,7 @@ test("Mes déclarations : rythme de TVA demandé, client à l'étranger, recette
   await page.getByRole("button", { name: "Enregistrer" }).click();
   await expect(page.getByText("Les déclarations commencent le 1er septembre 2027. Rien à faire.")).toBeVisible({ timeout: 10_000 });
   await shot(page, "03-avant-depart");
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await expect(page.getByText("Précisez votre rythme de TVA")).toHaveCount(0);
 
   // Client à l'étranger : la facture s'émet comme d'habitude, avec une ligne ambre.
@@ -69,7 +69,7 @@ test("Mes déclarations : rythme de TVA demandé, client à l'étranger, recette
   await expect(page.getByText("Client à l'étranger : à déclarer à part pour l'instant.")).toBeVisible();
   await shot(page, "04-apercu-etranger");
   await page.getByRole("button", { name: "Retour à mes factures" }).click();
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
 
   // Recette sans facture : le taux de TVA est demandé.
   await page.getByRole("button", { name: "Mes chiffres" }).click();
@@ -81,7 +81,7 @@ test("Mes déclarations : rythme de TVA demandé, client à l'étranger, recette
   await page.getByRole("button", { name: "Ajouter", exact: true }).click();
   await expect(page.getByText("Recette ajoutée.")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText("Mme Payet")).toBeVisible();
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
 
   // État « à jour » (réponse simulée) : périodes, fenêtre d'envoi, transmission, à regarder.
   await page.route("**/einvoice/reports", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(upToDate) }));

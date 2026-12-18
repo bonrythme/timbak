@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import { categoryLabel, formatCents, formatPercentBp, mulDivRound, type ActivityInsight, type AnalyticsDto, type ExpenseCategory } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
@@ -5,6 +6,7 @@ import { Button } from "../../components/shadcn/button.js";
 import { Card } from "../../components/shadcn/card.js";
 import { BottomActions, Message, StepScreen } from "../onboarding/common.js";
 import * as L from "./analytics-label.js";
+import { useLayout } from "../../shell/layout.js";
 
 type Period = AnalyticsDto["figures"]["period"];
 type Figures = AnalyticsDto["figures"];
@@ -30,6 +32,7 @@ function isEmpty(f: Figures): boolean {
  * 3 tableaux, alertes en ambre, export, et « Analyser mon mois » au clic seulement (aucun appel au chargement).
  */
 export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: boolean; onLedger?: () => void; onCatalog?: () => void; onExpenses?: () => void; onBack: () => void }) {
+  const shell = useLayout() === "shell";
   const today = localToday();
   const [kind, setKind] = useState<Period["kind"]>("MOIS");
   const choices = kind === "MOIS" ? L.monthChoices(today) : L.quarterChoices(today);
@@ -120,7 +123,7 @@ export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: 
       {f && empty && <p className="text-base text-text-body">{L.EMPTY}</p>}
       {f && !empty && (
         <>
-          <div className="grid gap-3 md:grid-cols-3">
+          <div data-summary className={shell ? "grid grid-cols-2 gap-4" : "grid gap-3 md:grid-cols-3"}>
             <Card className="flex flex-col gap-1 p-4">
               <p className="text-base text-text-muted">{L.soldTitle(vat)}</p>
               <p className="amount text-xl font-semibold text-text-primary">{formatCents(f.sold.htCents)}</p>
@@ -164,7 +167,7 @@ export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: 
                 </p>
               )}
             </Card>
-            <Card className="flex flex-col gap-1 p-4">
+            <Card className={`flex flex-col gap-1 p-4 ${shell ? "col-span-2" : ""}`}>
               <p className="text-base text-text-muted">Ce qui vous rapporte le plus</p>
               {f.items.top ? (
                 <>
@@ -288,9 +291,9 @@ export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: 
             </section>
           )}
 
-          <section aria-label="Mois par mois" className="flex flex-col gap-1">
+          <section aria-label="Mois par mois" className={`flex w-full flex-col gap-1 ${shell ? "rounded-[16px] border border-line-subtle bg-chrome-surface p-5" : ""}`}>
             <h2 className="text-lg font-semibold text-text-primary">Mois par mois</h2>
-            <p className={`grid ${x.hasSources ? "grid-cols-3 md:grid-cols-6" : "grid-cols-4"} gap-2 text-base text-text-muted`}>
+            <p className={`grid ${x.hasSources ? "grid-cols-3 md:grid-cols-6" : "grid-cols-4"} gap-2 text-base text-text-muted ${shell ? "border-b border-line-subtle pb-2" : ""}`}>
               <span>Mois</span>
               <span className="text-right">Vendu</span>
               <span className={`text-right ${x.hasSources ? "hidden md:block" : ""}`}>Encaissé</span>
@@ -331,23 +334,27 @@ export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: 
       )}
       {f && (
         <div className="flex flex-col gap-1">
-          {props.canDownload && (
-            <div className="flex flex-wrap gap-2">
-              <span className="self-center text-base text-text-body">{L.exportLabel(prof?.hasAccountant ?? false)} :</span>
-              <Button variant="link" onClick={() => void download("pdf")}>
-                PDF
-              </Button>
-              <Button variant="link" onClick={() => void download("csv")}>
-                Tableur
-              </Button>
+          {(props.canDownload || (props.isMicro && props.onLedger)) && (
+            <div data-links className={`flex flex-wrap items-center ${shell ? "gap-x-6 gap-y-1" : "gap-2"}`}>
+              {props.canDownload && (
+                <>
+                  <span className="text-base text-text-body">{L.exportLabel(prof?.hasAccountant ?? false)} :</span>
+                  <Button variant="link" className={shell ? "px-0" : undefined} onClick={() => void download("pdf")}>
+                    PDF
+                  </Button>
+                  <Button variant="link" className={shell ? "px-0" : undefined} onClick={() => void download("csv")}>
+                    Tableur
+                  </Button>
+                </>
+              )}
+              {props.isMicro && props.onLedger && (
+                <Button variant="link" className={shell ? "px-0" : "self-start px-0"} onClick={props.onLedger}>
+                  Voir mon livre des recettes
+                </Button>
+              )}
             </div>
           )}
           {prof && !prof.hasAccountant && <p className="text-base text-text-muted">{L.KEEP_PROOFS}</p>}
-          {props.isMicro && props.onLedger && (
-            <Button variant="link" className="self-start px-0" onClick={props.onLedger}>
-              Voir mon livre des recettes
-            </Button>
-          )}
           <p className="text-base text-text-muted">{L.SOURCE_NOTE}</p>
         </div>
       )}
@@ -357,9 +364,9 @@ export function Analyse(props: { api: ApiClient; canDownload: boolean; isMicro: 
             {busy ? "Analyse en cours…" : L.analyseButton(period.kind)}
           </Button>
         )}
-        <Button variant="secondary" onClick={props.onBack}>
+        <HomeBackButton onClick={props.onBack}>
           Retour à l'accueil
-        </Button>
+        </HomeBackButton>
       </BottomActions>
     </StepScreen>
   );

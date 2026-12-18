@@ -24,6 +24,8 @@ x-app-env: &app-env
   EMAIL_MODE: ${EMAIL_MODE}
   BREVO_API_KEY: ${BREVO_API_KEY}
   EMAIL_FROM: ${EMAIL_FROM}
+  # « Faire un retour » des pilotes : adresse qui reçoit les retours (vide = envoi indisponible).
+  FEEDBACK_TO_EMAIL: ${FEEDBACK_TO_EMAIL}
   SIRENE_MODE: ${SIRENE_MODE}
   SIRENE_API_KEY: ${SIRENE_API_KEY}
   MISTRAL_MODE: ${MISTRAL_MODE}

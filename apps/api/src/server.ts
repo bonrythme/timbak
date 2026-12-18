@@ -44,6 +44,7 @@ import { actionRoutes } from "./routes/actions.js";
 import { authRoutes } from "./routes/auth.js";
 import { memoryImportRoutes } from "./routes/memory-import.js";
 import { meRoutes } from "./routes/me.js";
+import { feedbackRoutes } from "./routes/feedback.js";
 import { onboardingRoutes } from "./routes/onboarding.js";
 import { signatureRoutes } from "./routes/signature.js";
 import { taxRateRoutes } from "./routes/tax-rates.js";
@@ -56,7 +57,7 @@ import type { EinvoiceQueue } from "./einvoice/bull-einvoice.js";
 
 export interface ServerDeps {
   db: Db;
-  config: Pick<Config, "authSecret" | "appOrigins"> & Partial<Pick<Config, "trustProxy" | "reviewDemo">>;
+  config: Pick<Config, "authSecret" | "appOrigins"> & Partial<Pick<Config, "trustProxy" | "reviewDemo" | "feedbackTo">>;
   email: EmailSender;
   directory: CompanyDirectory;
   /** Réveils différés des actions validées (BullMQ en production, mémoire dans les tests). */
@@ -194,6 +195,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   app.get("/health", { config: { access: "public" } }, async () => ({ status: "ok" as const }));
   authRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, email: deps.email, now, reviewDemo: deps.config.reviewDemo ?? null });
   meRoutes(app, { db: deps.db });
+  feedbackRoutes(app, { db: deps.db, email: deps.email, to: deps.config.feedbackTo ?? null, now });
   teamRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, now });
   taxRateRoutes(app, { db: deps.db });
   onboardingRoutes(app, { db: deps.db, directory: deps.directory, now, memoryImport: Boolean(deps.documentReader) });

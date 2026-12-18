@@ -25,7 +25,7 @@ test("dirigeant sur mobile : ajouter un article, réception, bouton principal en
   const b = await banner.boundingBox();
   expect(b!.y + b!.height).toBeGreaterThan(viewport.height - 120);
   await expect(page.getByText("Disponible : 12,5 m²")).toBeVisible({ timeout: 8_000 });
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await expect(page.getByText("32,50 € HT")).toBeVisible();
   await page.screenshot({ path: "test-results/catalogue-mobile.png" });
   expect(await checkReadable(page)).toEqual({ smallButtons: [], smallText: [] });

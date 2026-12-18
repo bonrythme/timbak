@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, photoPng, signupViaApi, watchErrors } from "./support.js";
+import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, photoPng, signupViaApi, watchErrors, goHome } from "./support.js";
 
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T2.4-etape2";
 mkdirSync(CAPTURES, { recursive: true });
@@ -106,12 +106,12 @@ test("Ma banque : importer un CSV (colonnes, solde), réimport sans doublon, poi
   await shot(page, "05-pointe");
 
   // Le paiement est dans le livre des recettes.
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
   await page.getByRole("button", { name: "Mes chiffres" }).click();
   await expect(page.getByText(number).first()).toBeVisible();
 
   // Mon disponible : solde du relevé, cotisations (environ), aucune TVA (franchise).
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
   await page.getByRole("button", { name: "Ma banque" }).click();
   await expect(page.getByText(/En banque \(relevé du/)).toBeVisible();
   await expect(page.getByText("1 234,56 €", { exact: true })).toBeVisible();

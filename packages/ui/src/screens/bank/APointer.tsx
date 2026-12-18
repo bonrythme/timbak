@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import { formatCents, formatIsoDate, type LineNature, type MatchChoiceDto, type ToMatchListDto } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
@@ -87,9 +88,9 @@ export function APointer(props: {
         </section>
       )}
       <BottomActions>
-        <Button variant="secondary" onClick={props.onBack}>
+        <HomeBackButton onClick={props.onBack}>
           Retour à l'accueil
-        </Button>
+        </HomeBackButton>
       </BottomActions>
     </StepScreen>
   );

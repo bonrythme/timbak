@@ -43,7 +43,7 @@ export function Page(props: { title: string; primary?: ReactNode; aside?: ReactN
     <main className={shell ? "flex w-full flex-col" : screenClass(layout, props.wide)}>
       {shell ? (
         <header data-page-header className="sticky top-0 z-10 border-b border-line-subtle bg-app">
-          <div className="flex min-h-[var(--header-height)] w-full max-w-[1200px] items-center justify-between gap-6 px-10 py-2">
+          <div className="flex min-h-[var(--header-height)] mx-auto w-full max-w-[1080px] items-center justify-between gap-6 px-10 py-2">
             <h1 className="min-w-0 truncate text-[28px] leading-tight font-semibold text-text-primary" title={props.title}>
               {props.title}
             </h1>
@@ -58,11 +58,11 @@ export function Page(props: { title: string; primary?: ReactNode; aside?: ReactN
         <BrandHeader layout={layout} />
       )}
       {!shell && <h1 className="text-3xl font-semibold text-text-primary">{props.title}</h1>}
-      <div className={shell ? `grid w-full max-w-[1200px] items-start gap-6 px-10 py-8 ${hasAside ? "grid-cols-[minmax(0,1fr)_340px]" : ""}` : "contents"}>
+      <div className={shell ? `mx-auto grid w-full max-w-[1080px] items-start gap-6 px-10 py-8 ${hasAside ? "grid-cols-[minmax(0,1fr)_340px]" : ""}` : "contents"}>
         <div data-page-main className={shell ? "flex min-w-0 flex-col gap-6" : "contents"}>
           {shell && hasNotice ? <Notice>{props.notice}</Notice> : null}
           {props.children}
-          {shell && hasActions ? <div className="flex max-w-md flex-col gap-2">{props.actions}</div> : null}
+          {shell && hasActions ? <div data-actions className="flex flex-col gap-2">{props.actions}</div> : null}
         </div>
         {hasAside && (
           <div

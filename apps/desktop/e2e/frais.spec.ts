@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, signupViaApi, watchErrors, leaveSession } from "./support.js";
+import { API, checkReadable, finishOnboardingViaApi, FORBIDDEN_WORDS, signupViaApi, watchErrors, leaveSession, goHome } from "./support.js";
 
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T2.6-etape2";
 mkdirSync(CAPTURES, { recursive: true });
@@ -40,7 +40,7 @@ test("Mes frais : relevé importé, sortie classée avec TVA 20 %, frais ajouté
   await page.getByLabel("Solde affiché par votre banque aujourd'hui (€)").fill("1 000,00");
   await page.getByRole("button", { name: "Importer 2 opérations" }).click();
   await expect(page.getByText("Relevé importé.")).toBeVisible({ timeout: 10_000 });
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
 
   // Mes frais : 2 sorties à classer.
   await page.getByRole("button", { name: "Mes frais" }).click();
@@ -85,7 +85,7 @@ test("Mes frais : relevé importé, sortie classée avec TVA 20 %, frais ajouté
   expect((await download).suggestedFilename()).toMatch(/^mes-frais-\d{4}-\d{2}\.csv$/);
 
   // Analyse d'activité : les frais classés arrivent dans la carte « Après vos frais » et le tableau par catégorie.
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await page.getByRole("button", { name: "Analyse d'activité" }).click();
   await expect(page.getByText("Après tous vos frais").first()).toBeVisible();
   await expect(page.getByRole("heading", { name: "Vos frais par catégorie" })).toBeVisible();

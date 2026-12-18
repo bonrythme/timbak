@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import type { ExternalDocumentListItemDto } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
@@ -75,9 +76,9 @@ export function MesDocuments(props: { api: ApiClient; refreshKey: number; onOpen
         <Button variant="link" onClick={() => setArchived((a) => !a)}>
           {archived ? DOC_TEXT.showCurrent : DOC_TEXT.showArchived}
         </Button>
-        <Button variant="secondary" onClick={props.onBack}>
+        <HomeBackButton onClick={props.onBack}>
           Retour à l'accueil
-        </Button>
+        </HomeBackButton>
       </BottomActions>
     </StepScreen>
   );

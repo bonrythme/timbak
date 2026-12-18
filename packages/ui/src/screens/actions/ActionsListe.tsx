@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import { formatCents, invoiceAttachmentName, LINK_MARK, quoteAttachmentName, type ActionList, type PendingActionDto } from "@timbak/shared";
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../../api/client.js";
@@ -91,7 +92,7 @@ export function ActionsListe(props: { api: ApiClient; refreshKey: number; onOpen
           )}
         </Card>
       ))}
-      <SecondaryButton onClick={props.onBack}>Retour à l'accueil</SecondaryButton>
+      <HomeBackButton onClick={props.onBack}>Retour à l'accueil</HomeBackButton>
     </Screen>
   );
 }

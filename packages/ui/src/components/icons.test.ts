@@ -5,7 +5,7 @@ import { ICON_NAMES, Icon } from "./icons.js";
 
 describe("icônes d'interface (T4.4)", () => {
   it("chaque icône est un trait à la couleur du texte, décoratif, sans couleur propre", () => {
-    expect(ICON_NAMES.length).toBe(25);
+    expect(ICON_NAMES.length).toBe(26);
     for (const name of ICON_NAMES) {
       const html = renderToStaticMarkup(createElement(Icon, { name }));
       expect(html, name).toMatch(/^<svg[^>]*aria-hidden="true"/);

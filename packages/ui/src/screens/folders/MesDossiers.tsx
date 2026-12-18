@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import type { ClientDto, FolderListItemDto, PieceListDto } from "@timbak/shared";
 import { FOLDER_LIMITS } from "@timbak/shared";
 import { useEffect, useState, type FormEvent } from "react";
@@ -52,9 +53,9 @@ export function MesDossiers(props: { api: ApiClient; refreshKey: number; onOpen:
           <Button variant="link" onClick={() => setArchived((a) => !a)}>
             {archived ? FOLDER_TEXT.showCurrent : FOLDER_TEXT.showArchived}
           </Button>
-          <Button variant="secondary" onClick={props.onBack}>
+          <HomeBackButton onClick={props.onBack}>
             {FOLDER_TEXT.backHome}
-          </Button>
+          </HomeBackButton>
         </>
       }
     >

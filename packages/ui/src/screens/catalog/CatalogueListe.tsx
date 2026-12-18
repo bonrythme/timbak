@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import type { CatalogItemAdminDto } from "@timbak/shared";
 import { UNIT_LABELS } from "@timbak/shared";
 import { useEffect, useMemo, useState } from "react";
@@ -78,9 +79,9 @@ export function CatalogueListe(props: { api: ApiClient; refreshKey: number; onOp
         <Button variant="link" onClick={() => setArchived(!archived)}>
           {archived ? "Revenir au catalogue" : "Voir les articles retirés"}
         </Button>
-        <Button variant="secondary" onClick={props.onBack}>
+        <HomeBackButton onClick={props.onBack}>
           Retour à l'accueil
-        </Button>
+        </HomeBackButton>
       </BottomActions>
     </StepScreen>
   );

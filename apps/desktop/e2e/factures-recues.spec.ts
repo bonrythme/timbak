@@ -46,7 +46,7 @@ test("Factures reçues : activer, actualiser, C'est bon puis Je l'ai payée", as
   await expect(page.getByText("Vérifiez d'abord le SIRET de votre entreprise.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Vérifier mon SIRET" })).toBeVisible();
   await setSiretViaApi(page, request);
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await page.getByRole("button", { name: "Activer mes factures électroniques" }).click();
   await expect(page.getByText("Depuis le 1er septembre 2026, vos fournisseurs peuvent vous envoyer leurs factures par voie électronique. Timbak les reçoit pour vous.")).toBeVisible();
   await expect(page.getByText("Vous allez créer votre accès chez SuperPDP, la plateforme officielle utilisée par Timbak (2 minutes, pièce d'identité demandée).")).toBeVisible();
@@ -59,8 +59,8 @@ test("Factures reçues : activer, actualiser, C'est bon puis Je l'ai payée", as
   await expect(popup.getByRole("heading", { name: "C'est fait" })).toBeVisible();
   await shot(popup, "02-retour-inscription");
   await popup.close();
-  await page.getByRole("button", { name: "Retour" }).click();
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await page.getByRole("button", { name: "Factures reçues" }).click();
 
   // [Actualiser] : les factures fournisseurs arrivent.
@@ -90,9 +90,9 @@ test("Factures reçues : activer, actualiser, C'est bon puis Je l'ai payée", as
   await shot(page, "05-payee");
 
   // Liste : une seule à regarder ; l'accueil le dit en une carte.
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await expect(page.getByRole("heading", { name: "À regarder (1)" })).toBeVisible();
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await expect(page.getByText("1 facture fournisseur à regarder")).toBeVisible();
   await shot(page, "06-accueil");
 

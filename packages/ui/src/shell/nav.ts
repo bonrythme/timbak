@@ -12,7 +12,7 @@ export type NavId =
   | "accueil" | "demandes" | "planning" | "missions"
   | "devis" | "factures" | "clients" | "catalogue"
   | "chiffres" | "analyse" | "frais" | "recues" | "banque" | "dossiers" | "signer" | "declarations" | "comptable"
-  | "equipe" | "reglages" | "deconnexion";
+  | "equipe" | "retour" | "reglages" | "deconnexion";
 
 export interface NavEntry {
   id: NavId;
@@ -57,7 +57,7 @@ export function navModel(ctx: NavContext): { groups: { title: string; entries: N
       { title: NAV_GROUP_TITLES[1], entries: [e("devis", "Mes devis", "devis"), e("factures", "Mes factures", "factures"), e("clients", CLIENTS_TEXT.listTitle, "clients"), e("catalogue", "Mon catalogue", "catalogue")] },
       { title: NAV_GROUP_TITLES[2], entries: gestion },
     ],
-    footer: [e("equipe", "Mon équipe", "equipe"), e("reglages", "Réglages", "reglages"), e("deconnexion", "Me déconnecter", "deconnexion")],
+    footer: [e("equipe", "Mon équipe", "equipe"), e("retour", "Faire un retour", "avis"), e("reglages", "Réglages", "reglages"), e("deconnexion", "Me déconnecter", "deconnexion")],
   };
 }
 

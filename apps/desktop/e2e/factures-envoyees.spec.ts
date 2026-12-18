@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { API, checkReadable, DEMO_CLIENT_SIRENS, finishOnboardingViaApi, FORBIDDEN_WORDS, readyToSendViaApi, signupViaApi, watchErrors } from "./support.js";
+import { API, checkReadable, DEMO_CLIENT_SIRENS, finishOnboardingViaApi, FORBIDDEN_WORDS, readyToSendViaApi, signupViaApi, watchErrors, goHome } from "./support.js";
 
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T2.4-etape3b";
 mkdirSync(CAPTURES, { recursive: true });
@@ -76,7 +76,7 @@ test("Envoi par la plateforme : un seul bandeau, déposée, pas envoyée puis en
   await page.getByRole("button", { name: "Retour à mes factures" }).click();
 
   // Refus du client → carte d'accueil → la facture, son motif et la note → Corrigez-la (avoir + copie).
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
   await expect(page.getByText("1 facture refusée par un client")).toBeVisible({ timeout: 10_000 });
   await shot(page, "06-accueil");
   await page.getByRole("button", { name: "Voir" }).first().click();

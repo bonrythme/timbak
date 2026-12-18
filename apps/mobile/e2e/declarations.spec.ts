@@ -59,7 +59,7 @@ test("Mode terrain : Mes déclarations, rythme de TVA, client à l'étranger, re
   await page.getByRole("button", { name: "Enregistrer" }).click();
   await expect(page.getByText("Les déclarations commencent le 1er septembre 2027. Rien à faire.")).toBeVisible({ timeout: 10_000 });
   await shot(page, "03-avant-depart");
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await expect(page.getByText("Précisez votre rythme de TVA")).toHaveCount(0);
 
   // Client à l'étranger : la facture s'émet comme d'habitude, avec une ligne ambre.

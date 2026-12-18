@@ -31,6 +31,8 @@ export interface Config {
   reviewDemo: ReviewDemo | null;
   /** Derrière le proxy de Coolify : lire la vraie adresse du client (limiteur d'essais). */
   trustProxy: number | false;
+  /** Retours des pilotes (18/12) : adresse qui reçoit « Faire un retour » ; null = bouton présent, envoi indisponible (503). */
+  feedbackTo: string | null;
   /** Annuaire officiel des entreprises : `fake` (développement), `live` (clé INSEE), `off` (saisie manuelle seulement). */
   sirene: { mode: "live"; apiKey: string } | { mode: "fake" } | { mode: "off" };
   /** Assistant (T1.3, ADR-023) : sans clé ni mode simulé, l'assistant est simplement indisponible. */
@@ -307,6 +309,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     brevoApiKey,
     emailFrom: env["EMAIL_FROM"] ?? "no-reply@timbak.local",
     reviewDemo: loadReviewDemo(env),
+    feedbackTo: loadFeedbackTo(env),
     appOrigins: (env["APP_ORIGINS"] ?? "")
       .split(",")
       .map((o) => o.trim())
@@ -316,6 +319,15 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     // Nombre de proxys de confiance devant l'API (1 derrière Coolify) : ne jamais faire confiance à toute la chaîne.
     trustProxy: /^\d+$/.test(env["TRUST_PROXY"] ?? "") ? Number(env["TRUST_PROXY"]) : false,
   };
+}
+
+/** `FEEDBACK_TO_EMAIL` : vide = retours indisponibles ; une adresse mal écrite empêche l'API de démarrer. */
+export function loadFeedbackTo(env: NodeJS.ProcessEnv): string | null {
+  const raw = env["FEEDBACK_TO_EMAIL"]?.trim() ?? "";
+  if (!raw) return null;
+  const email = emailSchema.safeParse(raw);
+  if (!email.success) throw new Error("FEEDBACK_TO_EMAIL n'est pas une adresse valable.");
+  return email.data;
 }
 
 /** Plateforme de facture électronique selon la configuration ; `null` = fonction cachée (`off`). */

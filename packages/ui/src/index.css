@@ -1,2 +1,20 @@
 @import "@timbak/shared/styles/timbak.css";
 @source "./";
+
+/*
+ * Ordinateur large, barre latérale visible (pilotes, 18/12) : boutons compacts alignés, plus de colonnes de boutons
+ * pleine largeur. Hors couche : l'emporte sur les classes Tailwind `w-full` / `flex-col`. Le téléphone et la fenêtre
+ * étroite (pas de barre) et le Mode Terrain ne changent pas.
+ */
+[data-shell="on"] main:not(.terrain-theme) :is([data-variant], [data-ui-button]) {
+  width: auto;
+}
+[data-shell="on"] main:not(.terrain-theme) :is(.flex-col:not(.items-center), [data-actions]) > :is([data-variant], [data-ui-button]) {
+  align-self: flex-start;
+}
+[data-shell="on"] main:not(.terrain-theme) [data-actions] {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.75rem;
+}

@@ -1,3 +1,4 @@
+import { HomeBackButton } from "../../components/HomeBackButton.js";
 import { useState } from "react";
 import { ApiError, errorMessage, type ApiClient } from "../../api/client.js";
 import { Button } from "../../components/shadcn/button.js";
@@ -101,9 +102,9 @@ export function PourMonComptable(props: { api: ApiClient; today: string; company
         <Button disabled={busy} onClick={() => void download()}>
           {EXPORT_TEXT.download}
         </Button>
-        <Button variant="secondary" onClick={props.onBack}>
+        <HomeBackButton onClick={props.onBack}>
           {EXPORT_TEXT.back}
-        </Button>
+        </HomeBackButton>
       </BottomActions>
     </StepScreen>
   );

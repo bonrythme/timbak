@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, checkReadable, drawSignature, finishOnboardingViaApi, FORBIDDEN_WORDS, signupViaApi, watchErrors } from "./support.js";
+import { API, checkReadable, drawSignature, finishOnboardingViaApi, FORBIDDEN_WORDS, signupViaApi, watchErrors, goHome } from "./support.js";
 
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T2.2";
 mkdirSync(CAPTURES, { recursive: true });
@@ -128,22 +128,22 @@ test("devis : client, 2 lignes, blocages, signature, PDF, accord (à commander),
 
   // Le catalogue le montre aussi.
   await page.getByRole("button", { name: "Retour à mes devis" }).click();
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
   await page.getByRole("button", { name: "Mon catalogue" }).click();
   await expect(page.getByText("À commander : 2 pièces")).toBeVisible();
 
   // Annuler le devis accepté : la réservation est rendue.
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
   await page.getByRole("button", { name: "Mes devis" }).click();
   await page.getByRole("button", { name: new RegExp(`D-${year}-0001`) }).click();
   await page.getByRole("button", { name: "Annuler ce devis" }).click();
   await page.getByRole("button", { name: "Oui, annuler le devis" }).click();
   await expect(page.getByText("Annulé", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Retour à mes devis" }).click();
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
   await page.getByRole("button", { name: "Mon catalogue" }).click();
   await expect(page.getByText("Épuisé")).toBeVisible();
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
 
   // Deuxième devis, ligne libre ; signé puis corrigé.
   await page.getByRole("button", { name: "Mes devis" }).click();

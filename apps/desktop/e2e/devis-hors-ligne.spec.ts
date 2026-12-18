@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { API, finishOnboardingViaApi, signupViaApi, watchErrors } from "./support.js";
+import { API, finishOnboardingViaApi, signupViaApi, watchErrors, goHome } from "./support.js";
 
 /* T3.2 étape 1 — le dirigeant sans réseau : brouillon de devis sur l'appareil, envoyé seul, copie si une version plus récente existait. */
 const CAPTURES = process.env["CAPTURES_DIR"] ?? "test-results/T3.2";
@@ -119,7 +119,7 @@ test("accueil sans réseau réduit ; chantier gardé sur l'appareil, « Sans dat
 
   await context.setOffline(true);
   await page.getByRole("button", { name: "Mes devis" }).click();
-  await page.getByRole("button", { name: "Retour à l'accueil" }).click();
+  await goHome(page);
   await expect(page.getByText(/Hors connexion — dernières infos du \d\d:\d\d/)).toBeVisible();
   await expect(page.getByText("Il faut du réseau pour les autres écrans.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Mon équipe" })).toBeDisabled();

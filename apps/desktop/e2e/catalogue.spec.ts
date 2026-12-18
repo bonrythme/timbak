@@ -57,10 +57,10 @@ test("catalogue : ajouter, réception, recompte annulé puis confirmé, à comma
   await page.getByRole("button", { name: "Historique" }).click();
   await expect(page.getByText(/Recompte : -2 pièces — Hugo/)).toBeVisible();
   await expect(page.getByText(/Réception : \+10 pièces — Hugo/)).toBeVisible();
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
 
   // Prestation, puis liste.
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await addArticle(page, "Pose de radiateur", "65", { prestation: true, unit: "HEURE" });
   await expect(page.getByText("Prestation · heure")).toBeVisible();
   await expect(page.getByText("189,00 € HT")).toBeVisible();

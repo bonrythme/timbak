@@ -47,7 +47,7 @@ test("accueil : 3 cartes sans doublon, « Et 1 autre point », mes points du jou
   await expect(page.getByText("Enregistrer votre signature")).toBeVisible();
   await expect(page.getByRole("button", { name: "Masquer jusqu'à demain" })).toHaveCount(4);
   await shot(page, "briefing-desktop-02-mes-points");
-  await page.getByRole("button", { name: "Retour" }).click();
+  await page.getByRole("button", { name: "Retour", exact: true }).click();
   await expect(page.getByRole("heading", { name: /^Bonjour / })).toBeVisible();
 
   // Masquer la carte des actions : la signature remonte, la ligne du briefing ne change pas.
