@@ -26,6 +26,9 @@ x-app-env: &app-env
   EMAIL_FROM: ${EMAIL_FROM}
   # « Faire un retour » des pilotes : adresse qui reçoit les retours (vide = envoi indisponible).
   FEEDBACK_TO_EMAIL: ${FEEDBACK_TO_EMAIL}
+  # Accès suspendus (emails séparés par des virgules) et alerte à chaque nouveau compte dirigeant (vides = rien).
+  BLOCKED_EMAILS: ${BLOCKED_EMAILS}
+  ADMIN_NOTIFY_EMAIL: ${ADMIN_NOTIFY_EMAIL}
   SIRENE_MODE: ${SIRENE_MODE}
   SIRENE_API_KEY: ${SIRENE_API_KEY}
   MISTRAL_MODE: ${MISTRAL_MODE}

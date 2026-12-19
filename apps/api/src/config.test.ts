@@ -1,6 +1,6 @@
 import { addDays, localDate } from "@timbak/shared";
 import { describe, expect, it } from "vitest";
-import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, einvoicePlatformFor, llmFor, loadAgenda, loadConfig, loadFeedbackTo, loadInbound, loadRequestLink, transcriberFor } from "./config.js";
+import { assertAiReady, checkDocumentsReady, DEV_AUTH_SECRET, documentReaderFor, einvoicePlatformFor, llmFor, loadAgenda, loadAdminNotifyEmail, loadBlockedEmails, loadConfig, loadFeedbackTo, loadInbound, loadRequestLink, transcriberFor } from "./config.js";
 
 const base = { APP_DATABASE_URL: "postgres://x", REDIS_URL: "redis://localhost:6379", AUTH_SECRET: "a".repeat(32), EMAIL_FROM: "no-reply@timbak.fr", EMAIL_MODE: "console" };
 const prod = {
@@ -307,5 +307,27 @@ describe("adresse des retours des pilotes (FEEDBACK_TO_EMAIL, 18/12)", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("FEEDBACK_TO_EMAIL");
     expect(lines[0]).not.toContain("pas-une-adresse");
+  });
+});
+
+describe("accès suspendus et alerte d'inscription (19/12)", () => {
+  it("BLOCKED_EMAILS : virgules, espaces et majuscules ignorés ; vide = personne", () => {
+    expect(loadConfig(base).blockedEmails).toEqual([]);
+    expect(loadConfig({ ...base, BLOCKED_EMAILS: " A@Exemple.fr ,b@exemple.fr,, a@exemple.fr , " }).blockedEmails).toEqual(["a@exemple.fr", "b@exemple.fr"]);
+  });
+
+  it("BLOCKED_EMAILS mal écrite : entrées illisibles écartées et signalées, sans leur valeur", () => {
+    const warnings: string[] = [];
+    expect(loadBlockedEmails({ BLOCKED_EMAILS: 'a@x.fr;b@x.fr, "c@x.fr", d@x.fr' }, (l) => warnings.push(l))).toEqual(["d@x.fr"]);
+    expect(warnings).toEqual(["2 entrée(s) de BLOCKED_EMAILS illisible(s) : séparer les adresses par des virgules, sans guillemets."]);
+  });
+
+  it("ADMIN_NOTIFY_EMAIL : vide = aucune alerte ; adresse fausse = aucune alerte, avertissement sans la valeur", () => {
+    expect(loadConfig(base).adminNotifyEmail).toBeNull();
+    expect(loadAdminNotifyEmail({ ADMIN_NOTIFY_EMAIL: " nicolas@timbak.app " })).toBe("nicolas@timbak.app");
+    const warnings: string[] = [];
+    expect(loadAdminNotifyEmail({ ADMIN_NOTIFY_EMAIL: "pas-une-adresse" }, (l) => warnings.push(l))).toBeNull();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toContain("pas-une-adresse");
   });
 });
