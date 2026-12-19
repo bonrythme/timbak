@@ -1,6 +1,6 @@
 import type { DepotLinkConfig } from "./folders/depot-link.js";
 import type { RequestLinkConfig } from "./requests/link-token.js";
-import { addDays, emailSchema, hasPrice, localDate } from "@timbak/shared";
+import { addDays, emailSchema, hasPrice, localDate, normalizeEmail } from "@timbak/shared";
 import { createBrevoSender } from "./providers/brevo.js";
 import { createConsoleSender, type EmailSender } from "./providers/email.js";
 import { createFakeEInvoicePlatform, type EInvoicePlatform } from "./providers/einvoice.js";
@@ -33,6 +33,10 @@ export interface Config {
   trustProxy: number | false;
   /** Retours des pilotes (18/12) : adresse qui reçoit « Faire un retour » ; null = bouton présent, envoi indisponible (503). */
   feedbackTo: string | null;
+  /** Accès suspendus (19/12) : emails normalisés, connexion et toute requête authentifiée refusées (403). */
+  blockedEmails: string[];
+  /** Alerte d'inscription (19/12) : adresse prévenue à chaque nouveau compte dirigeant ; null = pas d'alerte. */
+  adminNotifyEmail: string | null;
   /** Annuaire officiel des entreprises : `fake` (développement), `live` (clé INSEE), `off` (saisie manuelle seulement). */
   sirene: { mode: "live"; apiKey: string } | { mode: "fake" } | { mode: "off" };
   /** Assistant (T1.3, ADR-023) : sans clé ni mode simulé, l'assistant est simplement indisponible. */
@@ -310,6 +314,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     emailFrom: env["EMAIL_FROM"] ?? "no-reply@timbak.local",
     reviewDemo: loadReviewDemo(env),
     feedbackTo: loadFeedbackTo(env),
+    blockedEmails: loadBlockedEmails(env),
+    adminNotifyEmail: loadAdminNotifyEmail(env),
     appOrigins: (env["APP_ORIGINS"] ?? "")
       .split(",")
       .map((o) => o.trim())
@@ -331,6 +337,38 @@ export function loadFeedbackTo(env: NodeJS.ProcessEnv, warn: (line: string) => v
   const email = emailSchema.safeParse(raw);
   if (!email.success) {
     warn("FEEDBACK_TO_EMAIL n'est pas une adresse valable : « Faire un retour » reste indisponible.");
+    return null;
+  }
+  return email.data;
+}
+
+/**
+ * `BLOCKED_EMAILS` : liste séparée par des virgules, majuscules et espaces ignorés. Vide = personne n'est suspendu.
+ * Les valeurs ne sont jamais écrites dans le journal.
+ */
+export function loadBlockedEmails(env: NodeJS.ProcessEnv, warn: (line: string) => void = (l) => console.warn(l)): string[] {
+  const entries = (env["BLOCKED_EMAILS"] ?? "")
+    .split(",")
+    .map((e) => normalizeEmail(e))
+    .filter((e) => e.length > 0);
+  const valid = entries.filter((e) => emailSchema.safeParse(e).success);
+  // Une entrée illisible (point-virgule, guillemets…) ne bloquerait personne sans rien dire : on le signale.
+  if (valid.length < entries.length) {
+    warn(`${entries.length - valid.length} entrée(s) de BLOCKED_EMAILS illisible(s) : séparer les adresses par des virgules, sans guillemets.`);
+  }
+  return [...new Set(valid)];
+}
+
+/**
+ * `ADMIN_NOTIFY_EMAIL` : vide = aucune alerte. Une adresse mal écrite désactive l'alerte avec un avertissement au
+ * démarrage (valeur jamais affichée) : l'inscription ne dépend jamais de cette alerte.
+ */
+export function loadAdminNotifyEmail(env: NodeJS.ProcessEnv, warn: (line: string) => void = (l) => console.warn(l)): string | null {
+  const raw = env["ADMIN_NOTIFY_EMAIL"]?.trim() ?? "";
+  if (!raw) return null;
+  const email = emailSchema.safeParse(raw);
+  if (!email.success) {
+    warn("ADMIN_NOTIFY_EMAIL n'est pas une adresse valable : l'alerte d'inscription est désactivée.");
     return null;
   }
   return email.data;

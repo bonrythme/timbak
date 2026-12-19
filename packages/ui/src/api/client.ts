@@ -731,6 +731,7 @@ export interface RequestLinkView {
 /** Message simple pour le dirigeant ou le salarié, sans jargon. */
 export function errorMessage(error: unknown, context: "connexion" | "acces" | "general" | "facture" | "chiffres" | "banque" | "recues" | "frais" | "missions" | "planning" = "general"): string {
   if (!(error instanceof ApiError)) return "Une erreur est survenue. Réessayez.";
+  if (error.code === "ACCES_SUSPENDU") return "Accès suspendu.";
   if (context === "planning" && PLANNING_MESSAGES[error.code]) return PLANNING_MESSAGES[error.code]!;
   if (context === "missions" && MISSION_MESSAGES[error.code]) return MISSION_MESSAGES[error.code]!;
   if (context === "frais" && EXPENSE_MESSAGES[error.code]) return EXPENSE_MESSAGES[error.code]!;

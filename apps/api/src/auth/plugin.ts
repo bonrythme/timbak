@@ -1,6 +1,7 @@
 import type { Db, Role } from "@timbak/db";
 import { resolveSession } from "@timbak/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { createBlockList, isSuspended, SUSPENDED, type BlockList } from "./blocked.js";
 import { sha256Token } from "./crypto.js";
 
 export const SESSION_DAYS = 90;
@@ -36,7 +37,8 @@ export function authOf(request: FastifyRequest): AuthContext {
  * Refus par défaut : toute route doit déclarer `config.access` ("public" ou "auth" + rôles),
  * sinon le serveur refuse de démarrer. Les routes "auth" exigent un jeton de session valide.
  */
-export function registerAuth(app: FastifyInstance, deps: { db: Db; now: () => Date }): void {
+export function registerAuth(app: FastifyInstance, deps: { db: Db; now: () => Date; blocked?: BlockList }): void {
+  const blocked = deps.blocked ?? createBlockList();
   app.decorateRequest("auth", null);
 
   app.addHook("onRoute", (route) => {
@@ -62,6 +64,8 @@ export function registerAuth(app: FastifyInstance, deps: { db: Db; now: () => Da
       extendTo: new Date(now.getTime() + SESSION_DAYS * DAY_MS),
     });
     if (!session) return reply.code(401).send({ error: "NON_CONNECTE" });
+    // Accès suspendu (BLOCKED_EMAILS) : refusé même avec une session encore valide, avant tout autre contrôle.
+    if (await isSuspended(deps.db, blocked, session)) return reply.code(403).send(SUSPENDED);
     if (!cfg.roles?.includes(session.role)) return reply.code(403).send({ error: "ACCES_REFUSE" });
     request.auth = session;
   });

@@ -35,6 +35,7 @@ import type { Llm } from "./providers/llm.js";
 import type { Transcriber } from "./providers/transcriber.js";
 import type { FieldEnqueue } from "./field-ai/jobs.js";
 import { aiBudgetRoutes } from "./routes/ai-budget.js";
+import { createBlockList } from "./auth/blocked.js";
 import { registerAuth } from "./auth/plugin.js";
 import { loadAgenda, type AgendaConfig, type Config, type InboundConfig } from "./config.js";
 import type { DocumentReader } from "./providers/document-reader.js";
@@ -57,7 +58,7 @@ import type { EinvoiceQueue } from "./einvoice/bull-einvoice.js";
 
 export interface ServerDeps {
   db: Db;
-  config: Pick<Config, "authSecret" | "appOrigins"> & Partial<Pick<Config, "trustProxy" | "reviewDemo" | "feedbackTo">>;
+  config: Pick<Config, "authSecret" | "appOrigins"> & Partial<Pick<Config, "trustProxy" | "reviewDemo" | "feedbackTo" | "blockedEmails" | "adminNotifyEmail">>;
   email: EmailSender;
   directory: CompanyDirectory;
   /** Réveils différés des actions validées (BullMQ en production, mémoire dans les tests). */
@@ -141,7 +142,9 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     // T3.2 : l'appareil lit la pause demandée après un 429.
     exposedHeaders: ["retry-after"],
   });
-  registerAuth(app, { db: deps.db, now });
+  const blocked = createBlockList(deps.config.blockedEmails ?? []);
+  if (!blocked.empty) app.log.warn(`${blocked.size} accès suspendu(s) par BLOCKED_EMAILS`);
+  registerAuth(app, { db: deps.db, now, blocked });
 
   // Aucune erreur interne (requête SQL, paramètres, pile d'appels) ne part vers le client ni dans les journaux.
   app.setErrorHandler((error: FastifyError, request, reply) => {
@@ -193,7 +196,15 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
 
   app.get("/health", { config: { access: "public" } }, async () => ({ status: "ok" as const }));
-  authRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, email: deps.email, now, reviewDemo: deps.config.reviewDemo ?? null });
+  authRoutes(app, {
+    db: deps.db,
+    authSecret: deps.config.authSecret,
+    email: deps.email,
+    now,
+    reviewDemo: deps.config.reviewDemo ?? null,
+    blocked,
+    adminNotifyEmail: deps.config.adminNotifyEmail ?? null,
+  });
   meRoutes(app, { db: deps.db });
   feedbackRoutes(app, { db: deps.db, email: deps.email, to: deps.config.feedbackTo ?? null, now });
   teamRoutes(app, { db: deps.db, authSecret: deps.config.authSecret, now });
